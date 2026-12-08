@@ -9,17 +9,17 @@ name = "landrop_lib"
 crate-type = ["lib", "cdylib", "staticlib"]
 
 [build-dependencies]
-tauri-build = { version = "2", features = [] }
+tauri-build = { version = "2.8", features = [] }
 
 [features]
 default = ["desktop"]
 desktop = ["tauri/tray-icon"]
 
 [dependencies]
-tauri = { version = "2.12", features = ["image-png", "protocol-asset"] }
-tauri-plugin-dialog = "2"
-tauri-plugin-clipboard-manager = "2"
-tauri-plugin-fs = "2"
+tauri = { version = "2.13", features = ["image-png", "protocol-asset"] }
+tauri-plugin-dialog = "2.9"
+tauri-plugin-clipboard-manager = "2.5"
+tauri-plugin-fs = "2.8"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["net", "io-util", "time", "sync", "rt", "macros", "fs", "process"] }
@@ -32,17 +32,17 @@ mdns-sd = "0.21.6"
 uuid = { version = "1", features = ["v4", "serde"] }
 hostname = "0.4"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
-tauri-plugin-updater = "2.14.0"
-tauri-plugin-process = "2.4.0"
-tauri-plugin-opener = "2.7.2"
-tauri-plugin-single-instance = "2.5.4"
-tauri-plugin-store = "2"
-tauri-plugin-notification = "2"
+tauri-plugin-updater = "2.14.1"
+tauri-plugin-process = "2.4"
+tauri-plugin-opener = "2.7.3"
+tauri-plugin-single-instance = "2.5.5"
+tauri-plugin-store = "2.5.1"
+tauri-plugin-notification = "2.8"
 urlencoding = "2.1.3"
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
-tauri-plugin-global-shortcut = "2"
-tauri-plugin-window-state = "2"
+tauri-plugin-global-shortcut = "2.4"
+tauri-plugin-window-state = "2.5.1"
 
 
 [target.'cfg(windows)'.dependencies]
