@@ -1,13 +1,15 @@
-import type { M3ColorTokens } from "./m3-color";
+import { colorCustomProperty, toKebab, type ThemeColorTokens } from "./color-roles";
 
-export function toKebab(key: string): string {
-  return key.replace(/([A-Z])/g, "-$1").toLowerCase();
-}
+export { toKebab };
 
-export function tokensToCssVars(tokens: M3ColorTokens): Record<string, string> {
+/**
+ * Colour roles as custom properties: Material's as `--md-sys-color-*`, the
+ * app's own (success) as `--app-color-*`.
+ */
+export function tokensToCssVars(tokens: Partial<ThemeColorTokens>): Record<string, string> {
   const vars: Record<string, string> = {};
   for (const [key, value] of Object.entries(tokens)) {
-    vars[`--md-sys-color-${toKebab(key)}`] = value;
+    vars[colorCustomProperty(key)] = value;
   }
   return vars;
 }

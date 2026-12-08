@@ -1,64 +1,238 @@
+<!--
+  Material 3 Expressive button (Components/Buttons.txt, Specs).
+
+  Colour styles: elevated, filled, tonal, outlined, text — token sets
+  "Button - Color - *". `error` is the app's destructive treatment: the filled
+  style on the error roles, which the page allows ("other color roles can be
+  used as long as the container and text have a 3:1 contrast ratio").
+  Sizes: token sets "Button - Size - *" (container height, padding, icon size,
+  label type style, square and pressed shapes). Extra small and small keep a
+  48dp target around the smaller container.
+  Pressed: the container morphs toward the size's pressed shape on the fast
+  spatial spring. Disabled: on-surface at 10% behind content at 38%, for
+  every style.
+-->
 <script lang="ts">
   import type { Snippet } from "svelte";
+  import type { HTMLButtonAttributes } from "svelte/elements";
 
-  interface Props {
-    variant?: "filled" | "tonal" | "outlined" | "error" | "elevated";
+  interface Props extends Omit<HTMLButtonAttributes, "children" | "class"> {
+    variant?: "filled" | "tonal" | "outlined" | "error" | "elevated" | "text";
+    size?: "xsmall" | "small" | "medium" | "large" | "xlarge";
+    shape?: "round" | "square";
     disabled?: boolean;
+    /** Fill the width of the container. */
     full?: boolean;
-    onclick?: () => void;
+    class?: string;
     children: Snippet;
   }
 
-  let { variant = "filled", disabled = false, full = false, onclick, children }: Props = $props();
+  let {
+    variant = "filled",
+    size = "small",
+    shape = "round",
+    disabled = false,
+    full = false,
+    type = "button",
+    class: className = "",
+    children,
+    ...rest
+  }: Props = $props();
 </script>
 
+<!--
+  bg-surface-container-low and shadow-level1 on the elevated style are
+  DEPRECATED hooks: App.svelte's translucent-window styles select on them.
+-->
 <button
-  class="group relative inline-flex items-center justify-center gap-2 min-h-12 px-4
-         rounded-full text-sm font-medium tracking-[0.1px] cursor-pointer select-none overflow-hidden
-         disabled:cursor-not-allowed disabled:pointer-events-none
-         {variant === 'filled'
-    ? 'bg-primary text-on-primary shadow-level0 hover:shadow-level1'
-    : variant === 'tonal'
-      ? 'bg-secondary-container text-on-secondary-container shadow-level0 hover:shadow-level1'
-      : variant === 'error'
-        ? 'bg-error text-on-error shadow-level0 hover:shadow-level1'
-        : variant === 'elevated'
-          ? 'bg-surface-container-low text-on-surface shadow-level1 hover:shadow-level2'
-          : 'bg-transparent text-on-surface-variant border border-outline-variant hover:shadow-level1'}"
-  class:w-full={full}
-  class:btn-disabled-container={disabled && variant !== "outlined"}
-  style="transition: box-shadow var(--md-spring-fast-effects-dur) var(--md-spring-fast-effects);"
+  {...rest}
+  class="btn btn-{variant} btn-{size} state-layer touch-target {className}"
+  class:btn-square={shape === "square"}
+  class:btn-full={full}
+  class:bg-surface-container-low={variant === "elevated"}
+  class:shadow-level1={variant === "elevated"}
+  {type}
   {disabled}
-  {onclick}
 >
-  <div
-    class="absolute inset-0 opacity-0
-           group-hover:opacity-8 group-focus-visible:opacity-10 group-active:opacity-10
-           {variant === 'filled'
-      ? 'bg-on-primary'
-      : variant === 'tonal'
-        ? 'bg-on-secondary-container'
-        : variant === 'error'
-          ? 'bg-on-error'
-          : variant === 'elevated'
-            ? 'bg-on-surface'
-            : 'bg-on-surface-variant'}"
-    style="transition: opacity var(--md-spring-fast-effects-dur) var(--md-spring-fast-effects);"
-  ></div>
-  <span class="relative z-10 inline-flex items-center gap-2" class:opacity-38={disabled}>
-    {@render children()}
-  </span>
+  <span class="btn-content">{@render children()}</span>
 </button>
 
 <style>
-  .btn-disabled-container {
-    background-color: color-mix(
+  .btn {
+    /* Size: md.comp.button.small.* */
+    --_height: var(--md-comp-button-small-container-height);
+    --_padding: var(--md-comp-button-small-leading-space);
+    --_gap: var(--md-comp-button-small-icon-label-space);
+    --_icon-size: var(--md-comp-button-small-icon-size);
+    --_outline-width: var(--md-comp-button-small-outlined-outline-width);
+    --_shape-square: var(--md-comp-button-small-container-shape-square);
+    --_shape-pressed: var(--md-comp-button-small-pressed-container-shape);
+    --_type: var(--md-sys-typescale-label-large);
+    --_tracking: var(--md-sys-typescale-label-large-tracking);
+    /* md.sys.shape.corner.full, as a length this height can morph from */
+    --_shape-round: calc(var(--_height) / 2);
+    --_shape: var(--_shape-round);
+    /* Colour: set per style below */
+    --_container: transparent;
+    --_label: var(--md-sys-color-primary);
+    --_outline: transparent;
+    --_shadow: var(--app-shadow-level0);
+    --_shadow-hover: var(--app-shadow-level0);
+
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    box-sizing: border-box;
+    min-block-size: var(--_height);
+    padding-block: 0;
+    padding-inline: calc(var(--_padding) - var(--_outline-width));
+    border: var(--_outline-width) solid var(--_outline);
+    border-radius: var(--_shape);
+    background-color: var(--_container);
+    color: var(--_label);
+    box-shadow: var(--_shadow);
+    font: var(--_type);
+    letter-spacing: var(--_tracking);
+    cursor: pointer;
+    user-select: none;
+    -webkit-tap-highlight-color: transparent;
+    transition:
+      border-radius var(--app-motion-spring-fast-spatial),
+      box-shadow var(--app-motion-spring-fast-effects),
+      background-color var(--app-motion-spring-fast-effects),
+      color var(--app-motion-spring-fast-effects);
+  }
+  /* The state layer covers the outline too. */
+  .btn::after {
+    inset: calc(-1 * var(--_outline-width));
+  }
+  .btn-content {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: var(--_gap);
+  }
+  .btn-content :global(.material-symbols-rounded) {
+    width: var(--_icon-size);
+    height: var(--_icon-size);
+    font-size: var(--_icon-size);
+  }
+  .btn-square {
+    --_shape: var(--_shape-square);
+  }
+  .btn-full {
+    inline-size: 100%;
+  }
+
+  /* Sizes */
+  .btn-xsmall {
+    --_height: var(--md-comp-button-xsmall-container-height);
+    --_padding: var(--md-comp-button-xsmall-leading-space);
+    --_gap: var(--md-comp-button-xsmall-icon-label-space);
+    --_icon-size: var(--md-comp-button-xsmall-icon-size);
+    --_outline-width: var(--md-comp-button-xsmall-outlined-outline-width);
+    --_shape-square: var(--md-comp-button-xsmall-container-shape-square);
+    --_shape-pressed: var(--md-comp-button-xsmall-pressed-container-shape);
+  }
+  .btn-medium {
+    --_height: var(--md-comp-button-medium-container-height);
+    --_padding: var(--md-comp-button-medium-leading-space);
+    --_gap: var(--md-comp-button-medium-icon-label-space);
+    --_icon-size: var(--md-comp-button-medium-icon-size);
+    --_outline-width: var(--md-comp-button-medium-outlined-outline-width);
+    --_shape-square: var(--md-comp-button-medium-container-shape-square);
+    --_shape-pressed: var(--md-comp-button-medium-pressed-container-shape);
+    --_type: var(--md-sys-typescale-title-medium);
+    --_tracking: var(--md-sys-typescale-title-medium-tracking);
+  }
+  .btn-large {
+    --_height: var(--md-comp-button-large-container-height);
+    --_padding: var(--md-comp-button-large-leading-space);
+    --_gap: var(--md-comp-button-large-icon-label-space);
+    --_icon-size: var(--md-comp-button-large-icon-size);
+    --_outline-width: var(--md-comp-button-large-outlined-outline-width);
+    --_shape-square: var(--md-comp-button-large-container-shape-square);
+    --_shape-pressed: var(--md-comp-button-large-pressed-container-shape);
+    --_type: var(--md-sys-typescale-headline-small);
+    --_tracking: var(--md-sys-typescale-headline-small-tracking);
+  }
+  .btn-xlarge {
+    --_height: var(--md-comp-button-xlarge-container-height);
+    --_padding: var(--md-comp-button-xlarge-leading-space);
+    --_gap: var(--md-comp-button-xlarge-icon-label-space);
+    --_icon-size: var(--md-comp-button-xlarge-icon-size);
+    --_outline-width: var(--md-comp-button-xlarge-outlined-outline-width);
+    --_shape-square: var(--md-comp-button-xlarge-container-shape-square);
+    --_shape-pressed: var(--md-comp-button-xlarge-pressed-container-shape);
+    --_type: var(--md-sys-typescale-headline-large);
+    --_tracking: var(--md-sys-typescale-headline-large-tracking);
+  }
+
+  /* Colour styles */
+  .btn-filled {
+    --_container: var(--md-sys-color-primary);
+    --_label: var(--md-sys-color-on-primary);
+    --_shadow-hover: var(--app-shadow-level1);
+  }
+  .btn-tonal {
+    --_container: var(--md-sys-color-secondary-container);
+    --_label: var(--md-sys-color-on-secondary-container);
+    --_shadow-hover: var(--app-shadow-level1);
+  }
+  .btn-elevated {
+    --_container: var(--md-sys-color-surface-container-low);
+    --_label: var(--md-sys-color-primary);
+    --_shadow: var(--app-shadow-level1);
+    --_shadow-hover: var(--app-shadow-level2);
+  }
+  .btn-outlined {
+    --_label: var(--md-sys-color-on-surface-variant);
+    --_outline: var(--md-sys-color-outline-variant);
+  }
+  .btn-text {
+    --_label: var(--md-sys-color-primary);
+  }
+  .btn-error {
+    --_container: var(--md-sys-color-error);
+    --_label: var(--md-sys-color-on-error);
+    --_shadow-hover: var(--app-shadow-level1);
+  }
+
+  /* States */
+  @media (hover: hover) {
+    .btn:hover:not(:disabled) {
+      box-shadow: var(--_shadow-hover);
+    }
+  }
+  .btn:active:not(:disabled) {
+    border-radius: var(--_shape-pressed);
+    box-shadow: var(--_shadow);
+  }
+  .btn:disabled {
+    --_container: color-mix(
       in srgb,
-      var(--md-sys-color-on-surface) 12%,
+      var(--md-sys-color-on-surface)
+        calc(var(--md-comp-button-filled-disabled-container-opacity) * 100%),
       transparent
-    ) !important;
-    color: inherit;
-    box-shadow: none !important;
-    border-color: transparent !important;
+    );
+    --_label: color-mix(
+      in srgb,
+      var(--md-sys-color-on-surface)
+        calc(var(--md-comp-button-filled-disabled-label-text-opacity) * 100%),
+      transparent
+    );
+    --_shadow: var(--app-shadow-level0);
+    cursor: not-allowed;
+    pointer-events: none;
+  }
+  .btn:disabled:not(.btn-outlined) {
+    --_outline: transparent;
+  }
+
+  /* Reduced motion: the shape does not morph. */
+  @media (prefers-reduced-motion: reduce) {
+    .btn:active:not(:disabled) {
+      border-radius: var(--_shape);
+    }
   }
 </style>

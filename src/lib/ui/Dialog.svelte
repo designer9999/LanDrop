@@ -1,22 +1,41 @@
 <!--
-  M3 Dialog — confirmation/input dialog
-  Shape: 28dp corners, 280-560dp width, surfaceContainerHigh bg
-  Motion: fade + scale spring, focus trap, Escape to dismiss
+  Material 3 basic dialog (Components/Dialogs.txt, token set "Dialog - Basic"
+  and "Basic dialog measurements").
+
+  Surface-container-high, extra-large corners, level 3, 280–560dp wide, 24dp
+  padding. Headline in headline-small, supporting text in body-medium,
+  actions as text buttons 8dp apart, 24dp under the body. With an icon the
+  header is centred.
+
+  Built on Overlay: scrim, focus trap, inert background, Escape, focus restore
+  and the enter/exit motion come from there. Enter confirms unless focus is on
+  a button, link, select or multi-line field. Once the dialog is closing
+  neither action runs.
 -->
 <script lang="ts">
-  import { tick } from "svelte";
   import type { Snippet } from "svelte";
   import Button from "./Button.svelte";
+  import Icon from "./Icon.svelte";
+  import Overlay from "./Overlay.svelte";
 
   interface Props {
     open: boolean;
     headline?: string;
+    /** Icon shown above the headline. */
+    icon?: string;
     id?: string;
+    /** After the dialog was dismissed (Escape, the scrim or the dismiss action). */
     onclose?: () => void;
     onconfirm?: () => void;
     confirmLabel?: string;
     dismissLabel?: string;
     confirmDisabled?: boolean;
+    /** Escape and a click outside dismiss the dialog. */
+    dismissible?: boolean;
+    /** `alertdialog` for a message that interrupts and needs an answer. */
+    role?: "dialog" | "alertdialog";
+    /** Replaces the two default actions. `close` dismisses the dialog. */
+    actions?: Snippet<[{ close: () => void }]>;
     children: Snippet;
   }
 
@@ -25,233 +44,124 @@
   let {
     open = $bindable(false),
     headline,
+    icon,
     id = uid,
     onclose,
     onconfirm,
     confirmLabel = "Confirm",
     dismissLabel = "Cancel",
     confirmDisabled = false,
-    children,
+    dismissible = true,
+    role = "dialog",
+    actions,
+    children: content,
   }: Props = $props();
 
-  let headlineId = $derived(`${id}-headline`);
-  let dialogEl: HTMLDivElement | undefined = $state();
-  let exiting = $state(false);
-  let exitTimer: ReturnType<typeof setTimeout> | undefined;
+  const headlineId = $derived(`${id}-headline`);
+  const bodyId = $derived(`${id}-body`);
 
-  function handleScrimClick() {
-    startExit();
-  }
-  function handleDismiss() {
-    startExit();
-  }
-  function handleConfirm() {
-    // Once the dialog is closing, its answer is "no": Enter or a click during
-    // the exit animation must not confirm after all.
-    if (exiting) return;
+  function handleKeydown(event: KeyboardEvent, closing: boolean) {
+    if (event.key !== "Enter" || confirmDisabled || closing || actions) return;
+    if (event.isComposing) return;
+    if ((event.target as HTMLElement | null)?.closest("textarea, button, a, select")) return;
+    event.preventDefault();
     onconfirm?.();
   }
-
-  function startExit() {
-    if (exiting) return;
-    exiting = true;
-    clearTimeout(exitTimer);
-    exitTimer = setTimeout(finishExit, 400);
-  }
-
-  /** Runs once per dismissal, from the animation's end or the fallback timer. */
-  function finishExit() {
-    clearTimeout(exitTimer);
-    if (!exiting) return;
-    exiting = false;
-    open = false;
-    onclose?.();
-  }
-
-  function handleExitEnd(e: AnimationEvent) {
-    if (exiting && e.animationName.includes("scale-out")) {
-      finishExit();
-    }
-  }
-
-  const FOCUSABLE_SELECTOR =
-    'input:not([disabled]), textarea:not([disabled]), select:not([disabled]), button:not([disabled]), [tabindex]:not([tabindex="-1"])';
-
-  function handleKeydown(e: KeyboardEvent) {
-    if (e.key === "Escape") {
-      handleDismiss();
-    } else if (e.key === "Tab") {
-      if (!dialogEl) return;
-      const focusables = Array.from(dialogEl.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR));
-      if (focusables.length === 0) return;
-      const first = focusables[0];
-      const last = focusables[focusables.length - 1];
-      if (e.shiftKey && document.activeElement === first) {
-        e.preventDefault();
-        last.focus();
-      } else if (!e.shiftKey && document.activeElement === last) {
-        e.preventDefault();
-        first.focus();
-      }
-    } else if (e.key === "Enter" && !confirmDisabled) {
-      if (e.isComposing || (e.target as HTMLElement)?.closest("textarea, button, a, select"))
-        return;
-      e.preventDefault();
-      handleConfirm();
-    }
-  }
-
-  $effect(() => {
-    if (open) {
-      const previousFocus =
-        document.activeElement instanceof HTMLElement ? document.activeElement : null;
-      tick().then(() => {
-        if (!dialogEl) return;
-        const focusable = dialogEl.querySelector<HTMLElement>(FOCUSABLE_SELECTOR);
-        focusable?.focus();
-      });
-      return () => {
-        // Closed, by its own exit or by the owner: an exit still in flight
-        // ends here, so its timer cannot fire onclose later or close a
-        // dialog that has been opened again.
-        clearTimeout(exitTimer);
-        exiting = false;
-        if (previousFocus?.isConnected) previousFocus.focus();
-      };
-    }
-  });
 </script>
 
-{#if open}
-  <!-- svelte-ignore a11y_no_static_element_interactions -->
-  <div
-    class="fixed inset-0 z-50 flex items-center justify-center"
-    data-modal-layer
-    onkeydown={handleKeydown}
-  >
-    <div
-      class="absolute inset-0 bg-scrim/32"
-      class:dialog-scrim-enter={!exiting}
-      class:dialog-scrim-exit={exiting}
-      onclick={handleScrimClick}
-      onkeydown={() => {}}
-      role="presentation"
-    ></div>
-
-    <div
-      bind:this={dialogEl}
-      class="relative z-10 bg-surface-container-high text-on-surface
-             min-w-70 max-w-140 w-full mx-6
-             shadow-level3"
-      class:dialog-enter={!exiting}
-      class:dialog-exit={exiting}
-      onanimationend={handleExitEnd}
-      inert={exiting}
-      style="border-radius: 28px; --tf-bg: var(--color-surface-container-high);"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby={headline ? headlineId : undefined}
-    >
-      <div class="p-6 space-y-4 dialog-content-area">
-        {#if headline}
-          <h2 id={headlineId} class="text-2xl font-normal">
-            {headline}
-          </h2>
+<Overlay
+  bind:open
+  {role}
+  {dismissible}
+  {onclose}
+  aria-labelledby={headline ? headlineId : undefined}
+  aria-describedby={bodyId}
+  class="dialog-surface flex flex-col bg-surface-container-high text-on-surface rounded-extra-large shadow-level3"
+>
+  {#snippet children({ close, closing })}
+    <!-- svelte-ignore a11y_no_static_element_interactions -->
+    <div class="dialog" {id} onkeydown={(event) => handleKeydown(event, closing)}>
+      {#if icon || headline}
+        <header class="dialog-header" class:dialog-header-centered={!!icon}>
+          {#if icon}<span class="dialog-icon"><Icon name={icon} /></span>{/if}
+          {#if headline}<h2 id={headlineId} class="dialog-headline">{headline}</h2>{/if}
+        </header>
+      {/if}
+      <div id={bodyId} class="dialog-body">
+        {@render content()}
+      </div>
+      <footer class="dialog-actions">
+        {#if actions}
+          {@render actions({ close })}
+        {:else}
+          <Button variant="text" onclick={close}>{dismissLabel}</Button>
+          <Button
+            variant="text"
+            disabled={confirmDisabled}
+            onclick={() => {
+              // A closing dialog has already been answered "no".
+              if (!closing) onconfirm?.();
+            }}
+          >
+            {confirmLabel}
+          </Button>
         {/if}
-        <div class="text-sm text-on-surface-variant">
-          {@render children()}
-        </div>
-      </div>
-      <div class="flex justify-end gap-2 px-6 pb-6">
-        <Button variant="outlined" onclick={handleDismiss}>{dismissLabel}</Button>
-        <Button disabled={confirmDisabled} onclick={handleConfirm}>{confirmLabel}</Button>
-      </div>
+      </footer>
     </div>
-  </div>
-{/if}
+  {/snippet}
+</Overlay>
 
 <style>
-  .dialog-scrim-enter {
-    animation: scrim-fade-in var(--md-spring-fast-effects-dur) var(--md-spring-fast-effects)
-      forwards;
+  /* The surface belongs to Overlay; only its size is set here. */
+  :global(.dialog-surface) {
+    inline-size: 100%;
+    min-inline-size: min(var(--md-spec-dialog-container-min-width), 100%);
+    max-inline-size: var(--md-spec-dialog-container-max-width);
   }
-  .dialog-scrim-exit {
-    animation: scrim-fade-out var(--md-spring-fast-effects-dur) var(--md-spring-fast-effects)
-      forwards;
+  .dialog {
+    display: flex;
+    flex-direction: column;
+    min-block-size: 0;
+    padding: var(--md-spec-dialog-padding);
   }
-  .dialog-enter {
-    animation:
-      dialog-scale-in var(--md-spring-fast-spatial-dur) var(--md-spring-fast-spatial) forwards,
-      dialog-fade-in var(--md-spring-fast-effects-dur) var(--md-spring-fast-effects) forwards;
+  .dialog-header {
+    display: flex;
+    flex-direction: column;
+    gap: var(--md-spec-dialog-padding-between-icon-and-title);
+    padding-block-end: var(--md-spec-dialog-padding-between-title-and-body);
   }
-  .dialog-exit {
-    animation:
-      dialog-scale-out var(--md-spring-fast-spatial-dur) var(--md-spring-fast-spatial) forwards,
-      dialog-fade-out var(--md-spring-fast-effects-dur) var(--md-spring-fast-effects) forwards;
+  .dialog-header-centered {
+    align-items: center;
+    text-align: center;
   }
-  @keyframes scrim-fade-in {
-    from {
-      opacity: 0;
-    }
-    to {
-      opacity: 1;
-    }
+  .dialog-icon {
+    display: inline-flex;
+    color: var(--md-sys-color-secondary);
   }
-  @keyframes scrim-fade-out {
-    from {
-      opacity: 1;
-    }
-    to {
-      opacity: 0;
-    }
+  .dialog-headline {
+    margin: 0;
+    color: var(--md-sys-color-on-surface);
+    font: var(--md-sys-typescale-headline-small);
+    letter-spacing: var(--md-sys-typescale-headline-small-tracking);
   }
-  @keyframes dialog-scale-in {
-    from {
-      transform: scale(0.85);
-    }
-    to {
-      transform: scale(1);
-    }
-  }
-  @keyframes dialog-fade-in {
-    from {
-      opacity: 0;
-    }
-    to {
-      opacity: 1;
-    }
-  }
-  @keyframes dialog-scale-out {
-    from {
-      transform: scale(1);
-    }
-    to {
-      transform: scale(0.85);
-    }
-  }
-  @keyframes dialog-fade-out {
-    from {
-      opacity: 1;
-    }
-    to {
-      opacity: 0;
-    }
-  }
-
-  .dialog-content-area {
-    max-height: 60vh;
+  /* A long body scrolls; the headline and the actions stay in view. The
+     scrolling box starts half a small line early, so the floating label of a
+     text field at the top of the body is not cut off. */
+  .dialog-body {
+    --_overhang: calc(var(--md-sys-typescale-body-small-line-height) / 2);
+    min-block-size: 0;
+    margin-block-start: calc(-1 * var(--_overhang));
+    padding-block-start: var(--_overhang);
     overflow-y: auto;
-    scrollbar-width: thin;
-    scrollbar-color: color-mix(in srgb, var(--md-sys-color-on-surface) 20%, transparent) transparent;
+    color: var(--md-sys-color-on-surface-variant);
+    font: var(--md-sys-typescale-body-medium);
+    letter-spacing: var(--md-sys-typescale-body-medium-tracking);
   }
-  .dialog-content-area::-webkit-scrollbar {
-    width: 6px;
-  }
-  .dialog-content-area::-webkit-scrollbar-track {
-    background: transparent;
-  }
-  .dialog-content-area::-webkit-scrollbar-thumb {
-    background: color-mix(in srgb, var(--md-sys-color-on-surface) 20%, transparent);
-    border-radius: 3px;
+  .dialog-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: var(--md-spec-dialog-padding-between-buttons);
+    padding-block-start: var(--md-spec-dialog-padding-between-body-and-actions);
   }
 </style>

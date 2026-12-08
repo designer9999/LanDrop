@@ -2,12 +2,19 @@
  * One app-wide M3 menu. Components describe items and an anchor point;
  * <ContextMenu /> (mounted once in App) renders, positions and dismisses it.
  */
+import { appValues } from "../design/tokens";
+
 export interface MenuItem {
   label: string;
   icon?: string;
   /** Destructive action, shown in the error color. */
   danger?: boolean;
   disabled?: boolean;
+  /**
+   * Marks the item as the current choice of a selection menu. Leave it
+   * undefined for an action; true or false makes the item a checkable one.
+   */
+  selected?: boolean;
   /** Secondary text shown at the trailing edge (e.g. a shortcut). */
   hint?: string;
   onselect: () => void;
@@ -34,7 +41,9 @@ export interface MenuRequest {
 }
 
 /** Gap between a button and the menu that hangs from it. */
-const ANCHOR_GAP = 4;
+const ANCHOR_GAP = appValues["menu-anchor-gap"].dp;
+/** Closest a menu comes to the window edge. */
+const WINDOW_INSET = appValues["window-inset"].dp;
 
 class MenuState {
   current = $state<MenuRequest | null>(null);
@@ -86,7 +95,7 @@ export function placeMenu(
   request: Pick<MenuRequest, "x" | "y" | "align" | "clearance">,
   size: { width: number; height: number },
   viewport: { width: number; height: number },
-  margin = 8,
+  margin = WINDOW_INSET,
 ): { left: number; top: number; origin: string } {
   const fromEnd = request.align === "end";
   const left = clamp(

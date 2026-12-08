@@ -1,25 +1,557 @@
+/*
+ * Global stylesheet.
+ *
+ * Every value comes from src/lib/design/tokens.css, which is generated from
+ * src/lib/design/tokens.ts (the Material 3 tables and the app's own tokens).
+ * This file maps those tokens onto Tailwind and defines the composite
+ * utilities components use, so that no component pairs a curve with a
+ * duration, or a font size with a line height, by hand.
+ *
+ *   1. Imports
+ *   2. Tailwind theme
+ *   3. Utilities: motion, type, state, layers
+ *   4. Document, focus, selection, scrollbars, icons
+ *   5. DEPRECATED aliases (deleted when the feature components are migrated)
+ */
+
 @import "tailwindcss" source("./");
 @import "@fontsource-variable/roboto-flex";
 @import "@fontsource-variable/roboto-mono";
 @import "@material-symbols/font-400/rounded.css";
+@import "./lib/design/tokens.css";
 
-:where(button, a, input, textarea, select, [tabindex]):focus-visible {
-  outline: 3px solid var(--md-sys-color-primary);
-  outline-offset: 2px;
+/* ── 2. Tailwind theme ──────────────────────────────────────────────────
+   `inline` makes a utility use the token itself (`var(--md-sys-…)`), so a
+   subtree that overrides a token is themed correctly. Each default scale
+   is cleared first: a class from outside the Material scale (rounded-2xl,
+   text-lg, bg-red-500, shadow-md, ease-in) does not compile to anything. */
+@theme inline {
+  /* Colour roles: md.sys.color.* */
+  --color-*: initial;
+  --color-primary: var(--md-sys-color-primary);
+  --color-on-primary: var(--md-sys-color-on-primary);
+  --color-primary-container: var(--md-sys-color-primary-container);
+  --color-on-primary-container: var(--md-sys-color-on-primary-container);
+  --color-secondary: var(--md-sys-color-secondary);
+  --color-on-secondary: var(--md-sys-color-on-secondary);
+  --color-secondary-container: var(--md-sys-color-secondary-container);
+  --color-on-secondary-container: var(--md-sys-color-on-secondary-container);
+  --color-tertiary: var(--md-sys-color-tertiary);
+  --color-on-tertiary: var(--md-sys-color-on-tertiary);
+  --color-tertiary-container: var(--md-sys-color-tertiary-container);
+  --color-on-tertiary-container: var(--md-sys-color-on-tertiary-container);
+  --color-error: var(--md-sys-color-error);
+  --color-on-error: var(--md-sys-color-on-error);
+  --color-error-container: var(--md-sys-color-error-container);
+  --color-on-error-container: var(--md-sys-color-on-error-container);
+  --color-primary-fixed: var(--md-sys-color-primary-fixed);
+  --color-primary-fixed-dim: var(--md-sys-color-primary-fixed-dim);
+  --color-on-primary-fixed: var(--md-sys-color-on-primary-fixed);
+  --color-on-primary-fixed-variant: var(--md-sys-color-on-primary-fixed-variant);
+  --color-secondary-fixed: var(--md-sys-color-secondary-fixed);
+  --color-secondary-fixed-dim: var(--md-sys-color-secondary-fixed-dim);
+  --color-on-secondary-fixed: var(--md-sys-color-on-secondary-fixed);
+  --color-on-secondary-fixed-variant: var(--md-sys-color-on-secondary-fixed-variant);
+  --color-tertiary-fixed: var(--md-sys-color-tertiary-fixed);
+  --color-tertiary-fixed-dim: var(--md-sys-color-tertiary-fixed-dim);
+  --color-on-tertiary-fixed: var(--md-sys-color-on-tertiary-fixed);
+  --color-on-tertiary-fixed-variant: var(--md-sys-color-on-tertiary-fixed-variant);
+  --color-surface: var(--md-sys-color-surface);
+  --color-on-surface: var(--md-sys-color-on-surface);
+  --color-surface-variant: var(--md-sys-color-surface-variant);
+  --color-on-surface-variant: var(--md-sys-color-on-surface-variant);
+  --color-surface-dim: var(--md-sys-color-surface-dim);
+  --color-surface-bright: var(--md-sys-color-surface-bright);
+  --color-surface-container-lowest: var(--md-sys-color-surface-container-lowest);
+  --color-surface-container-low: var(--md-sys-color-surface-container-low);
+  --color-surface-container: var(--md-sys-color-surface-container);
+  --color-surface-container-high: var(--md-sys-color-surface-container-high);
+  --color-surface-container-highest: var(--md-sys-color-surface-container-highest);
+  --color-background: var(--md-sys-color-background);
+  --color-on-background: var(--md-sys-color-on-background);
+  --color-outline: var(--md-sys-color-outline);
+  --color-outline-variant: var(--md-sys-color-outline-variant);
+  --color-inverse-surface: var(--md-sys-color-inverse-surface);
+  --color-inverse-on-surface: var(--md-sys-color-inverse-on-surface);
+  --color-inverse-primary: var(--md-sys-color-inverse-primary);
+  --color-surface-tint: var(--md-sys-color-surface-tint);
+  --color-shadow: var(--md-sys-color-shadow);
+  --color-scrim: var(--md-sys-color-scrim);
+  /* The app's static colour group */
+  --color-success: var(--app-color-success);
+  --color-on-success: var(--app-color-on-success);
+  --color-success-container: var(--app-color-success-container);
+  --color-on-success-container: var(--app-color-on-success-container);
+
+  /* Corner radius scale: md.sys.shape.corner.* (rounded-medium, rounded-extra-large, …) */
+  --radius-*: initial;
+  --radius-none: var(--md-sys-shape-corner-none);
+  --radius-extra-small: var(--md-sys-shape-corner-extra-small);
+  --radius-small: var(--md-sys-shape-corner-small);
+  --radius-medium: var(--md-sys-shape-corner-medium);
+  --radius-large: var(--md-sys-shape-corner-large);
+  --radius-large-increased: var(--md-sys-shape-corner-large-increased);
+  --radius-extra-large: var(--md-sys-shape-corner-extra-large);
+  --radius-extra-large-increased: var(--md-sys-shape-corner-extra-large-increased);
+  --radius-extra-extra-large: var(--md-sys-shape-corner-extra-extra-large);
+  --radius-full: var(--md-sys-shape-corner-full);
+
+  /* One shadow per elevation level: md.sys.elevation.level* (shadow-level2, …) */
+  --shadow-*: initial;
+  --shadow-level0: var(--app-shadow-level0);
+  --shadow-level1: var(--app-shadow-level1);
+  --shadow-level2: var(--app-shadow-level2);
+  --shadow-level3: var(--app-shadow-level3);
+  --shadow-level4: var(--app-shadow-level4);
+  --shadow-level5: var(--app-shadow-level5);
+
+  /* Typefaces: md.ref.typeface.* (font-plain, font-brand) and the app's monospace */
+  --font-*: initial;
+  --font-plain: var(--md-ref-typeface-plain);
+  --font-brand: var(--md-ref-typeface-brand);
+  --font-mono: var(--app-font-mono);
+  --default-font-family: var(--md-ref-typeface-plain);
+  --default-mono-font-family: var(--app-font-mono);
+
+  /* Weights: md.ref.typeface.weight-* (font-regular, font-medium, font-semibold, font-bold) */
+  --font-weight-*: initial;
+  --font-weight-regular: var(--md-ref-typeface-weight-regular);
+  --font-weight-medium: var(--md-ref-typeface-weight-medium);
+  --font-weight-semibold: var(--md-ref-typeface-weight-semibold);
+  --font-weight-bold: var(--md-ref-typeface-weight-bold);
+
+  /* Type sizes, tracking and leading come only from the type-* utilities below. */
+  --text-*: initial;
+  --tracking-*: initial;
+  --leading-*: initial;
+
+  /* Motion comes only from the spring-* and easing-* utilities below. A bare
+     `transition-*` class gets the spring for colour and opacity changes. */
+  --ease-*: initial;
+  --animate-*: initial;
+  --default-transition-duration: var(--md-sys-motion-spring-fast-effects-duration);
+  --default-transition-timing-function: var(--md-sys-motion-spring-fast-effects);
+
+  /* Window size classes (compact is everything below medium): medium:, expanded:,
+     large:, extra-large:. Media queries cannot read custom properties, so the
+     numbers are repeated here; app-css.test.ts keeps them equal to tokens.ts. */
+  --breakpoint-*: initial;
+  --breakpoint-medium: 600px;
+  --breakpoint-expanded: 840px;
+  --breakpoint-large: 1200px;
+  --breakpoint-extra-large: 1600px;
+}
+
+/* ── 3. Utilities ──────────────────────────────────────────────────────── */
+
+/* Springs, for a component's own state changes. Use with a transition
+   property list: `transition-[border-radius,transform] spring-fast-spatial`.
+   Spatial: position, size, rotation, corner radius. Effects: colour, opacity. */
+@utility spring-fast-spatial {
+  transition-duration: var(--md-sys-motion-spring-fast-spatial-duration);
+  transition-timing-function: var(--md-sys-motion-spring-fast-spatial);
+}
+@utility spring-fast-effects {
+  transition-duration: var(--md-sys-motion-spring-fast-effects-duration);
+  transition-timing-function: var(--md-sys-motion-spring-fast-effects);
+}
+@utility spring-default-spatial {
+  transition-duration: var(--md-sys-motion-spring-default-spatial-duration);
+  transition-timing-function: var(--md-sys-motion-spring-default-spatial);
+}
+@utility spring-default-effects {
+  transition-duration: var(--md-sys-motion-spring-default-effects-duration);
+  transition-timing-function: var(--md-sys-motion-spring-default-effects);
+}
+@utility spring-slow-spatial {
+  transition-duration: var(--md-sys-motion-spring-slow-spatial-duration);
+  transition-timing-function: var(--md-sys-motion-spring-slow-spatial);
+}
+@utility spring-slow-effects {
+  transition-duration: var(--md-sys-motion-spring-slow-effects-duration);
+  transition-timing-function: var(--md-sys-motion-spring-slow-effects);
+}
+
+/* Easing with its suggested duration, for something entering or leaving the
+   screen. In a scoped style block use the same pairs as one value:
+   `animation: name var(--app-motion-emphasized-decelerate)`. */
+@utility easing-emphasized {
+  transition-duration: var(--md-sys-motion-duration-long2);
+  transition-timing-function: var(--md-sys-motion-easing-emphasized);
+}
+@utility easing-emphasized-decelerate {
+  transition-duration: var(--md-sys-motion-duration-medium4);
+  transition-timing-function: var(--md-sys-motion-easing-emphasized-decelerate);
+}
+@utility easing-emphasized-accelerate {
+  transition-duration: var(--md-sys-motion-duration-short4);
+  transition-timing-function: var(--md-sys-motion-easing-emphasized-accelerate);
+}
+@utility easing-standard {
+  transition-duration: var(--md-sys-motion-duration-medium2);
+  transition-timing-function: var(--md-sys-motion-easing-standard);
+}
+@utility easing-standard-decelerate {
+  transition-duration: var(--md-sys-motion-duration-medium1);
+  transition-timing-function: var(--md-sys-motion-easing-standard-decelerate);
+}
+@utility easing-standard-accelerate {
+  transition-duration: var(--md-sys-motion-duration-short4);
+  transition-timing-function: var(--md-sys-motion-easing-standard-accelerate);
+}
+
+/* The type scale: each utility sets family, size, line height, weight and
+   tracking together. 15 baseline styles and their emphasized twins. */
+@utility type-display-large {
+  font: var(--md-sys-typescale-display-large);
+  letter-spacing: var(--md-sys-typescale-display-large-tracking);
+}
+@utility type-display-medium {
+  font: var(--md-sys-typescale-display-medium);
+  letter-spacing: var(--md-sys-typescale-display-medium-tracking);
+}
+@utility type-display-small {
+  font: var(--md-sys-typescale-display-small);
+  letter-spacing: var(--md-sys-typescale-display-small-tracking);
+}
+@utility type-headline-large {
+  font: var(--md-sys-typescale-headline-large);
+  letter-spacing: var(--md-sys-typescale-headline-large-tracking);
+}
+@utility type-headline-medium {
+  font: var(--md-sys-typescale-headline-medium);
+  letter-spacing: var(--md-sys-typescale-headline-medium-tracking);
+}
+@utility type-headline-small {
+  font: var(--md-sys-typescale-headline-small);
+  letter-spacing: var(--md-sys-typescale-headline-small-tracking);
+}
+@utility type-title-large {
+  font: var(--md-sys-typescale-title-large);
+  letter-spacing: var(--md-sys-typescale-title-large-tracking);
+}
+@utility type-title-medium {
+  font: var(--md-sys-typescale-title-medium);
+  letter-spacing: var(--md-sys-typescale-title-medium-tracking);
+}
+@utility type-title-small {
+  font: var(--md-sys-typescale-title-small);
+  letter-spacing: var(--md-sys-typescale-title-small-tracking);
+}
+@utility type-body-large {
+  font: var(--md-sys-typescale-body-large);
+  letter-spacing: var(--md-sys-typescale-body-large-tracking);
+}
+@utility type-body-medium {
+  font: var(--md-sys-typescale-body-medium);
+  letter-spacing: var(--md-sys-typescale-body-medium-tracking);
+}
+@utility type-body-small {
+  font: var(--md-sys-typescale-body-small);
+  letter-spacing: var(--md-sys-typescale-body-small-tracking);
+}
+@utility type-label-large {
+  font: var(--md-sys-typescale-label-large);
+  letter-spacing: var(--md-sys-typescale-label-large-tracking);
+}
+@utility type-label-medium {
+  font: var(--md-sys-typescale-label-medium);
+  letter-spacing: var(--md-sys-typescale-label-medium-tracking);
+}
+@utility type-label-small {
+  font: var(--md-sys-typescale-label-small);
+  letter-spacing: var(--md-sys-typescale-label-small-tracking);
+}
+@utility type-display-large-emphasized {
+  font: var(--md-sys-typescale-emphasized-display-large);
+  letter-spacing: var(--md-sys-typescale-emphasized-display-large-tracking);
+}
+@utility type-display-medium-emphasized {
+  font: var(--md-sys-typescale-emphasized-display-medium);
+  letter-spacing: var(--md-sys-typescale-emphasized-display-medium-tracking);
+}
+@utility type-display-small-emphasized {
+  font: var(--md-sys-typescale-emphasized-display-small);
+  letter-spacing: var(--md-sys-typescale-emphasized-display-small-tracking);
+}
+@utility type-headline-large-emphasized {
+  font: var(--md-sys-typescale-emphasized-headline-large);
+  letter-spacing: var(--md-sys-typescale-emphasized-headline-large-tracking);
+}
+@utility type-headline-medium-emphasized {
+  font: var(--md-sys-typescale-emphasized-headline-medium);
+  letter-spacing: var(--md-sys-typescale-emphasized-headline-medium-tracking);
+}
+@utility type-headline-small-emphasized {
+  font: var(--md-sys-typescale-emphasized-headline-small);
+  letter-spacing: var(--md-sys-typescale-emphasized-headline-small-tracking);
+}
+@utility type-title-large-emphasized {
+  font: var(--md-sys-typescale-emphasized-title-large);
+  letter-spacing: var(--md-sys-typescale-emphasized-title-large-tracking);
+}
+@utility type-title-medium-emphasized {
+  font: var(--md-sys-typescale-emphasized-title-medium);
+  letter-spacing: var(--md-sys-typescale-emphasized-title-medium-tracking);
+}
+@utility type-title-small-emphasized {
+  font: var(--md-sys-typescale-emphasized-title-small);
+  letter-spacing: var(--md-sys-typescale-emphasized-title-small-tracking);
+}
+@utility type-body-large-emphasized {
+  font: var(--md-sys-typescale-emphasized-body-large);
+  letter-spacing: var(--md-sys-typescale-emphasized-body-large-tracking);
+}
+@utility type-body-medium-emphasized {
+  font: var(--md-sys-typescale-emphasized-body-medium);
+  letter-spacing: var(--md-sys-typescale-emphasized-body-medium-tracking);
+}
+@utility type-body-small-emphasized {
+  font: var(--md-sys-typescale-emphasized-body-small);
+  letter-spacing: var(--md-sys-typescale-emphasized-body-small-tracking);
+}
+@utility type-label-large-emphasized {
+  font: var(--md-sys-typescale-emphasized-label-large);
+  letter-spacing: var(--md-sys-typescale-emphasized-label-large-tracking);
+}
+@utility type-label-medium-emphasized {
+  font: var(--md-sys-typescale-emphasized-label-medium);
+  letter-spacing: var(--md-sys-typescale-emphasized-label-medium-tracking);
+}
+@utility type-label-small-emphasized {
+  font: var(--md-sys-typescale-emphasized-label-small);
+  letter-spacing: var(--md-sys-typescale-emphasized-label-small-tracking);
+}
+
+/* State layer: the hover, focus and pressed overlay of an interactive
+   element, in the colour of its content. The element needs a shape
+   (rounded-*); the layer follows it. Set --state-layer-color to use a colour
+   other than the element's own. */
+@utility state-layer {
+  position: relative;
+  &::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    background-color: var(--state-layer-color, currentColor);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity var(--app-motion-spring-fast-effects);
+  }
+  @media (hover: hover) {
+    &:hover::after {
+      opacity: var(--md-sys-state-hover-state-layer-opacity);
+    }
+  }
+  &:focus-visible::after {
+    opacity: var(--md-sys-state-focus-state-layer-opacity);
+  }
+  &:active::after {
+    opacity: var(--md-sys-state-pressed-state-layer-opacity);
+  }
+  &:disabled::after,
+  &[aria-disabled="true"]::after {
+    opacity: 0;
+  }
+}
+
+/* Keyboard focus indicator drawn inside the element's edge, for items that
+   fill their container (list items, menu items). The default indicator, set
+   on every focusable element below, sits outside the edge. */
+@utility focus-ring-inner {
+  &:focus-visible {
+    outline-offset: var(--md-sys-state-focus-indicator-inner-offset);
+  }
+}
+
+/* A 48dp target around a smaller control. The control keeps its size in the
+   layout; the target extends past it. The control must be positioned. */
+@utility touch-target {
+  &::before {
+    content: "";
+    position: absolute;
+    inset: min(0px, calc((100% - var(--md-spec-target-size)) / 2));
+  }
+}
+
+/* The scrim behind a modal layer. */
+@utility scrim {
+  background-color: color-mix(
+    in srgb,
+    var(--md-sys-color-scrim) calc(var(--md-spec-scrim-opacity) * 100%),
+    transparent
+  );
+}
+
+/* Stacking order. */
+@utility layer-raised {
+  z-index: var(--app-layer-raised);
+}
+@utility layer-overlay {
+  z-index: var(--app-layer-overlay);
+}
+@utility layer-menu {
+  z-index: var(--app-layer-menu);
+}
+@utility layer-snackbar {
+  z-index: var(--app-layer-snackbar);
+}
+@utility layer-tooltip {
+  z-index: var(--app-layer-tooltip);
+}
+
+/* ── 4. Document ───────────────────────────────────────────────────────── */
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+  font-family: var(--md-ref-typeface-plain);
+  font-optical-sizing: auto;
+  background: var(--md-sys-color-surface);
+  color: var(--md-sys-color-on-surface);
+  -webkit-font-smoothing: antialiased;
+}
+
+/* A translucent window shows through a transparent page. */
+:root[data-transparent],
+:root[data-transparent] body {
+  background: transparent;
+}
+
+#app {
+  height: 100%;
+}
+
+/* Keyboard focus indicator: md.sys.state.focus-indicator.*, in the colour
+   the component token sets give it (md.sys.color.secondary). */
+:where(button, a, input, textarea, select, summary, [tabindex]):focus-visible {
+  outline: var(--md-sys-state-focus-indicator-thickness) solid var(--md-sys-color-secondary);
+  outline-offset: var(--md-sys-state-focus-indicator-outer-offset);
+}
+
+::selection {
+  background: var(--md-sys-color-primary-container);
+  color: var(--md-sys-color-on-primary-container);
+}
+
+::-webkit-scrollbar {
+  width: var(--app-scrollbar-size);
+  height: var(--app-scrollbar-size);
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--md-sys-color-outline-variant);
+  border-radius: var(--md-sys-shape-corner-full);
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--md-sys-color-outline);
+}
+
+/* Material Symbols. The optical size follows the icon's size (within the
+   sizes the font is drawn for), the grade follows the scheme, and the fill
+   animates when a toggle changes it. Set through custom properties so an
+   icon needs no font-variation-settings of its own. */
+:root {
+  --app-icon-grade: var(--md-spec-icon-grade-on-dark);
+}
+:root[data-theme="light"] {
+  --app-icon-grade: var(--md-spec-icon-grade-on-light);
+}
+.material-symbols-rounded {
+  font-variation-settings:
+    "FILL" var(--app-icon-fill),
+    "wght" var(--md-spec-icon-weight),
+    "GRAD" var(--app-icon-grade),
+    "opsz" var(--app-icon-optical-size);
+  user-select: none;
+  transition: font-variation-settings var(--app-motion-spring-fast-effects);
 }
 
 @media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
+  * {
     scroll-behavior: auto !important;
   }
 }
 
-@theme {
+/* ══ 5. DEPRECATED ═══════════════════════════════════════════════════════
+   Names the feature components and App.svelte still use. Each is an alias of
+   a token above. The feature migration replaces every use and deletes this
+   whole section; nothing in src/lib/ui or src/lib/design may use it. */
+
+/* Tailwind classes: rounded, rounded-xs/sm/md/lg/xl, text-xs/sm/base/2xl,
+   font-normal, leading-relaxed. */
+@theme inline {
+  --radius: var(--md-sys-shape-corner-extra-small);
+  --radius-xs: var(--md-sys-shape-corner-extra-small);
+  --radius-sm: var(--md-sys-shape-corner-small);
+  --radius-md: var(--md-sys-shape-corner-medium);
+  --radius-lg: var(--md-sys-shape-corner-large);
+  --radius-xl: var(--md-sys-shape-corner-extra-large);
+  --text-xs: var(--md-sys-typescale-body-small-size);
+  --text-xs--line-height: var(--md-sys-typescale-body-small-line-height);
+  --text-sm: var(--md-sys-typescale-body-medium-size);
+  --text-sm--line-height: var(--md-sys-typescale-body-medium-line-height);
+  --text-base: var(--md-sys-typescale-body-large-size);
+  --text-base--line-height: var(--md-sys-typescale-body-large-line-height);
+  --text-2xl: var(--md-sys-typescale-headline-small-size);
+  --text-2xl--line-height: var(--md-sys-typescale-headline-small-line-height);
+  --font-weight-normal: var(--md-ref-typeface-weight-regular);
+  --leading-relaxed: calc(26 / 16);
+}
+
+/* Custom properties read with var(). */
+:root {
+  --md-spring-fast-spatial: var(--md-sys-motion-spring-fast-spatial);
+  --md-spring-fast-spatial-dur: var(--md-sys-motion-spring-fast-spatial-duration);
+  --md-spring-default-spatial: var(--md-sys-motion-spring-default-spatial);
+  --md-spring-default-spatial-dur: var(--md-sys-motion-spring-default-spatial-duration);
+  --md-spring-slow-spatial: var(--md-sys-motion-spring-slow-spatial);
+  --md-spring-slow-spatial-dur: var(--md-sys-motion-spring-slow-spatial-duration);
+  --md-spring-fast-effects: var(--md-sys-motion-spring-fast-effects);
+  --md-spring-fast-effects-dur: var(--md-sys-motion-spring-fast-effects-duration);
+  --md-spring-default-effects: var(--md-sys-motion-spring-default-effects);
+  --md-spring-default-effects-dur: var(--md-sys-motion-spring-default-effects-duration);
+  --md-spring-slow-effects: var(--md-sys-motion-spring-slow-effects);
+  --md-spring-slow-effects-dur: var(--md-sys-motion-spring-slow-effects-duration);
+
+  --md-easing-emphasized: var(--md-sys-motion-easing-emphasized);
+  --md-easing-emphasized-decel: var(--md-sys-motion-easing-emphasized-decelerate);
+  --md-easing-emphasized-accel: var(--md-sys-motion-easing-emphasized-accelerate);
+
+  --md-dur-short3: var(--md-sys-motion-duration-short3);
+  --md-dur-short4: var(--md-sys-motion-duration-short4);
+  --md-dur-medium1: var(--md-sys-motion-duration-medium1);
+  --md-dur-medium2: var(--md-sys-motion-duration-medium2);
+
+  --md-state-hover: var(--md-sys-state-hover-state-layer-opacity);
+  --md-state-focus: var(--md-sys-state-focus-state-layer-opacity);
+  --md-state-press: var(--md-sys-state-pressed-state-layer-opacity);
+  --md-state-drag: var(--md-sys-state-dragged-state-layer-opacity);
+  --md-state-disabled-container: var(--md-comp-outlined-text-field-disabled-outline-opacity);
+  --md-state-disabled-content: var(--md-sys-state-disabled-state-layer-opacity);
+
+  --radius-none: var(--md-sys-shape-corner-none);
+  --radius-xs: var(--md-sys-shape-corner-extra-small);
+  --radius-sm: var(--md-sys-shape-corner-small);
+  --radius-md: var(--md-sys-shape-corner-medium);
+  --radius-lg: var(--md-sys-shape-corner-large);
+  --radius-xl: var(--md-sys-shape-corner-extra-large);
+  --radius-full: var(--md-sys-shape-corner-full);
+
+  --shadow-level0: var(--app-shadow-level0);
+  --shadow-level1: var(--app-shadow-level1);
+  --shadow-level2: var(--app-shadow-level2);
+  --shadow-level3: var(--app-shadow-level3);
+
+  --font-plain: var(--md-ref-typeface-plain);
+  --font-brand: var(--md-ref-typeface-brand);
+  --font-mono: var(--app-font-mono);
+
   --color-primary: var(--md-sys-color-primary);
   --color-on-primary: var(--md-sys-color-on-primary);
   --color-primary-container: var(--md-sys-color-primary-container);
@@ -53,98 +585,19 @@
   --color-inverse-primary: var(--md-sys-color-inverse-primary);
   --color-shadow: var(--md-sys-color-shadow);
   --color-scrim: var(--md-sys-color-scrim);
-
-  --radius-none: 0px;
-  --radius-xs: 4px;
-  --radius-sm: 8px;
-  --radius-md: 12px;
-  --radius-lg: 16px;
-  --radius-xl: 28px;
-  --radius-full: 9999px;
-
-  --shadow-level0: none;
-  --shadow-level1: 0 1px 1px 0 rgb(0 0 0 / 0.3), 0 1px 1px 0 rgb(0 0 0 / 0.15);
-  --shadow-level2: 0 1px 2px 0 rgb(0 0 0 / 0.3), 0 2px 6px 2px rgb(0 0 0 / 0.15);
-  --shadow-level3: 0 4px 8px 3px rgb(0 0 0 / 0.15), 0 1px 3px 0 rgb(0 0 0 / 0.3);
-
-  --font-plain: "Roboto Flex Variable", "Segoe UI", system-ui, sans-serif;
-  --font-brand: "Roboto Flex Variable", "Segoe UI", system-ui, sans-serif;
-  --font-mono: "Roboto Mono Variable", "Cascadia Code", monospace;
 }
 
-:root {
-  --md-spring-fast-spatial: cubic-bezier(0.42, 1.67, 0.21, 0.9);
-  --md-spring-fast-spatial-dur: 350ms;
-  --md-spring-default-spatial: cubic-bezier(0.38, 1.21, 0.22, 1);
-  --md-spring-default-spatial-dur: 500ms;
-  --md-spring-slow-spatial: cubic-bezier(0.39, 1.29, 0.35, 0.98);
-  --md-spring-slow-spatial-dur: 650ms;
-
-  --md-spring-fast-effects: cubic-bezier(0.31, 0.94, 0.34, 1);
-  --md-spring-fast-effects-dur: 150ms;
-  --md-spring-default-effects: cubic-bezier(0.34, 0.8, 0.34, 1);
-  --md-spring-default-effects-dur: 200ms;
-  --md-spring-slow-effects: cubic-bezier(0.34, 0.88, 0.34, 1);
-  --md-spring-slow-effects-dur: 300ms;
-
-  --md-easing-emphasized: cubic-bezier(0.2, 0, 0, 1);
-  --md-easing-emphasized-decel: cubic-bezier(0.05, 0.7, 0.1, 1);
-  --md-easing-emphasized-accel: cubic-bezier(0.3, 0, 0.8, 0.15);
-
-  --md-dur-short3: 150ms;
-  --md-dur-short4: 200ms;
-  --md-dur-medium1: 250ms;
-  --md-dur-medium2: 300ms;
-
-  --md-state-hover: 0.08;
-  --md-state-focus: 0.1;
-  --md-state-press: 0.1;
-  --md-state-drag: 0.16;
-  --md-state-disabled-container: 0.12;
-  --md-state-disabled-content: 0.38;
-}
-
-html,
-body {
-  margin: 0;
-  padding: 0;
-  height: 100%;
-  font-family: var(--font-plain);
-  font-optical-sizing: auto;
-  background: var(--md-sys-color-surface);
-  color: var(--md-sys-color-on-surface);
-  -webkit-font-smoothing: antialiased;
-}
-
-#app {
-  height: 100%;
-}
-
-::selection {
-  background: color-mix(in srgb, var(--md-sys-color-primary) 30%, transparent);
-}
-
-::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
-}
-::-webkit-scrollbar-track {
-  background: transparent;
-}
-::-webkit-scrollbar-thumb {
-  background: var(--md-sys-color-outline-variant);
-  border-radius: 10px;
-}
-::-webkit-scrollbar-thumb:hover {
-  background: var(--md-sys-color-outline);
-}
-
-.material-symbols-rounded {
-  font-variation-settings:
-    "FILL" 0,
-    "wght" 400,
-    "GRAD" 0,
-    "opsz" 24;
-  user-select: none;
-  transition: font-variation-settings 150ms cubic-bezier(0.31, 0.94, 0.34, 1);
+/* Until they are migrated, feature components animate with their own
+   keyframes, which slide and scale. With reduced motion on, everything inside
+   the app root is therefore still cut short, as before. Layers that are moved
+   to <body> (dialogs, menus, snackbars, tooltips) are outside this rule and
+   fade as the tokens above describe. */
+@media (prefers-reduced-motion: reduce) {
+  :root:not([data-design-preview]) #app *,
+  :root:not([data-design-preview]) #app *::before,
+  :root:not([data-design-preview]) #app *::after {
+    animation-duration: var(--app-duration-instant) !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: var(--app-duration-instant) !important;
+  }
 }

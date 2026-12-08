@@ -1,24 +1,34 @@
 /**
- * M3 Dynamic Color — HCT algorithm wrapper
- *
- * Uses @material/material-color-utilities to generate all 26+ color roles
- * from a single seed color + scheme variant + dark/light mode.
+ * Dynamic colour: every Material colour role from one seed colour, a scheme
+ * variant and light or dark, through the HCT algorithms of
+ * @material/material-color-utilities.
  */
 import {
   argbFromHex,
+  Blend,
   hexFromArgb,
   Hct,
-  SchemeTonalSpot,
-  SchemeVibrant,
+  SchemeContent,
   SchemeExpressive,
   SchemeFidelity,
-  SchemeContent,
+  SchemeFruitSalad,
   SchemeMonochrome,
   SchemeNeutral,
   SchemeRainbow,
-  SchemeFruitSalad,
+  SchemeTonalSpot,
+  SchemeVibrant,
+  TonalPalette,
   type DynamicScheme,
 } from "@material/material-color-utilities";
+import { successColor } from "../design/tokens";
+import {
+  M3_COLOR_ROLES,
+  type AppColorTokens,
+  type M3ColorTokens,
+  type ThemeColorTokens,
+} from "./color-roles";
+
+export type { AppColorTokens, M3ColorTokens, ThemeColorTokens } from "./color-roles";
 
 export type SchemeVariant =
   | "tonalSpot"
@@ -31,10 +41,22 @@ export type SchemeVariant =
   | "rainbow"
   | "fruitSalad";
 
-const SCHEME_CONSTRUCTORS: Record<
-  SchemeVariant,
-  new (hct: Hct, isDark: boolean, contrast: number) => DynamicScheme
-> = {
+/**
+ * The colour specification the schemes are built to. "2025" is the Material 3
+ * Expressive specification. The library applies it to the tonal spot,
+ * vibrant, expressive and neutral variants and builds the other five to
+ * "2021", which is the only specification they have.
+ */
+export const COLOR_SPEC_VERSION = "2025";
+
+type SchemeConstructor = new (
+  hct: Hct,
+  isDark: boolean,
+  contrast: number,
+  specVersion?: "2021" | "2025",
+) => DynamicScheme;
+
+const SCHEME_CONSTRUCTORS: Record<SchemeVariant, SchemeConstructor> = {
   tonalSpot: SchemeTonalSpot,
   vibrant: SchemeVibrant,
   expressive: SchemeExpressive,
@@ -81,89 +103,40 @@ export const PRESET_COLORS = [
   "#FACC15",
 ];
 
-export interface M3ColorTokens {
-  primary: string;
-  onPrimary: string;
-  primaryContainer: string;
-  onPrimaryContainer: string;
-  secondary: string;
-  onSecondary: string;
-  secondaryContainer: string;
-  onSecondaryContainer: string;
-  tertiary: string;
-  onTertiary: string;
-  tertiaryContainer: string;
-  onTertiaryContainer: string;
-  error: string;
-  onError: string;
-  errorContainer: string;
-  onErrorContainer: string;
-  surface: string;
-  onSurface: string;
-  onSurfaceVariant: string;
-  surfaceDim: string;
-  surfaceBright: string;
-  surfaceContainerLowest: string;
-  surfaceContainerLow: string;
-  surfaceContainer: string;
-  surfaceContainerHigh: string;
-  surfaceContainerHighest: string;
-  outline: string;
-  outlineVariant: string;
-  inverseSurface: string;
-  inverseOnSurface: string;
-  inversePrimary: string;
-  shadow: string;
-  scrim: string;
+/** The theme a first launch starts with. */
+export const DEFAULT_THEME = {
+  seedColor: "#6750A4",
+  variant: "expressive",
+  isDark: true,
+} as const satisfies { seedColor: string; variant: SchemeVariant; isDark: boolean };
+
+function successTokens(sourceColorArgb: number, isDark: boolean): AppColorTokens {
+  // Harmonizing moves the green's hue a little toward the scheme's source
+  // colour, so it sits with the scheme without reading as another colour.
+  const harmonized = Blend.harmonize(argbFromHex(successColor.source), sourceColorArgb);
+  const palette = TonalPalette.fromInt(harmonized);
+  const tones = successColor.tones[isDark ? "dark" : "light"];
+  return {
+    success: hexFromArgb(palette.tone(tones.success)),
+    onSuccess: hexFromArgb(palette.tone(tones.onSuccess)),
+    successContainer: hexFromArgb(palette.tone(tones.successContainer)),
+    onSuccessContainer: hexFromArgb(palette.tone(tones.onSuccessContainer)),
+  };
 }
 
-/**
- * Generate all M3 color tokens from a seed color.
- */
+/** Generate every colour role from a seed colour. */
 export function generateColorTokens(
   seedHex: string,
-  variant: SchemeVariant = "expressive",
-  isDark: boolean = true,
+  variant: SchemeVariant = DEFAULT_THEME.variant,
+  isDark: boolean = DEFAULT_THEME.isDark,
   contrastLevel: number = 0.0,
-): M3ColorTokens {
+): ThemeColorTokens {
   const seedArgb = argbFromHex(seedHex);
-  const seedHct = Hct.fromInt(seedArgb);
   const SchemeClass = SCHEME_CONSTRUCTORS[variant];
-  const scheme = new SchemeClass(seedHct, isDark, contrastLevel);
+  const scheme = new SchemeClass(Hct.fromInt(seedArgb), isDark, contrastLevel, COLOR_SPEC_VERSION);
 
-  return {
-    primary: hexFromArgb(scheme.primary),
-    onPrimary: hexFromArgb(scheme.onPrimary),
-    primaryContainer: hexFromArgb(scheme.primaryContainer),
-    onPrimaryContainer: hexFromArgb(scheme.onPrimaryContainer),
-    secondary: hexFromArgb(scheme.secondary),
-    onSecondary: hexFromArgb(scheme.onSecondary),
-    secondaryContainer: hexFromArgb(scheme.secondaryContainer),
-    onSecondaryContainer: hexFromArgb(scheme.onSecondaryContainer),
-    tertiary: hexFromArgb(scheme.tertiary),
-    onTertiary: hexFromArgb(scheme.onTertiary),
-    tertiaryContainer: hexFromArgb(scheme.tertiaryContainer),
-    onTertiaryContainer: hexFromArgb(scheme.onTertiaryContainer),
-    error: hexFromArgb(scheme.error),
-    onError: hexFromArgb(scheme.onError),
-    errorContainer: hexFromArgb(scheme.errorContainer),
-    onErrorContainer: hexFromArgb(scheme.onErrorContainer),
-    surface: hexFromArgb(scheme.surface),
-    onSurface: hexFromArgb(scheme.onSurface),
-    onSurfaceVariant: hexFromArgb(scheme.onSurfaceVariant),
-    surfaceDim: hexFromArgb(scheme.surfaceDim),
-    surfaceBright: hexFromArgb(scheme.surfaceBright),
-    surfaceContainerLowest: hexFromArgb(scheme.surfaceContainerLowest),
-    surfaceContainerLow: hexFromArgb(scheme.surfaceContainerLow),
-    surfaceContainer: hexFromArgb(scheme.surfaceContainer),
-    surfaceContainerHigh: hexFromArgb(scheme.surfaceContainerHigh),
-    surfaceContainerHighest: hexFromArgb(scheme.surfaceContainerHighest),
-    outline: hexFromArgb(scheme.outline),
-    outlineVariant: hexFromArgb(scheme.outlineVariant),
-    inverseSurface: hexFromArgb(scheme.inverseSurface),
-    inverseOnSurface: hexFromArgb(scheme.inverseOnSurface),
-    inversePrimary: hexFromArgb(scheme.inversePrimary),
-    shadow: hexFromArgb(scheme.shadow),
-    scrim: hexFromArgb(scheme.scrim),
-  };
+  const roles = Object.fromEntries(
+    M3_COLOR_ROLES.map((role) => [role, hexFromArgb(scheme[role])]),
+  ) as M3ColorTokens;
+  return { ...roles, ...successTokens(seedArgb, isDark) };
 }

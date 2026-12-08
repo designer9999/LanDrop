@@ -1,4 +1,9 @@
-import { generateColorTokens, type SchemeVariant, type M3ColorTokens } from "./m3-color";
+import {
+  DEFAULT_THEME,
+  generateColorTokens,
+  type SchemeVariant,
+  type ThemeColorTokens,
+} from "./m3-color";
 
 const STORAGE_KEY = "landrop-theme";
 
@@ -10,6 +15,8 @@ interface ThemeConfig {
   micaOpacity: number;
 }
 
+const DEFAULT_CONFIG: ThemeConfig = { ...DEFAULT_THEME, mica: false, micaOpacity: 70 };
+
 function loadConfig(): ThemeConfig {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
@@ -20,13 +27,7 @@ function loadConfig(): ThemeConfig {
       return cfg;
     }
   } catch {}
-  return {
-    seedColor: "#6750A4",
-    variant: "expressive",
-    isDark: true,
-    mica: false,
-    micaOpacity: 70,
-  };
+  return { ...DEFAULT_CONFIG };
 }
 
 function saveConfig(cfg: ThemeConfig) {
@@ -42,8 +43,10 @@ class ThemeState {
   variant = $state<SchemeVariant>(cached.variant);
   isDark = $state(cached.isDark);
   mica = $state(cached.mica);
-  micaOpacity = $state(cached.micaOpacity ?? 70);
-  tokens: M3ColorTokens = $derived(generateColorTokens(this.seedColor, this.variant, this.isDark));
+  micaOpacity = $state(cached.micaOpacity ?? DEFAULT_CONFIG.micaOpacity);
+  tokens: ThemeColorTokens = $derived(
+    generateColorTokens(this.seedColor, this.variant, this.isDark),
+  );
 
   persist() {
     saveConfig({
