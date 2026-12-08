@@ -348,14 +348,16 @@ pub(crate) async fn connect_at(
 
 #[cfg(test)]
 mod tests {
-    use super::{Connection, MAX_CONTROL_FRAME_BYTES, Message};
+    use super::{Connection, MAX_CONTROL_FRAME_BYTES};
     use crate::test_support::tcp_pair;
-    use std::net::Ipv4Addr;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     #[tokio::test(flavor = "current_thread")]
     #[cfg(windows)]
     async fn tailnet_session_without_current_route_rejects_io() {
+        use super::Message;
+        use std::net::Ipv4Addr;
+
         let (stream, _peer) = tcp_pair().await;
         let mut connection = Connection::from_stream(stream);
         connection.tailnet_route = Some((Ipv4Addr::new(100, 64, 1, 1), None));
