@@ -2,10 +2,23 @@
   "name": "landrop",
   "private": true,
   "version": "2.0.1",
-  "packageManager": "pnpm@12.14.0",
+  "packageManager": "pnpm@12.26.0",
   "type": "module",
+  "license": "MIT",
   "engines": {
-    "node": "24.x"
+    "node": ">=26.14.0 <27"
+  },
+  "devEngines": {
+    "runtime": {
+      "name": "node",
+      "version": "26.14.0",
+      "onFail": "download"
+    },
+    "packageManager": {
+      "name": "pnpm",
+      "version": "12.26.0",
+      "onFail": "download"
+    }
   },
   "scripts": {
     "dev": "vite",
@@ -17,9 +30,11 @@
     "format:check": "prettier --check .",
     "test": "vitest run",
     "test:watch": "vitest",
-    "verify": "npm run check && npm run lint && npm run format:check && npm run test && npm run build",
+    "verify": "pnpm check && pnpm lint && pnpm format:check && pnpm test && pnpm build",
     "preview": "vite preview",
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "desktop:dev": "tauri dev",
+    "desktop:build": "tauri build"
   },
   "dependencies": {
     "@material/material-color-utilities": "0.4.0",
