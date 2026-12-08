@@ -40,6 +40,13 @@ describe("placeMenu", () => {
     expect(placeMenu(at, size, viewport)).toEqual({ left: 300, top: 200, origin: "top left" });
   });
 
+  it("keeps a menu inside the window when its anchor is scrolled above it", () => {
+    // The keyboard menu key opens at the focused bubble's edge, which can lie
+    // above the visible list; the menu must not start above the window.
+    const at = { x: 300, y: -52, align: "start", clearance: 0 } as const;
+    expect(placeMenu(at, size, viewport, 8)).toEqual({ left: 300, top: 8, origin: "top left" });
+  });
+
   it("opens upward from the cursor when there is no room below", () => {
     const at = { x: 300, y: 700, align: "start", clearance: 0 } as const;
     expect(placeMenu(at, size, viewport)).toEqual({ left: 300, top: 400, origin: "bottom left" });

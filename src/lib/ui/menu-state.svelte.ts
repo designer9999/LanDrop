@@ -120,7 +120,9 @@ export function placeMenu(
   );
   const below = request.y + size.height + margin <= viewport.height;
   const top = below
-    ? request.y
+    ? // An anchor scrolled above the window (a bubble's edge) must not drag
+      // the menu off the top.
+      Math.max(request.y, margin)
     : clamp(
         request.y - request.clearance - size.height,
         margin,
