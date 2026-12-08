@@ -1,4 +1,6 @@
 [toolchain]
-channel = "1.99.1"
+channel = "1.100.1"
 components = ["clippy", "rustfmt"]
+# The Android library is built with the same pinned toolchain as the desktop app.
+targets = ["aarch64-linux-android"]
 profile = "minimal"
