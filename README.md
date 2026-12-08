@@ -13,19 +13,25 @@ network, with no account, no cloud storage and no LanDrop server in between.
 
 - Conversations between your devices: text, files and folders in one thread, with
   replies, edits, delete for everyone, reactions, delivery receipts and retry
+- Voice notes: record, pause and send from the composer; they play inline with a
+  waveform at 1x, 1.5x or 2x
 - Paste screenshots, images, videos or copied files; captions travel with them
 - Full-resolution image viewer with zoom, and streamed video
-- Progress and cancel for each transfer
+- Send as many files as you like at once: transfers to each device queue
+  automatically, with progress and cancel for each
+- History without a message limit, kept in a local database on each device and
+  readable while the other device is offline
+- Search inside a conversation, with matches highlighted in the messages
 - Devices find each other automatically on the local network (mDNS)
 - Works over an existing Tailscale network; the local network is preferred when both
   routes exist
-- History stays readable while a device is offline
 - A receive folder per device, plus tray icon, global shortcut and in-app updates on
   desktop
 - No telemetry, account, cloud storage or application relay
 
 Messenger features such as edit, delete and reactions need LanDrop 2.0 or later on
-both devices. Devices running 1.8.x can still exchange text and files with 2.x.
+both devices. Devices running 1.8.x can still exchange text and files with 2.x. A
+device on an earlier version receives a voice note as an ordinary audio file.
 
 ## Download
 
@@ -55,7 +61,7 @@ Not every release is guaranteed to include an Android APK; check the release's a
 
 Both devices must be running LanDrop at the same time; there is no offline queue.
 LanDrop listens on TCP port **29171**. On Windows, **Settings → Tailscale → Allow** adds
-a firewall rule for it after asking for permission once; on other systems allow that
+two firewall rules (TCP 29171 and UDP 5353 for discovery) after asking for permission once; on other systems allow that
 port on private networks if devices cannot see each other. The
 [network diagnostics guide](docs/guides/network-diagnostics.md) helps when discovery
 fails.
@@ -96,7 +102,7 @@ the [backlog](docs/backlog.md).
 | Section | Contents |
 | --- | --- |
 | Guides | [Tailscale](docs/guides/tailscale.md), [network diagnostics](docs/guides/network-diagnostics.md) |
-| Architecture | [Protocol](docs/architecture/protocol.md), [Tailscale discovery](docs/architecture/tailscale-discovery.md), [Android](docs/architecture/android.md), [Windows notifications](docs/architecture/windows-notifications.md), [UI conventions](docs/architecture/ui-conventions.md) |
+| Architecture | [Frontend](docs/architecture/frontend.md), [backend](docs/architecture/backend.md), [protocol](docs/architecture/protocol.md), [storage](docs/architecture/storage.md), [Tailscale discovery](docs/architecture/tailscale-discovery.md), [Android](docs/architecture/android.md), [Windows notifications](docs/architecture/windows-notifications.md), [UI conventions](docs/architecture/ui-conventions.md) |
 | Releasing | [Process](docs/release/process.md), [Android signing](docs/release/android-signing.md), [icons](docs/release/icons.md) |
 | Release notes | [docs/releases](docs/releases/), with [verification records](docs/releases/verification/) |
 | Design records | [2.0 chat redesign](docs/design/2026-10-24-chat-redesign.md), [December 2026 modernization plan](docs/design/2026-12-08-modernization-plan.md) |
@@ -105,9 +111,17 @@ the [backlog](docs/backlog.md).
 
 ## Building and contributing
 
-LanDrop is a Tauri 2 application: a Rust backend and a Svelte 5 / TypeScript frontend,
-built with pnpm. Toolchain versions, build and verification commands, and the release
-process are in [CONTRIBUTING.md](CONTRIBUTING.md).
+LanDrop is a Tauri application: a Rust backend and a Svelte / TypeScript frontend.
+
+| Part | Stack |
+| --- | --- |
+| Frontend | Svelte 5.60, TypeScript 6, Vite 8.4, Tailwind CSS 4.3, Material 3 design tokens |
+| Backend | Rust 1.100 (edition 2024), Tauri 2.13, Tokio, SQLite through rusqlite |
+| Tooling | pnpm 12, Node.js 26 |
+| Android | Gradle 9.9, Android Gradle Plugin 9.5, Kotlin 2.2, target API 36 |
+
+Toolchain pins, build and verification commands, and the release process are in
+[CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 

@@ -110,3 +110,43 @@ from `app-state.json`, which is kept as a backup. Typed error objects
 Whole-branch review, full verification, updated README and architecture docs, and
 an honest list of what could not be verified on this machine (two physical
 devices, macOS, Linux, a physical Android phone).
+
+## Outcome
+
+Recorded at the end of the program on branch `modernize/2026-12`. Tests grew from 95
+to 238 in Rust and from 127 to 718 in the frontend.
+
+| Phase | Delivered |
+| --- | --- |
+| 1 — Foundation | pnpm 12 and Node 26 with `start.bat` on dev port 1430; frontend dependencies, Prettier 3.10; Tauri 2.13 with all plugins and a lock refresh that removed the `zip` audit exception; Rust 1.100.1, edition 2024, `mdns-sd` 0.22. `netdev` stayed on 0.46: only the Windows Tailscale provider uses it |
+| 2 — Backend | A1: 23 audited defects fixed test-first, including per-address session pools, one unit per session, the stall rule, ack honesty and the part-file guard and sweep. A2: `AppError`, typed events, one settings lock, `tracing`, stricter lints. A3/A4: the split into `wire`, `session`, `receive`, `discovery`, `media`, `platform`, `store` and `commands`, plus the per-peer sender queue and `read_content_uri`. The tailnet route-invalidation item was not done (see below) |
+| 3 — Frontend logic | B1: 31 audited defects fixed test-first. B2: `AppState` split into slices, `bridge.ts` into `lib/platform/*`, the chat controller into outbox, inbox, progress tracker and notifier, `App.svelte` into layout plus `src/app/*` |
+| E — Android, CI, docs | `connectedDevice` service, plugin lifecycle, reduced capability, backup exclusion, microphone permissions, system bars; Gradle 9.9 / AGP 9.5 / Kotlin 2.2, verified by compiling, lint and JVM tests (no device). CI and release on pnpm with Android in CI; `docs/` restructured |
+| 4 — Message store | `history.sqlite3` with the `history_*` commands, the verified one-time import with `app-state.v2.backup.json`, incremental saving, errors as `{ code, message }` |
+| 5 — Design system | `tokens.ts` → `tokens.css`, Tailwind mapped onto the tokens, primitives rebuilt to spec with `Overlay`, every screen migrated, the token-usage test at zero exceptions, the `?gallery` and `?demo` pages |
+| 6 — Voice notes | Recording, drafts, inline player, `voice` field and `voice1` capability, `voice/` storage, Android and macOS microphone declarations; and the render window for long conversations |
+| 7 — Review and record | Architecture, storage, frontend and backend docs, README and CONTRIBUTING brought up to date; the [v2.1.0 release notes](../releases/v2.1.0.md) drafted without a version bump |
+
+Decided along the way:
+
+- **Tonal Spot is the default palette.** The expressive variant shifted secondary
+  colours to green inside a purple app. New installs start on Tonal Spot; a saved
+  choice is kept.
+- **The full variable icon font.** The previous package shipped only the fill axis at
+  its 48dp design, so icons drew thinner than the spec at 20 and 24 px. The full font
+  honours optical size, weight and grade and adds about 5 MB; subsetting is in the
+  backlog.
+- **No Tailscale changes.** The owner reports Tailscale working and asked for its code
+  to stay as it is, so the audit's route-churn finding was recorded as unverified
+  rather than fixed, and the tailnet code moved only in visibility, `cfg` gating and
+  error type.
+- **A render window instead of database paging.** With 50,000 messages the database
+  opens in 36 ms and loads in 85 ms, and the frontend hydrates in about 200 ms;
+  rendering was the cost. The list now renders a window anchored by message ID (10,000
+  messages: opening 8.5 s → 51 ms). `history_load_conversation` exists for paging and
+  is unused.
+- **A sender queue.** Four file batches per peer at a time, half of a receiver's
+  per-address limit, so that limit never refuses LanDrop's own traffic.
+
+What is still open, including everything that could not be verified on this machine,
+is in the [backlog](../backlog.md).

@@ -2,8 +2,9 @@
 
 How the Android build differs from the desktop builds. The interface and the LAN
 protocol are shared with desktop; this document covers only what is Android-specific:
-identity, storage, the file helper plugin, the foreground service, notifications and
-permissions. The wire protocol is described in [protocol.md](protocol.md).
+identity, toolchain, storage and the file-helper plugin, the foreground service,
+notifications, permissions and the window. The wire protocol is described in
+[protocol.md](protocol.md), and where files live in [storage.md](storage.md).
 
 ## Identity and packaging
 
@@ -11,7 +12,7 @@ permissions. The wire protocol is described in [protocol.md](protocol.md).
 | --- | --- |
 | Android application ID | `io.github.designer9999.landrop` |
 | Desktop identifier (unchanged) | `com.landrop.app` |
-| Minimum / target Android API | 24 / 36 |
+| Minimum / target / compile Android API | 24 / 36 / 36 |
 | Published ABI | arm64 (`landrop-android-arm64-release.apk`) |
 | Device type advertised to peers | `mobile` |
 
@@ -22,6 +23,12 @@ incident; an install under the old identity is a different app to Android and is
 neither upgraded nor migrated. See [SECURITY.md](../../SECURITY.md) and
 [Android signing](../release/android-signing.md).
 
+**Why API 36 and not 37.** The Tauri 2.13 template compiles against and targets API
+37. Targeting 37 makes local-network access a runtime permission
+(`ACCESS_LOCAL_NETWORK`) that the app would have to request and explain before it can
+discover or reach any device; LanDrop does not implement that flow yet, so it stays on
+36. The move is in the [backlog](../backlog.md).
+
 The manifest also declares the Android TV launcher category and a TV banner. That is
 launcher metadata only; remote-control navigation has not been tested.
 
@@ -29,110 +36,160 @@ Android has no in-app updater: the updater plugin is registered on desktop only.
 Settings, **Download latest Android APK** opens the browser at the latest release's
 APK, and the user installs it over the existing app.
 
+## Toolchain
+
+The project under `src-tauri/gen/android/` follows the Tauri 2.13 template: Gradle
+9.9, Android Gradle Plugin 9.5 and Kotlin 2.2, built with JDK 17 or later, Android SDK
+platform 36 and NDK r27. Change these together with Tauri, not one at a time. AGP 9
+creates a unit-test task for the debug variant only, so the JVM tests run as
+`:app:testArm64DebugUnitTest`. Release builds are optimised by R8 with the project's
+keep rules (the Tauri plugin and its command argument classes) and keep source file
+names and line numbers, so a release stack trace can be decoded with the mapping file
+R8 writes for that build. The build command is in
+[CONTRIBUTING.md](../../CONTRIBUTING.md#build).
+
 ## Layers
 
 ```text
 Svelte interface (shared)
-  ├─ Rust commands (shared)             LAN service, staging, thumbnails, history files
-  ├─ Tauri fs plugin (Android grants)   reads picker content:// URIs
+  ├─ Rust commands (shared)             LAN service, history, staging, thumbnails, voice notes
+  │    └─ read_content_uri              the bytes behind a picker content:// URI
   ├─ Tauri notification plugin          incoming-message notifications, sent from Rust
-  └─ file-helper plugin (Kotlin)        display names, open, export
+  └─ file-helper plugin (Kotlin)        display names, open in another app, export
 ```
 
 The frontend decides between the desktop and mobile paths from the user agent. The
 `file-helper` plugin exists only on Android and is registered by the Rust setup code
 under the Android application ID.
 
+The webview has no file-system plugin permission. Picked `content://` URIs are read by
+the backend's own `read_content_uri` command, which accepts a `content://` URI that
+names a provider and nothing else: not a `file://` URL and not a path. The fs plugin's
+read command skips its scope check for URLs, so granting it would have let the webview
+read any app file, including the device identity and the history.
+
 ## File helper plugin
 
-The window's Android capability grants three plugin commands:
+The window's Android capability grants three plugin commands and nothing else:
 
 | Command | Permission | What it does |
 | --- | --- | --- |
-| `plugin:file-helper\|getFileName` | `file-helper:allow-get-file-name` | Returns `{ name, mimeType }` for a picker `content://` URI from Android's content resolver. If the provider reports no display name, a name is generated from the MIME type (`IMG_<time>.jpg`, `VID_<time>.mp4`, `file_<time>`). |
+| `plugin:file-helper\|getFileName` | `file-helper:allow-get-file-name` | Returns `{ name, mimeType }` for a picker `content://` URI from Android's content resolver, on a worker thread. If the provider reports no display name, one is made from the URI and MIME type (`IMG_<time>.jpg`, `VID_<time>.mp4`, `file_<time>`); the interface does the same when the command fails. |
 | `plugin:file-helper\|openFile` | `file-helper:allow-open-file` | Opens one app-owned attachment in another app through the FileProvider with a read-only URI grant. |
 | `plugin:file-helper\|saveToDownloads` | `file-helper:allow-save-to-downloads` | Exports one app-owned attachment to shared storage and resolves with `{ savedPath }` (the destination URI). |
 
 `openFile` and `saveToDownloads` accept a path only if, after canonicalisation, it is
-a readable regular file inside one of LanDrop's three attachment directories (received
-files, media history, send cache). Anything else is rejected, including `..` paths and
-sibling directories with a similar name; a JVM unit test covers this rule. The
-FileProvider (`<applicationId>.fileprovider`, not exported) exposes the same three
-directories and nothing else.
+a readable regular file inside one of LanDrop's four attachment roots:
+
+| Root | Holds |
+| --- | --- |
+| `files/received/` | Received files, when no receive folder is configured |
+| `files/media_history/` | Durable copies of files this device sent |
+| `files/voice/` | Voice notes, recorded or received |
+| `cache/send_cache/` | Staged copies of picked files while they are sent |
+
+Anything else is rejected, including `..` paths and sibling directories with a similar
+name; a JVM unit test covers this rule. The FileProvider
+(`<applicationId>.fileprovider`, not exported) exposes the same four directories and
+nothing else.
+
+MIME types come from Android's own extension table, with a fallback for types older
+releases do not know (for example `weba` and `opus`). `webm` stays video; audio-only
+WebM uses `weba`. An exported history copy loses its internal `<uuid>_` prefix, so the
+file in Downloads carries its original name.
+
+The plugin is created once per process and survives activity recreation: it keeps the
+application context, asks for the live activity when it has to launch one, and never
+shuts down its two worker threads (one for exports, one for provider queries).
 
 ## Sending a picked file
 
-1. The system picker returns `content://` URIs. Rust cannot read these, so the
-   composer asks `getFileName` for the display name and shows the attachment with an
-   unknown size.
-2. At send time each URI is read through the fs plugin and handed to Rust twice as a
-   raw request body, with the URL-encoded name in the `x-file-name` header:
+1. The system picker returns `content://` URIs. The composer asks `getFileName` for
+   the display name and shows the attachment with an unknown size.
+2. At send time each URI is read whole through `read_content_uri` and handed to Rust
+   twice, with the URL-encoded name in the `x-file-name` header:
    - `save_temp_for_send` writes the transfer copy into the app cache under
      `send_cache/<random id>/<sanitised name>`, so two picks with the same name cannot
      collide and the name on the wire stays the display name;
-   - `save_history_file` writes a durable copy into the app's private files under
-     `media_history/<random id>_<sanitised name>`. The message keeps this path,
+   - `save_history_file` writes a durable copy under
+     `files/media_history/<random id>_<sanitised name>`. The message keeps this path,
      because a picker URI stops being readable after the app restarts.
 3. `lan_send_files` sends the staged copies exactly as on desktop.
-4. `cleanup_send_cache` removes the staged copies when the send finishes, whether it
-   succeeded or failed.
+4. When the send ends, successful or not, `cleanup_send_cache` is called with that
+   send's staged paths and removes only their staging directories. A directory that
+   another send has staged and not yet started, or is sending from, is never removed,
+   so two sends in flight cannot delete each other's files. The whole send cache is
+   also emptied at startup.
 
 The whole file passes through WebView memory during step 2, so staging a large file
-needs at least its size in memory; there is no streaming path from a content URI yet.
+needs at least its size in memory, and a raw request body is limited to 512 MiB; there
+is no streaming path from a content URI yet.
 
-History copies are deleted through `delete_history_files` when their messages are
-removed and no remaining message uses them. That command deletes only regular files
-inside the media-history directory.
+History copies and voice notes are deleted through `delete_history_files` when no
+remaining message shows them. That command deletes only regular files inside the
+`media_history/` and `voice/` directories.
 
 ## Receiving, opening and exporting
 
 With no receive folder configured (the default), received files are written to the
 app's private files directory under `received/`. They are not placed in the shared
 Downloads folder and are not visible to other apps until the user exports them. The
-optional date sorting adds a dated subfolder below that directory.
+optional date sorting adds a dated subfolder below that directory. Voice notes are
+received into `files/voice/` instead.
 
-Images and videos open in the in-app viewer. The current interface does not offer an
-"open in another app" action on Android, so nothing in it calls `openFile` for an
-attachment; received files leave the app through **Save**.
-
-**Save** (in a received message's menu or in the viewer) calls `saveToDownloads`:
+Images and videos open in the in-app viewer, and voice notes play inline. A file that
+LanDrop cannot preview offers **Open**, which hands it to another app through
+`openFile`. The message menu and the viewer offer **Save** for received attachments,
+which calls `saveToDownloads`:
 
 - Android 10 and later (API 29+): the file is inserted through MediaStore, images into
   `Pictures/LanDrop` and everything else into `Download/LanDrop`. The entry is marked
-  pending while a single worker thread streams the bytes in 64 KiB blocks, then
-  published. No storage permission is needed.
+  pending while a worker thread streams the bytes, then published. No storage
+  permission is needed.
 - Android 7 to 9 (API 24 to 28): the system "create document" picker asks where to
   save, and the file is streamed to the chosen document.
 - One export runs at a time; a second request is rejected until the first finishes. A
-  failed or cancelled export deletes its partial destination. Closing the app cancels
-  a pending export.
+  failed or cancelled export deletes its partial destination. An export whose save
+  dialog is open when the app closes for good is cancelled.
 
 The 2.0.0 emulator run compared an exported photo with the original byte for byte
 (see [verification](../releases/verification/v2.0.0-verification.md)).
 
 ## Media previews
 
-- Files on disk (received files and history copies) are shown through Tauri's asset
-  protocol. The static asset scope is empty; `allow_media_paths` adds an exact file to
-  the scope only if it is a regular file with an image or video extension. Video is
-  streamed with range requests rather than loaded whole.
+- Files on disk (received files, history copies, voice notes) are shown and played
+  through Tauri's asset protocol. The static asset scope is empty; `allow_media_paths`
+  adds an exact file to the scope only if it is a regular file with an image, video or
+  audio extension. Video is streamed with range requests rather than loaded whole.
 - Thumbnails for lists and bubbles come from `get_thumbnail`, which decodes with size
   limits, caches the result in the app cache and returns the cached file's path.
 - A picker `content://` URI that has not been sent yet cannot be served by the asset
-  protocol. Its bytes are read through the fs plugin into an in-memory blob URL; video
-  blobs are held in a size-budgeted cache and released when no view uses them.
+  protocol. Its bytes are read through `read_content_uri` into a blob URL held in a
+  reference-counted, byte-budgeted cache and released when no view uses it.
 
 ## Foreground service
 
-Creating the main activity starts a foreground service of type `dataSync`. It exists
-to keep the process eligible to receive while the app is in the background, and it
-holds a Wi-Fi multicast lock so mDNS discovery keeps working. Its ongoing notification
-("LanDrop is listening") uses the low-importance channel `landrop-background-v2` with
-private lock-screen visibility, and opens the app when tapped.
+The activity starts a foreground service of type `connectedDevice` every time it
+resumes, not only at launch, so a service stopped by the user or the system comes back
+when the app is opened again. The service keeps the process, and with it discovery
+and transfers, alive while the app is in use but not on screen. It holds the Wi-Fi
+multicast lock that mDNS needs; the visible activity holds the same lock, and it is
+released only when neither needs it.
 
-Android 15 and later limit how long a data-sync foreground service may run each day.
-When the system signals that limit, the service stops itself; background availability
-after that point is not guaranteed until the app is opened again.
+- **Type.** `connectedDevice` covers "interactions with external devices that require
+  a … network connection", which is what the service does. Its Android 14+
+  prerequisite is the `CHANGE_WIFI_MULTICAST_STATE` permission the app already holds.
+  `dataSync`, used before, is budgeted to six hours a day from Android 15, after which
+  the system stops the service and refuses to restart it. A Google Play listing would
+  have to declare this use of the type.
+- **Notification.** "LanDrop is listening" on the low-importance channel
+  `landrop-background-v2`, with private lock-screen visibility. Tapping it opens the
+  app; its **Stop** action stops the service and removes the notification.
+- **Lifetime.** The service is not sticky and starts only from the visible activity.
+  It stops when the task is swiped away, from **Stop**, or if the platform ever
+  signals a time limit for the type. The networking lives in the Rust runtime, which
+  starts with the activity, so a service recreated on its own after process death
+  would advertise a listener with nothing behind it.
 
 ## Notifications
 
@@ -141,7 +198,8 @@ they still appear while the WebView is paused in the background. They are skippe
 while the main window is focused. They use the high-importance channel
 `landrop-incoming-v2` (vibration, private lock-screen visibility), are grouped, and
 dismiss when tapped. The text is the sender's name plus a message preview of at most
-160 characters, or a "Received ..." line for files.
+160 characters; for files "Received <name>" or "Received N items" with the true file
+count, and "Voice message" for a voice note.
 
 Two differences from Windows:
 
@@ -160,21 +218,39 @@ it starts without it.
 | --- | --- |
 | `INTERNET` | The LAN listener and outgoing connections on TCP 29171 |
 | `ACCESS_NETWORK_STATE`, `ACCESS_WIFI_STATE` | Detecting the active network and its address |
-| `CHANGE_WIFI_MULTICAST_STATE` | The multicast lock needed for mDNS |
-| `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_DATA_SYNC` | The background service above |
+| `CHANGE_WIFI_MULTICAST_STATE` | The multicast lock needed for mDNS, and the prerequisite for a `connectedDevice` service |
+| `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_CONNECTED_DEVICE` | The background service above |
 | `POST_NOTIFICATIONS` | Incoming and service notifications on Android 13+ |
+| `RECORD_AUDIO`, `MODIFY_AUDIO_SETTINGS` | Voice notes. The WebView asks for both at runtime the first time the page records |
 
-LanDrop requests no storage, media, location or contacts permission. Reads go through
-the system picker and writes through MediaStore or the document picker.
+The microphone is declared as an optional hardware feature, so the app still installs
+on devices without one. LanDrop requests no storage, media, location or contacts
+permission. Reads go through the system picker and writes through MediaStore or the
+document picker.
 
 Release builds do not allow cleartext HTTP in the WebView; this manifest flag governs
 the WebView's own traffic and is unrelated to the LanDrop TCP protocol, which is
 plaintext on every platform.
 
-## Window and keyboard
+## Backup and device transfer
+
+Nothing leaves the device. `allowBackup` is off, the full-backup rules (Android 11 and
+older) exclude every storage domain, and the data-extraction rules (Android 12 and
+later) exclude every domain from both cloud backup and device-to-device transfer.
+Restoring the identity file onto a second phone would make two devices claim to be
+the same peer, and the history and received media are private.
+
+## Window and system bars
 
 The activity draws edge to edge and pads the content view for the system bars, the
 display cutout and the on-screen keyboard, so the composer stays above the keyboard.
+
+The system bars follow the theme chosen inside the app, which is independent of the
+device's light or dark setting. A small script reports the page background whenever
+it changes; the window background takes that colour, and the bar icons switch between
+light and dark by whichever has the higher contrast against it. The last colour is
+remembered, so the next launch starts with matching bars.
+
 Desktop-only features are absent on Android: tray icon, global shortcut, window-state
 restore, the updater, and the Windows firewall helper.
 
@@ -201,8 +277,12 @@ gates are described in the [release process](../release/process.md).
   16 KB-page devices have not been exercised. See the
   [1.8.2](../releases/verification/v1.8.2-verification.md) and
   [2.0.0](../releases/verification/v2.0.0-verification.md) records. The Tailscale-on-phone
-  behaviour added in 2.0.1 has no verification record.
+  behaviour added in 2.0.1 has no verification record, and the December 2026 changes
+  (the `connectedDevice` service, voice notes, the Gradle 9 toolchain, R8 output) were
+  checked by compiling, Android lint and JVM unit tests only, not on a device.
 - No migration from the pre-1.8.2 Android app.
-- Picked files are staged through memory, as described above.
+- Picked files are staged through memory and limited to 512 MiB, as described above.
+- On Android 11 and older, Back finishes the activity; whether receiving continues
+  with only the service left has not been checked.
 - No conversation routing from notifications, and no in-app updater.
 - Android TV is launcher metadata only.
