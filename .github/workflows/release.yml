@@ -17,13 +17,31 @@ env:
 
 # Job graph:
 #
-#   verify -> prepare-release -> build-windows -> build-macos -> build-linux
-#          -> build-android (only when ENABLE_ANDROID_RELEASE is "true")
-#          -> publish-release
+#   verify -> prepare-release -+-> build-desktop: Windows        -+-> publish-release
+#                              +-> build-desktop: macOS (arm64)  -+
+#                              +-> build-desktop: macOS (x64)    -+
+#                              +-> build-desktop: Linux          -+
+#                              +-> build-android                 -+
+#                                  (only when ENABLE_ANDROID_RELEASE is "true")
 #
-# The desktop jobs run one after another because each one reads and rewrites
-# latest.json on the draft release. publish-release needs every desktop job to
-# succeed and the Android job to succeed or be skipped.
+# All builds run at the same time. Each attaches only its own files to the
+# draft release: bundles, and the .sig file of each updater bundle. None of
+# them writes latest.json, because tauri-action's manifest step reads, extends
+# and replaces the one shared file and parallel uploads would lose entries.
+# publish-release runs only when every desktop build succeeded and the Android
+# build succeeded or was skipped. It builds latest.json from the uploaded files
+# with scripts/Build-UpdaterManifest.mjs, checks it against the files, uploads
+# it with SHA256SUMS and only then publishes the draft.
+#
+# Expected duration: about 3 minutes to verify, 10 to 12 for the slowest
+# build, 1 to publish; 15 to 20 minutes in all, plus any wait for a macOS
+# runner.
+#
+# A job that no runner picks up is cancelled by GitHub after 15 minutes and
+# the run fails. Nothing in this file can retry a job that never started, and
+# a job of this run cannot re-run the run, because GitHub re-runs only
+# completed runs. release-rerun.yml starts when this run has completed and
+# re-runs it once if every job that did not succeed never got a runner.
 #
 # Tool versions are not repeated here: Node.js comes from .nvmrc, pnpm from
 # packageManager in package.json, Rust from rust-toolchain.toml, and the Android
@@ -61,8 +79,14 @@ jobs:
           node scripts/Verify-ManifestVersions.mjs --tag "$RELEASE_TAG"
           node scripts/Format-ReleaseNotes.mjs --tag "$RELEASE_TAG" --output "$RUNNER_TEMP/release-notes.md"
 
+      # The same key as the ubuntu-24.04 entry of the "rust" job in ci.yml,
+      # which runs the same Clippy and test commands on main. A tag can restore
+      # caches saved on main, so verification compiles incrementally. Only this
+      # check job shares CI's cache; the jobs that sign keep their own.
       - name: Set up Rust
         uses: ./.github/actions/setup-rust
+        with:
+          cache-key: tauri-ubuntu-24.04
 
       - name: Install Linux system dependencies
         run: |
@@ -124,93 +148,45 @@ jobs:
               --notes-file "$RUNNER_TEMP/release-notes.md"
           fi
 
-  build-windows:
-    name: Windows
+  # One job per desktop target, all at once. fail-fast is off so that one
+  # target failing neither cancels the others nor makes them build again:
+  # "Re-run failed jobs" then repeats only the target that failed.
+  build-desktop:
+    name: ${{ matrix.name }}
     needs: prepare-release
-    permissions:
-      contents: write
-    environment: release
-    runs-on: windows-latest
-    timeout-minutes: 60
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Set up Node.js, pnpm and dependencies
-        uses: ./.github/actions/setup-node-pnpm
-
-      - name: Set up Rust
-        uses: ./.github/actions/setup-rust
-        with:
-          cache-key: tauri-windows
-
-      # The updater key is passed to the action, which exposes it only to the
-      # bundle-and-sign step. See the comment at the top of that action.
-      - name: Package, sign and upload Windows artifacts
-        uses: ./.github/actions/package-desktop
-        with:
-          tag: ${{ github.ref_name }}
-          signing-key: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          signing-key-password: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-          github-token: ${{ github.token }}
-
-  build-macos:
-    name: macOS (${{ matrix.arch }})
-    needs: build-windows
     permissions:
       contents: write
     environment: release
     strategy:
       fail-fast: false
-      max-parallel: 1
       matrix:
         include:
-          - target: aarch64-apple-darwin
-            arch: arm64
-          - target: x86_64-apple-darwin
-            arch: x64
-    runs-on: macos-latest
-    timeout-minutes: 90
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Set up Node.js, pnpm and dependencies
-        uses: ./.github/actions/setup-node-pnpm
-
-      - name: Set up Rust
-        uses: ./.github/actions/setup-rust
-        with:
-          targets: ${{ matrix.target }}
-          cache-key: tauri-macos-${{ matrix.arch }}
-
-      - name: Package, sign and upload macOS artifacts
-        uses: ./.github/actions/package-desktop
-        with:
-          tag: ${{ github.ref_name }}
-          target: ${{ matrix.target }}
-          signing-key: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          signing-key-password: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-          github-token: ${{ github.token }}
-
-  build-linux:
-    name: Linux
-    needs: build-macos
-    permissions:
-      contents: write
-    environment: release
-    # Deliberately the oldest supported image: the AppImage and .deb then run on
-    # glibc 2.35 and newer. The "package" job in ci.yml compiles and bundles on
-    # this image on every push. GitHub retires its oldest Ubuntu image some time
-    # after a new LTS image arrives; when ubuntu-22.04 is withdrawn, move this
-    # job and that CI matrix entry to the next oldest image and state the new
-    # minimum glibc in the release notes.
-    runs-on: ubuntu-22.04
-    timeout-minutes: 60
+          - name: Windows
+            runner: windows-latest
+            cache-key: tauri-windows
+          # Both macOS builds run on the arm64 image macos-latest; the x64
+          # build cross-compiles there. They are separate jobs, so neither
+          # waits for the other's runner.
+          - name: macOS (arm64)
+            runner: macos-latest
+            target: aarch64-apple-darwin
+            cache-key: tauri-macos-arm64
+          - name: macOS (x64)
+            runner: macos-latest
+            target: x86_64-apple-darwin
+            cache-key: tauri-macos-x64
+          # Deliberately the oldest supported image: the AppImage and .deb then
+          # run on glibc 2.35 and newer. The "package" job in ci.yml compiles
+          # and bundles on this image on every push. GitHub retires its oldest
+          # Ubuntu image some time after a new LTS image arrives; when
+          # ubuntu-22.04 is withdrawn, move this entry and that CI matrix entry
+          # to the next oldest image and state the new minimum glibc in the
+          # release notes.
+          - name: Linux
+            runner: ubuntu-22.04
+            cache-key: tauri-linux
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -218,6 +194,7 @@ jobs:
           persist-credentials: false
 
       - name: Install Linux system dependencies
+        if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y \
@@ -232,27 +209,31 @@ jobs:
       - name: Set up Rust
         uses: ./.github/actions/setup-rust
         with:
-          cache-key: tauri-linux
+          targets: ${{ matrix.target }}
+          cache-key: ${{ matrix.cache-key }}
 
-      - name: Package, sign and upload Linux artifacts
+      # The updater key is passed to the action, which exposes it only to the
+      # bundle-and-sign step. See the comment at the top of that action.
+      - name: Package, sign and upload ${{ matrix.name }} artifacts
         uses: ./.github/actions/package-desktop
         with:
           tag: ${{ github.ref_name }}
+          target: ${{ matrix.target }}
           signing-key: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           signing-key-password: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
           github-token: ${{ github.token }}
 
   build-android:
     name: Android (arm64)
-    needs: build-linux
-    # No status function is used, so this job also requires build-linux (and
-    # therefore every desktop job before it) to have succeeded.
+    # Runs next to the desktop builds. No status function is used, so it also
+    # requires prepare-release (and verify before it) to have succeeded.
+    needs: prepare-release
     if: vars.ENABLE_ANDROID_RELEASE == 'true'
     permissions:
       contents: write
     environment: release
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 60
     env:
       RELEASE_TAG: ${{ github.ref_name }}
       ANDROID_APPLICATION_ID: io.github.designer9999.landrop
@@ -434,9 +415,7 @@ jobs:
   publish-release:
     name: Publish completed release
     needs:
-      - build-windows
-      - build-macos
-      - build-linux
+      - build-desktop
       - build-android
     permissions:
       contents: write
@@ -445,24 +424,23 @@ jobs:
     timeout-minutes: 20
     env:
       RELEASE_TAG: ${{ github.ref_name }}
-    # always() lets this job run when build-android was skipped; every desktop
-    # result is then checked explicitly, so a failed, cancelled or skipped
-    # desktop job still blocks publication.
+    # !cancelled() lets this job run when build-android was skipped, but not
+    # after someone cancelled the run. The desktop result is "success" only
+    # when every target succeeded, so a failed, cancelled or skipped target
+    # still blocks publication.
     if: >-
       ${{
-        always()
-        && needs.build-windows.result == 'success'
-        && needs.build-macos.result == 'success'
-        && needs.build-linux.result == 'success'
+        !cancelled()
+        && needs.build-desktop.result == 'success'
         && (needs.build-android.result == 'success' || needs.build-android.result == 'skipped')
       }}
     steps:
-      - name: Check out release notes
+      - name: Check out release scripts and notes
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - name: Validate release assets and publish checksums
+      - name: Download and check release assets
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -491,14 +469,39 @@ jobs:
           require_asset "LanDrop_aarch64.app.tar.gz.sig"
           require_asset "LanDrop_x64.app.tar.gz"
           require_asset "LanDrop_x64.app.tar.gz.sig"
-          require_asset "latest.json"
           if [ "$ANDROID_RESULT" = "success" ]; then
             require_asset "landrop-android-arm64-release.apk"
           fi
 
+      # The rendered notes are both the release body and the "notes" field of
+      # latest.json, which the app shows before the user chooses to update.
+      # A latest.json or SHA256SUMS left by an earlier attempt is replaced.
+      - name: Build the updater manifest
+        run: |
+          node scripts/Format-ReleaseNotes.mjs --tag "$RELEASE_TAG" --output "$RUNNER_TEMP/release-notes.md"
+          node scripts/Build-UpdaterManifest.mjs \
+            --assets release-assets \
+            --tag "$RELEASE_TAG" \
+            --notes "$RUNNER_TEMP/release-notes.md" \
+            --output release-assets/latest.json
+
+      # Checked again without the script: the platform set, and that each
+      # entry points at the uploaded file and carries that file's signature.
+      - name: Validate the updater manifest and upload it with checksums
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
           VERSION="${RELEASE_TAG#v}"
           jq -e --arg version "$VERSION" '
-            .version == $version and (.platforms | type == "object")
+            .version == $version
+            and (.notes | type == "string" and length > 0)
+            and (.pub_date | type == "string")
+            and (.platforms | keys) == [
+              "darwin-aarch64", "darwin-aarch64-app", "darwin-x86_64", "darwin-x86_64-app",
+              "linux-x86_64", "linux-x86_64-appimage", "linux-x86_64-deb",
+              "windows-x86_64", "windows-x86_64-nsis"
+            ]
           ' release-assets/latest.json >/dev/null
 
           verify_updater_entry() {
@@ -533,9 +536,14 @@ jobs:
           }
 
           verify_updater_entry "windows-x86_64" "*_x64-setup.exe"
-          verify_updater_entry "linux-x86_64" "*_amd64.AppImage"
+          verify_updater_entry "windows-x86_64-nsis" "*_x64-setup.exe"
           verify_updater_entry "darwin-x86_64" "LanDrop_x64.app.tar.gz"
+          verify_updater_entry "darwin-x86_64-app" "LanDrop_x64.app.tar.gz"
           verify_updater_entry "darwin-aarch64" "LanDrop_aarch64.app.tar.gz"
+          verify_updater_entry "darwin-aarch64-app" "LanDrop_aarch64.app.tar.gz"
+          verify_updater_entry "linux-x86_64" "*_amd64.AppImage"
+          verify_updater_entry "linux-x86_64-appimage" "*_amd64.AppImage"
+          verify_updater_entry "linux-x86_64-deb" "*_amd64.deb"
 
           (
             cd release-assets
@@ -543,12 +551,10 @@ jobs:
               | sort -z \
               | xargs -0 sha256sum
           ) > release-assets/SHA256SUMS
-          gh release upload "$RELEASE_TAG" release-assets/SHA256SUMS --clobber
+          gh release upload "$RELEASE_TAG" release-assets/latest.json release-assets/SHA256SUMS --clobber
 
       - name: Publish draft
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-        run: |
-          node scripts/Format-ReleaseNotes.mjs --tag "$RELEASE_TAG" --output "$RUNNER_TEMP/release-notes.md"
-          gh release edit "$RELEASE_TAG" --notes-file "$RUNNER_TEMP/release-notes.md" --draft=false
+        run: gh release edit "$RELEASE_TAG" --notes-file "$RUNNER_TEMP/release-notes.md" --draft=false

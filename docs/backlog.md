@@ -107,8 +107,9 @@ and a record under `docs/releases/verification/`.
   receives only finished bundles would close this.
   ([Release process](release/process.md).)
 - The macOS Intel cross-build, updater signing, upload and publication first run when
-  a tag is pushed; CI rehearses everything before them. The December 2026 CI and
-  release rework has not run on GitHub yet.
+  a tag is pushed; CI rehearses everything before them. The parallel release builds,
+  the `latest.json` assembly in `publish-release` and `release-rerun.yml` have not run
+  on GitHub yet; the first tag after them is their first run.
   ([Release process](release/process.md).)
 - The Linux release is built on the `ubuntu-22.04` runner image to keep the glibc 2.35
   floor. GitHub retires its oldest image after a new LTS image arrives; moving to the

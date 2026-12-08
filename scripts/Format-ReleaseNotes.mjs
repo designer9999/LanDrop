@@ -12,9 +12,10 @@ import path from "node:path";
 import process from "node:process";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-// The rendered text is also passed to the updater manifest through an action
-// input, which reaches the action as an environment variable. Windows caps one
-// variable at 32,767 characters; staying well below keeps every runner safe.
+// The rendered text is also the `notes` field of latest.json, which every
+// installed app downloads when it checks for updates, so it is kept small. The
+// cap also stays well below the 32,767 characters Windows allows in one
+// environment variable, should the notes ever pass through an action input.
 export const MAX_RENDERED_BYTES = 24_000;
 
 const ABSOLUTE = /^(?:[a-z][a-z0-9+.-]*:|\/\/)/i;

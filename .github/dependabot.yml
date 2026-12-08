@@ -58,9 +58,9 @@ updates:
       interval: weekly
     ignore:
       # tauri-action 1.x renames the updater assets. The publish job in
-      # release.yml checks the 0.6 names exactly (for example
-      # LanDrop_x64.app.tar.gz), so the major update has to change both
-      # together. Updates within 0.x are still proposed.
+      # release.yml and scripts/Build-UpdaterManifest.mjs expect the 0.6 names
+      # exactly (for example LanDrop_x64.app.tar.gz), so the major update has
+      # to change them together. Updates within 0.x are still proposed.
       - dependency-name: tauri-apps/tauri-action
         update-types:
           - version-update:semver-major

@@ -47,21 +47,89 @@ the workflow does, and which parts are exercised before a tag exists.
 ## What the workflow does
 
 ```text
-verify -> prepare-release -> build-windows -> build-macos -> build-linux
-       -> build-android (optional) -> publish-release
+verify -> prepare-release -+-> build-desktop: Windows        -+-> publish-release
+                           +-> build-desktop: macOS (arm64)  -+
+                           +-> build-desktop: macOS (x64)    -+
+                           +-> build-desktop: Linux          -+
+                           +-> build-android (optional)      -+
 ```
 
 | Job | What it does |
 | --- | --- |
-| `verify` | Checks that the tag is on `main`, that tag and manifest versions agree and that the release notes render. Then runs the full frontend and Rust verification and both dependency audits |
+| `verify` | Checks that the tag is on `main`, that tag and manifest versions agree and that the release notes render. Then runs the full frontend and Rust verification and both dependency audits. It restores the Rust cache that CI's `rust` job saves on `main` for the same commands |
 | `prepare-release` | Creates a draft release with the rendered notes |
-| `build-windows`, `build-macos` (arm64, then x64), `build-linux` | Compile, bundle, sign the updater artifacts and upload them to the draft. They run one after another because each reads and rewrites `latest.json` on the draft |
-| `build-android` | Builds, checks, signs and uploads the arm64 APK. Runs only when the repository variable `ENABLE_ANDROID_RELEASE` is exactly `true` |
-| `publish-release` | Requires every desktop job to have succeeded and the Android job to have succeeded or been skipped. Checks that every expected asset exists and that each `latest.json` entry points at the uploaded file and carries its signature, uploads `SHA256SUMS`, and only then publishes the draft |
+| `build-desktop` | One job per target, all at the same time: Windows, macOS arm64, macOS x64 and Linux. Each compiles, bundles, signs its updater bundle and uploads its bundles and `.sig` files to the draft. None of them writes `latest.json`. Both macOS jobs run on the arm64 `macos-latest` image; the x64 build cross-compiles there |
+| `build-android` | Builds, checks, signs and uploads the arm64 APK, next to the desktop builds. Runs only when the repository variable `ENABLE_ANDROID_RELEASE` is exactly `true` |
+| `publish-release` | Requires every desktop job to have succeeded and the Android job to have succeeded or been skipped, and does not run after the run was cancelled. Checks that every expected asset exists, builds `latest.json` from the uploaded bundles and signatures, checks again that each entry points at the uploaded file and carries its signature, uploads `latest.json` and `SHA256SUMS`, and only then publishes the draft |
+
+A release takes about 15 to 20 minutes: about 3 to verify, 10 to 12 for the slowest
+build and 1 to publish. Waiting for a macOS runner comes on top; GitHub has warned
+that macOS arm64 runners may queue longer because of capacity.
 
 Nothing is public until `publish-release` finishes. A failed run leaves an unpublished
-draft. If the failure was transient, use **Re-run failed jobs** on the workflow run;
-the Android upload refuses to replace an APK that is already attached.
+draft. If the failure was transient, use **Re-run failed jobs** on the workflow run: it
+repeats only the jobs that failed, then `publish-release`. Do not use **Re-run all
+jobs**: the Android upload refuses to replace an APK that is already attached.
+
+### `latest.json`
+
+The desktop app's updater downloads `latest.json` from the latest release. tauri-action
+can write it, but each upload reads the copy on the release, adds its own platforms
+and replaces it, so builds that upload at the same time would lose each other's
+entries. That is why the builds used to run one after another. Now tauri-action only
+uploads (`includeUpdaterJson: false` in `.github/actions/package-desktop`), and
+`publish-release` runs `scripts/Build-UpdaterManifest.mjs` once, after every build has
+finished. The script:
+
+- lists each updater bundle under the keys tauri-action 0.6.2 used:
+  `windows-x86_64` and `windows-x86_64-nsis` (the NSIS installer), `darwin-x86_64` and
+  `darwin-x86_64-app`, `darwin-aarch64` and `darwin-aarch64-app` (the `.app.tar.gz`
+  archives), `linux-x86_64` and `linux-x86_64-appimage` (the AppImage) and
+  `linux-x86_64-deb`;
+- copies each signature from the bundle's `.sig` file and checks that it is a minisign
+  signature;
+- takes the version from the tag, the notes from the rendered release notes and the
+  download URLs from the tag and the asset names;
+- fails when a bundle or signature is missing, and when a `.sig` file belongs to a
+  bundle it has no entry for, rather than leaving that platform out.
+
+Its test (`scripts/Build-UpdaterManifest.test.mjs`) builds the manifest from the
+v2.1.0 asset list and requires it to equal the `latest.json` tauri-action published for
+v2.1.0, kept in `scripts/fixtures/latest-v2.1.0.json`. Adding a bundle target or moving
+to tauri-action 1.x means changing the script's table, that fixture and the asset
+checks in `publish-release` together.
+
+### When a runner does not appear
+
+GitHub cancels a job that no hosted runner picks up within 15 minutes, with the
+annotation "The job was not acquired by Runner of type hosted even after multiple
+attempts", and the run fails. The first attempt of v2.1.0 lost its macOS arm64 job this
+way. `timeout-minutes` cannot help, because it counts only from the moment a job
+starts, and a job inside the run cannot re-run it, because GitHub re-runs only
+completed runs.
+
+[`release-rerun.yml`](../../.github/workflows/release-rerun.yml) handles this. It
+starts when a Release run completes and, through the REST API with its own
+`GITHUB_TOKEN` (`actions: write`), re-runs the failed jobs once, only if:
+
+- the run concluded `failure` (a run someone cancelled concludes `cancelled` and is
+  left alone);
+- it was the run's first attempt;
+- every job that did not succeed or was skipped was cancelled without ever getting a
+  runner and without running a step (`scripts/Find-StarvedJobs.mjs`, tested with the
+  job list of the v2.1.0 run);
+- nobody has re-run the run in the meantime.
+
+The re-run repeats only the jobs that never started, then `publish-release`; jobs that
+succeeded keep their uploads. It does not act on a second attempt, on a job that ran
+and failed, or on a run that was cancelled, and leaves a notice in its own run saying
+so. In those cases, or when GitHub has not given up on a queued job yet, inspect the
+run and use **Re-run failed jobs** yourself. To stop a release, cancel the run: it is
+then neither published nor re-run automatically.
+
+`release-rerun.yml` runs from the default branch, so it takes effect once it is on
+`main`. If the `release` environment requires reviewers, the re-run jobs wait for
+approval again.
 
 The Linux build runs on Ubuntu 22.04 so that the AppImage and `.deb` work on glibc
 2.35 and newer.
@@ -130,7 +198,9 @@ has run on every push before a tag exists.
 | Android: toolchain setup, unsigned APK build, lint, JVM unit tests, ELF 16 KB check | Yes, the same action the release uses; CI also runs Clippy for the Android target |
 | Desktop: compile and bundle on Windows, macOS (arm64) and Ubuntu 22.04 | Yes, unsigned (`tauri bundle --no-sign`) |
 | macOS Intel cross-build | No |
-| Updater signing, upload, `latest.json`, asset validation, checksums, publication | No |
+| Building `latest.json` | The script's tests compare it with the published v2.1.0 manifest |
+| Deciding whether to re-run a run that lost a job to runner starvation | The script's tests use the job list of the v2.1.0 run; the re-run itself is not exercised |
+| Updater signing, upload, asset validation, checksums, publication | No |
 | Android signing, signature and metadata checks, upload | No |
 
 ## Repository setup the workflow relies on
@@ -161,7 +231,7 @@ Workflows do not repeat tool versions. To change one, edit its single source.
 | GitHub Actions | Pinned by commit in the workflows and composite actions; Dependabot proposes updates |
 
 `tauri-apps/tauri-action` stays on 0.6.x: version 1 renames the updater assets that
-`publish-release` checks by exact name. `cargo-audit` is pinned to 0.22.2 in both
+`publish-release` and `scripts/Build-UpdaterManifest.mjs` expect by exact name. `cargo-audit` is pinned to 0.22.2 in both
 workflows.
 
 ## Related

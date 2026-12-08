@@ -14,9 +14,15 @@ description: >-
 # splits the same work into `tauri build --no-bundle` (frontend and Rust
 # compilation, no key needed) and `tauri bundle` (packaging and updater
 # signing, which calls the same bundler code `tauri build` calls). The key is
-# therefore set only for `tauri bundle`, and tauri-action is left to do what
-# only it does: find the artifacts, upload them and maintain latest.json. Its
-# build command is replaced by a no-op because the bundles already exist.
+# therefore set only for `tauri bundle`, and tauri-action is left to find the
+# artifacts and upload them. Its build command is replaced by a no-op because
+# the bundles already exist.
+#
+# tauri-action does not write latest.json here. Its updater manifest step
+# reads the copy on the release, adds its own platforms and replaces it, so the
+# release builds, which run at the same time, would lose each other's entries.
+# publish-release in release.yml builds latest.json once, from the uploaded
+# bundles and .sig files, with scripts/Build-UpdaterManifest.mjs.
 #
 # Residual exposure: the key is still readable by pnpm, the Tauri CLI and the
 # packaging tools the CLI downloads and runs (NSIS, the AppImage tooling,
@@ -64,16 +70,6 @@ runs:
           exit 1
         fi
 
-    # The same text becomes the `notes` field of latest.json, which the app
-    # shows under "Release notes" before the user chooses to update.
-    - name: Render release notes for the updater manifest
-      if: inputs.tag != ''
-      id: notes
-      shell: bash
-      env:
-        RELEASE_TAG: ${{ inputs.tag }}
-      run: node scripts/Format-ReleaseNotes.mjs --tag "$RELEASE_TAG" --github-output body
-
     # Bash on every runner: PowerShell's pnpm shim drops the bare "--".
     - name: Compile without signing secrets
       shell: bash
@@ -103,19 +99,20 @@ runs:
 
     # Stay on v0.6.2: v1 renames the updater assets that the publish job in
     # release.yml matches by exact name.
-    - name: Upload artifacts and updater manifest to the draft release
+    - name: Upload bundles and signatures to the draft release
       if: inputs.tag != ''
       uses: tauri-apps/tauri-action@84b9d35b5fc46c1e45415bdb6144030364f7ebc5 # v0.6.2
       env:
         GITHUB_TOKEN: ${{ inputs.github-token }}
       with:
         tagName: ${{ inputs.tag }}
-        # Name and body are used only if the draft is missing; the release
-        # workflow creates it first. The body always feeds latest.json.
-        releaseName: LanDrop ${{ inputs.tag }}
-        releaseBody: ${{ steps.notes.outputs.body }}
+        # The release workflow creates the draft before any build starts. No
+        # releaseName is given, so a missing draft fails the upload instead of
+        # letting each parallel build create a draft of its own.
         releaseDraft: true
         prerelease: false
+        # See the header: latest.json is built once, in publish-release.
+        includeUpdaterJson: false
         # The action runs "<tauriScript> build <args>". The bundles above are
         # complete, so the command does nothing; the action still reads --target
         # from args to locate them.
