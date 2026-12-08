@@ -98,17 +98,12 @@ fn create_device_id(id_file: &Path) -> LoadedId {
     LoadedId { id, persisted }
 }
 
-/// Only a missing file (first launch) creates and persists a new id. A file
-/// that exists but cannot be read is never replaced: a transient lock would
+/// A missing file (first launch) creates and persists a new id. A file that
+/// exists but cannot be read is never replaced: a transient lock would
 /// otherwise change the device id for good and orphan history and per-peer
-/// folders. A file that exists but does not hold a UUID is kept under
-/// `device_id.txt.invalid-<unix-seconds>` before a new id is written.
-fn load_device_id(
-    id_file: &Path,
-    read: FileReader<'_>,
-    retry_delay: Duration,
-    now_unix_secs: u64,
-) -> LoadedId {
+/// folders. A file that exists but does not hold a UUID is overwritten with
+/// a new id.
+fn load_device_id(id_file: &Path, read: FileReader<'_>, retry_delay: Duration) -> LoadedId {
     let bytes = match read_with_retry(id_file, read, retry_delay) {
         Ok(bytes) => bytes,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -145,27 +140,9 @@ fn load_device_id(
         };
     }
 
-    let file_name = id_file
-        .file_name()
-        .and_then(|name| name.to_str())
-        .unwrap_or("device_id.txt");
-    let backup = id_file.with_file_name(format!("{file_name}.invalid-{now_unix_secs}"));
-    if let Err(error) = std::fs::rename(id_file, &backup) {
-        tracing::error!(
-            %error,
-            path = %id_file.display(),
-            "the device id file is not a valid device id and could not be set aside; \
-             using a temporary device id for this session"
-        );
-        return LoadedId {
-            id: Uuid::new_v4(),
-            persisted: false,
-        };
-    }
     tracing::warn!(
         path = %id_file.display(),
-        backup = %backup.display(),
-        "the device id file was not a valid device id; it was kept as a backup and replaced"
+        "the device id file was not a valid device id; replacing it with a new one"
     );
     create_device_id(id_file)
 }
@@ -224,11 +201,8 @@ impl DeviceIdentity {
             "create the app data directory",
         );
 
-        let now_unix_secs = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |elapsed| elapsed.as_secs());
         let mut read = |path: &Path| std::fs::read(path);
-        let loaded = load_device_id(&id_file, &mut read, ID_READ_RETRY_DELAY, now_unix_secs);
+        let loaded = load_device_id(&id_file, &mut read, ID_READ_RETRY_DELAY);
         let alias = load_alias(&alias_file, &mut read, ID_READ_RETRY_DELAY);
 
         let device_type = if cfg!(target_os = "android") {
@@ -261,7 +235,6 @@ mod tests {
     use std::path::{Path, PathBuf};
     use std::time::Duration;
 
-    const NOW: u64 = 1_700_000_000;
     const STORED: &str = "550e8400-e29b-41d4-a716-446655440000";
 
     fn test_directory(label: &str) -> PathBuf {
@@ -272,12 +245,7 @@ mod tests {
     }
 
     fn load(id_file: &Path) -> super::LoadedId {
-        load_device_id(
-            id_file,
-            &mut |path| std::fs::read(path),
-            Duration::ZERO,
-            NOW,
-        )
+        load_device_id(id_file, &mut |path| std::fs::read(path), Duration::ZERO)
     }
 
     fn sharing_violation() -> std::io::Error {
@@ -300,10 +268,7 @@ mod tests {
             "the id is stable across launches"
         );
         let entries = std::fs::read_dir(&directory).unwrap().count();
-        assert_eq!(
-            entries, 1,
-            "no staging or backup file on a clean first launch"
-        );
+        assert_eq!(entries, 1, "no staging file left on a clean first launch");
         std::fs::remove_dir_all(directory).unwrap();
     }
 
@@ -320,7 +285,7 @@ mod tests {
             }
             std::fs::read(path)
         };
-        let loaded = load_device_id(&id_file, &mut flaky, Duration::ZERO, NOW);
+        let loaded = load_device_id(&id_file, &mut flaky, Duration::ZERO);
         assert_eq!(loaded.id.to_string(), STORED);
         assert!(loaded.persisted);
         assert_eq!(std::fs::read_to_string(&id_file).unwrap(), STORED);
@@ -337,7 +302,7 @@ mod tests {
             attempts += 1;
             Err(sharing_violation())
         };
-        let loaded = load_device_id(&id_file, &mut locked, Duration::ZERO, NOW);
+        let loaded = load_device_id(&id_file, &mut locked, Duration::ZERO);
         assert!(!loaded.persisted, "the fallback id must stay in memory");
         assert!(attempts > 1, "a present but unreadable file is retried");
         assert_eq!(
@@ -350,7 +315,7 @@ mod tests {
     }
 
     #[test]
-    fn invalid_id_file_is_preserved_before_a_new_id_is_written() {
+    fn invalid_id_file_is_overwritten_with_a_new_id() {
         for garbage in ["not-a-uuid", "", "   \n"] {
             let directory = test_directory("invalid");
             let id_file = directory.join("device_id.txt");
@@ -362,10 +327,9 @@ mod tests {
                 loaded.id.to_string()
             );
             assert_eq!(
-                std::fs::read_to_string(directory.join(format!("device_id.txt.invalid-{NOW}")))
-                    .unwrap(),
-                garbage,
-                "the unparseable file is kept for recovery"
+                std::fs::read_dir(&directory).unwrap().count(),
+                1,
+                "no copy of the invalid file is kept"
             );
             std::fs::remove_dir_all(directory).unwrap();
         }

@@ -136,13 +136,13 @@ describe("session device discovery", () => {
     expect(app.draft.replyingTo?.id).toBe(old.id);
   });
 
-  it("treats history from LanDrop 1.8 as already read", () => {
+  it("treats stored history as read when no read markers were saved", () => {
     const previous = new AppState();
     previous.upsertDevice(laptop);
     previous.messages.receiveText({ peerId: laptop.id, text: "old news", id: "m1" });
-    const { lastReadAt: _ignored, ...v1Snapshot } = exportAppState(previous);
+    const { lastReadAt: _ignored, ...withoutMarkers } = exportAppState(previous);
     const restored = new AppState();
-    hydrateAppState(restored, { ...v1Snapshot, version: 1 }, previous.messages.all);
+    hydrateAppState(restored, withoutMarkers, previous.messages.all);
     restored.upsertDevice({ ...laptop, id: "other" });
     expect(restored.totalUnread).toBe(0);
     restored.messages.receiveText({ peerId: laptop.id, text: "new", id: "m2" });

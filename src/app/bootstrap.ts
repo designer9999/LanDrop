@@ -24,7 +24,6 @@ import { getReceiveFolderSettings } from "$lib/platform/settings";
 import type { NotificationTarget, UnlistenFn } from "$lib/platform/types";
 import { applyMica } from "$lib/platform/window";
 import type { LogEntry } from "$lib/state/model";
-import type { SnackbarAction } from "$lib/state/snackbar.svelte";
 import { errorText } from "$lib/utils/errors";
 import { describeDiscoveryFailure } from "../features/peers/discovery";
 import { restoreSavedState } from "./restore";
@@ -32,10 +31,8 @@ import type { AppServices } from "./services";
 import { repairStoredMessagePaths } from "./stored-paths";
 
 export interface StartupHooks {
-  /** Show a short message to the user, with an action when it offers one. */
-  notify: (message: string, action?: SnackbarAction) => void;
-  /** Start the app again from what is stored (reload the page). */
-  reload: () => void;
+  /** Show a short message to the user. */
+  notify: (message: string) => void;
   /** A native notification was clicked. */
   onNotificationTarget: (target: NotificationTarget) => void;
   /** Whether the translucent window backdrop is switched on. */
@@ -165,7 +162,6 @@ export function startApp(
       autosave,
       history,
       notify: hooks.notify,
-      reload: hooks.reload,
       alive,
     });
     await listenForNotificationClicks();

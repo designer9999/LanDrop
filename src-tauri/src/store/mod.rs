@@ -1,9 +1,5 @@
-//! Files the app keeps for the frontend: the message history database, and
-//! the two operations on the store plugin's `app-state.json` that the
-//! frontend's migration and recovery need.
+//! Files the app keeps for the frontend: the message history database.
 
-pub(crate) mod app_state;
-mod aside;
 pub(crate) mod history;
 
 use std::path::{Path, PathBuf};
@@ -15,21 +11,20 @@ use serde_json::Value;
 use serde_json::value::RawValue;
 
 use crate::error::AppError;
-use history::{HistoryDb, HistoryStats, ImportOutcome, Opened};
+use history::{HistoryDb, Opened};
 
-/// `history_load`: every message in order, whether the one-time import has
-/// run, and where a damaged database was moved this session (else `null`).
+/// `history_load`: every message in order, and whether a damaged database
+/// was reset since the last load (reported once).
 #[derive(Serialize)]
 pub(crate) struct HistoryLoad {
     messages: Vec<Box<RawValue>>,
-    imported: bool,
-    quarantined: Option<String>,
+    reset: bool,
 }
 
 /// The one owner of the history database. Its connection is opened once, on
 /// first use, and only ever touched under the lock on the blocking pool. An
 /// open that failed is not retried: every call reports it for the rest of
-/// the session, and nothing is created in place of the file.
+/// the session.
 #[derive(Clone)]
 pub(crate) struct History {
     inner: Arc<Inner>,
@@ -54,7 +49,7 @@ impl Inner {
     }
 
     fn open(&self) -> Result<Opened, String> {
-        HistoryDb::open(&self.path, unix_seconds()).map_err(|error| {
+        HistoryDb::open(&self.path).map_err(|error| {
             tracing::error!(path = %self.path.display(), %error, "message history is unavailable");
             error.to_string()
         })
@@ -83,10 +78,8 @@ impl History {
     }
 
     /// Delete the voice notes in `directory` that no stored message shows,
-    /// made before `made_before` (`media::voice::sweep_unshown`). Only when
-    /// the history is what it was: not when it failed to open, and not when
-    /// a damaged database was ever moved aside, since the messages that one
-    /// holds may still show them. Blocking; returns how many were deleted.
+    /// made before `made_before` (`media::voice::sweep_unshown`). Not when
+    /// the history failed to open. Blocking; returns how many were deleted.
     pub(crate) fn sweep_voice_notes(&self, directory: &Path, made_before: SystemTime) -> usize {
         let state = self
             .inner
@@ -96,9 +89,6 @@ impl History {
         let Some(Ok(opened)) = state.as_ref() else {
             return 0;
         };
-        if opened.quarantined.is_some() || history::has_damaged_copy(&self.inner.path) {
-            return 0;
-        }
         crate::media::voice::sweep_unshown(directory, made_before, |name| {
             opened.db.mentions(name).unwrap_or(true)
         })
@@ -116,11 +106,7 @@ impl History {
         self.run(|opened| {
             Ok(HistoryLoad {
                 messages: opened.db.load_all()?,
-                imported: opened.db.is_imported()?,
-                quarantined: opened
-                    .quarantined
-                    .as_ref()
-                    .map(|path| path.to_string_lossy().into_owned()),
+                reset: std::mem::take(&mut opened.reset),
             })
         })
         .await
@@ -134,39 +120,6 @@ impl History {
         self.run(move |opened| opened.db.apply(&upserts, &deletes))
             .await
     }
-
-    pub(crate) async fn import_legacy(
-        &self,
-        messages: Vec<Value>,
-    ) -> Result<ImportOutcome, AppError> {
-        self.run(move |opened| opened.db.import_legacy(&messages))
-            .await
-    }
-
-    pub(crate) async fn stats(&self) -> Result<HistoryStats, AppError> {
-        self.run(|opened| opened.db.stats()).await
-    }
-
-    pub(crate) async fn load_conversation(
-        &self,
-        peer_id: String,
-        before: Option<String>,
-        limit: u32,
-    ) -> Result<Vec<Box<RawValue>>, AppError> {
-        self.run(move |opened| {
-            opened
-                .db
-                .load_conversation(&peer_id, before.as_deref(), limit)
-        })
-        .await
-    }
-}
-
-/// Seconds since the Unix epoch, for the names of files moved aside.
-pub(crate) fn unix_seconds() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |elapsed| elapsed.as_secs())
 }
 
 #[cfg(test)]
@@ -205,31 +158,8 @@ mod tests {
             .unwrap();
         assert_eq!(
             serde_json::to_value(history.load().await.unwrap()).unwrap(),
-            json!({ "messages": [message("m1")], "imported": false, "quarantined": null })
+            json!({ "messages": [message("m1")], "reset": false })
         );
-
-        let imported = history
-            .import_legacy(vec![message("m1"), message("m3")])
-            .await
-            .unwrap();
-        assert_eq!(
-            serde_json::to_value(imported).unwrap(),
-            json!({ "inserted": 1, "alreadyImported": false })
-        );
-        assert_eq!(
-            serde_json::to_value(history.load().await.unwrap()).unwrap()["imported"],
-            json!(true)
-        );
-
-        let stats = serde_json::to_value(history.stats().await.unwrap()).unwrap();
-        assert_eq!(stats["count"], json!(2));
-        assert!(stats["bytes"].as_u64().unwrap() > 0, "{stats}");
-
-        let page = history
-            .load_conversation("alice".to_string(), Some("m3".to_string()), 10)
-            .await
-            .unwrap();
-        assert_eq!(serde_json::to_value(page).unwrap(), json!([message("m1")]));
 
         drop(history);
         std::fs::remove_dir_all(directory).unwrap();
@@ -262,7 +192,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn voice_notes_no_stored_message_shows_are_swept_only_from_a_sound_history() {
+    async fn voice_notes_no_stored_message_shows_are_swept() {
         let directory = created_test_directory("history-voice-sweep");
         let voice = directory.join("voice");
         std::fs::create_dir(&voice).unwrap();
@@ -275,13 +205,6 @@ mod tests {
             .await
             .unwrap();
 
-        // A damaged database moved aside, now or in an earlier run, may still show them.
-        let damaged = directory.join(format!("{HISTORY_FILE}.corrupt-7"));
-        std::fs::write(&damaged, b"not a database").unwrap();
-        assert_eq!(history.sweep_voice_notes(&voice, SystemTime::now()), 0);
-        assert!(draft.exists());
-
-        std::fs::remove_file(&damaged).unwrap();
         assert_eq!(history.sweep_voice_notes(&voice, SystemTime::now()), 1);
         assert!(shown.exists(), "a stored message shows it");
         assert!(!draft.exists(), "no message shows it");
@@ -293,11 +216,9 @@ mod tests {
     #[test]
     fn a_history_that_did_not_open_sweeps_nothing() {
         let directory = created_test_directory("history-voice-sweep-failed");
+        // A directory where the database should be: it cannot be opened.
         let path = directory.join(HISTORY_FILE);
-        {
-            let conn = rusqlite::Connection::open(&path).unwrap();
-            conn.pragma_update(None, "user_version", 99).unwrap();
-        }
+        std::fs::create_dir(&path).unwrap();
         let voice = directory.join("voice");
         std::fs::create_dir(&voice).unwrap();
         let note = earlier_voice_note(&voice, "voice-note-20261201-101010-aaaaaaaa.m4a");
@@ -313,8 +234,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_corrupt_file_is_moved_aside_once_and_reported_on_every_load() {
-        let directory = created_test_directory("history-owner-corrupt");
+    async fn a_damaged_file_is_reset_and_reported_once() {
+        let directory = created_test_directory("history-owner-damaged");
         let path = directory.join(HISTORY_FILE);
         std::fs::write(&path, b"not a database at all\n".repeat(100)).unwrap();
         let history = History::new(path);
@@ -326,40 +247,31 @@ mod tests {
         let first = serde_json::to_value(history.load().await.unwrap()).unwrap();
         let second = serde_json::to_value(history.load().await.unwrap()).unwrap();
 
-        let aside = first["quarantined"].as_str().unwrap().to_string();
-        assert!(aside.contains("history.sqlite3.corrupt-"), "{aside}");
+        assert_eq!(first, json!({ "messages": [message("m1")], "reset": true }));
         assert_eq!(
-            std::fs::read(&aside).unwrap(),
-            b"not a database at all\n".repeat(100)
+            second,
+            json!({ "messages": [message("m1")], "reset": false })
         );
-        assert_eq!(first["messages"], json!([message("m1")]));
-        assert_eq!(second, first);
-        let corrupt_files = std::fs::read_dir(&directory)
-            .unwrap()
-            .filter(|entry| {
-                entry
-                    .as_ref()
-                    .unwrap()
-                    .file_name()
-                    .to_string_lossy()
-                    .contains(".corrupt-")
-            })
-            .count();
-        assert_eq!(corrupt_files, 1);
+        // No copy of the damaged file is kept: only the database and SQLite's own files.
+        for entry in std::fs::read_dir(&directory).unwrap() {
+            let name = entry.unwrap().file_name().to_string_lossy().into_owned();
+            assert!(
+                [HISTORY_FILE, "history.sqlite3-wal", "history.sqlite3-shm"]
+                    .contains(&name.as_str()),
+                "{name}"
+            );
+        }
 
         drop(history);
         std::fs::remove_dir_all(directory).unwrap();
     }
 
     #[tokio::test]
-    async fn a_failed_open_is_reported_to_every_call_and_creates_nothing() {
+    async fn a_failed_open_is_reported_to_every_call_and_deletes_nothing() {
         let directory = created_test_directory("history-owner-failed");
+        // A directory where the database should be: it cannot be opened.
         let path = directory.join(HISTORY_FILE);
-        {
-            let conn = rusqlite::Connection::open(&path).unwrap();
-            conn.pragma_update(None, "user_version", 99).unwrap();
-        }
-        let before = std::fs::read(&path).unwrap();
+        std::fs::create_dir(&path).unwrap();
         let history = History::new(path.clone());
         history.open_now();
 
@@ -378,9 +290,8 @@ mod tests {
             .await
             .unwrap_err();
         assert!(matches!(error, AppError::Storage(_)), "{error:?}");
-        assert!(history.import_legacy(vec![message("m1")]).await.is_err());
 
-        assert_eq!(std::fs::read(&path).unwrap(), before);
+        assert!(path.is_dir());
         assert_eq!(std::fs::read_dir(&directory).unwrap().count(), 1);
         drop(history);
         std::fs::remove_dir_all(directory).unwrap();

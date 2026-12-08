@@ -183,7 +183,7 @@ export function installDemoBackend(options: DemoBackendOptions): DemoBackend {
 
       // ── The history database ──
       case "history_load":
-        return { messages: historyInOrder(), imported: true, quarantined: null };
+        return { messages: historyInOrder(), reset: false };
       case "history_apply": {
         const { upserts, deletes } = args as {
           upserts: { id: string; timestamp: string }[];
@@ -193,18 +193,6 @@ export function installDemoBackend(options: DemoBackendOptions): DemoBackend {
         for (const message of upserts) history.set(message.id, message);
         return null;
       }
-      case "history_import_legacy":
-        return { inserted: 0, alreadyImported: true };
-      case "history_load_conversation":
-        return historyInOrder().filter(
-          (message) => (message as { peerId?: string }).peerId === args.peerId,
-        );
-      case "history_stats":
-        return { count: history.size, bytes: 0 };
-      case "backup_app_state_file":
-        return false;
-      case "quarantine_app_state_file":
-        return null;
 
       // ── Status and identity ──
       case "get_status":

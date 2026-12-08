@@ -131,11 +131,6 @@ pub fn run() {
             commands::take_notification_activations,
             commands::history_load,
             commands::history_apply,
-            commands::history_import_legacy,
-            commands::history_stats,
-            commands::history_load_conversation,
-            commands::backup_app_state_file,
-            commands::quarantine_app_state_file,
         ])
         .run(tauri::generate_context!())
         .expect("error while running LanDrop");

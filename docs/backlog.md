@@ -69,9 +69,9 @@ and a record under `docs/releases/verification/`.
   drafts are not saved either. (December 2026 voice-note commit.)
 - **Paging from the database.** The interface loads the whole history at startup and
   renders a window of it, which measured well at 50,000 messages. If conversations
-  grow past what that comfortably holds, page from the database instead;
-  `history_load_conversation` exists for this and is unused. (December 2026 history
-  commits.)
+  grow past what that comfortably holds, page from the database instead (by
+  `peer_id`, `ts` and `seq`, which the `messages_peer_ts_seq` index covers). (December
+  2026 history commits.)
 - **Pasted media on desktop** lives in the cache and is pruned after 90 days or
   beyond 1 GiB, after which the sender's own bubble shows it as unavailable. A paste
   could get a durable history copy like an Android pick. ([Storage](architecture/storage.md).)

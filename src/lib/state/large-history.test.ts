@@ -37,7 +37,7 @@ function storedHistory(): string {
     if (index % 50 === 0) message.reactions = { theirs: "👍" };
     return message;
   });
-  return JSON.stringify({ messages, imported: true, quarantined: null });
+  return JSON.stringify({ messages, reset: false });
 }
 
 function time<T>(run: () => T): [T, number] {

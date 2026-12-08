@@ -1,24 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { AppState } from "$lib/state/app-state.svelte";
-import type { PersistedAppState } from "$lib/state/model";
-import {
-  clearLegacyState,
-  exportAppState,
-  hydrateAppState,
-  isOlderSnapshot,
-  loadLegacyState,
-  snapshotMessages,
-} from "./snapshot";
-
-/** A stand-in for localStorage holding the given keys. */
-function storage(entries: Record<string, string>) {
-  const items = new Map(Object.entries(entries));
-  return {
-    getItem: (key: string) => items.get(key) ?? null,
-    removeItem: (key: string) => void items.delete(key),
-    keys: () => [...items.keys()],
-  };
-}
+import type { MessageEntry, PersistedAppState } from "$lib/state/model";
+import { exportAppState, hydrateAppState } from "./snapshot";
 
 const laptop = { id: "laptop", alias: "Laptop", device_type: "desktop", ip: "192.168.1.10" };
 
@@ -94,12 +77,9 @@ describe("hydrateAppState", () => {
 
   it("takes the stored messages, and gives each conversation a device", () => {
     const app = new AppState();
-    const messages = snapshotMessages({
-      ...snapshot,
-      messages: [
-        { id: "m1", peerId: "ghost", direction: "received", text: "hi", timestamp: "2026-01-01" },
-      ],
-    });
+    const messages: MessageEntry[] = [
+      { id: "m1", peerId: "ghost", direction: "received", text: "hi", timestamp: "2026-01-01" },
+    ];
 
     hydrateAppState(app, snapshot, messages);
 
@@ -111,21 +91,29 @@ describe("hydrateAppState", () => {
 
   it("starts from the defaults when there is no snapshot, with the stored messages read", () => {
     const app = new AppState();
-    const messages = snapshotMessages({
-      ...snapshot,
-      messages: [
-        { id: "m1", peerId: "laptop", direction: "received", text: "hi", timestamp: "2026-01-01" },
-      ],
-    });
+    const messages: MessageEntry[] = [
+      { id: "m1", peerId: "laptop", direction: "received", text: "hi", timestamp: "2026-01-01" },
+    ];
     hydrateAppState(app, null, messages);
     expect(app.settings.notificationsEnabled).toBe(true);
     expect(app.devices.all.map((device) => device.id)).toEqual(["laptop"]);
     expect(app.totalUnread).toBe(0);
   });
 
-  it("fills in defaults a snapshot from an older version does not have", () => {
+  it("uses nothing of a snapshot of another version, its messages included", () => {
     const app = new AppState();
-    hydrateAppState(app, { version: 1, devices: [] } as unknown as PersistedAppState, []);
+    const older = {
+      ...snapshot,
+      version: 2,
+      devices: [{ id: "laptop", alias: "Laptop", device_type: "desktop", ip: "" }],
+      messages: [
+        { id: "m1", peerId: "laptop", direction: "received", text: "hi", timestamp: "2026-01-01" },
+      ],
+      lastReadAt: { laptop: "2026-01-01" },
+    } as unknown as PersistedAppState;
+    hydrateAppState(app, older, []);
+    expect(app.devices.all).toEqual([]);
+    expect(app.messages.all).toEqual([]);
     expect(app.settings.notificationsEnabled).toBe(true);
     expect(app.settings.popOnReceive).toBe(false);
     expect(app.settings.hotkeys).toEqual({ quickSend: "F3", enabled: false });
@@ -145,105 +133,5 @@ describe("hydrateAppState", () => {
     });
     hydrateAppState(app, exportAppState(app), app.messages.all);
     expect(released).toEqual([]);
-  });
-});
-
-describe("a snapshot from before version 3", () => {
-  const older = (messages: unknown): PersistedAppState =>
-    ({ version: 2, devices: [], messages }) as unknown as PersistedAppState;
-
-  it("still holds messages, of which only the valid ones are taken", () => {
-    const messages = snapshotMessages(
-      older([
-        { id: "m1", peerId: "ghost", direction: "received", text: "hi", timestamp: "2026-01-01" },
-        { id: "m2", direction: "received", text: "no peer" },
-        "not a message",
-      ]),
-    );
-    expect(messages.map((message) => message.id)).toEqual(["m1"]);
-    expect(snapshotMessages(older(undefined))).toEqual([]);
-  });
-
-  it("is older than the format written now, and so is one without a version", () => {
-    expect(isOlderSnapshot(older([]))).toBe(true);
-    expect(isOlderSnapshot({ devices: [] } as unknown as PersistedAppState)).toBe(true);
-    expect(isOlderSnapshot(exportAppState(new AppState()))).toBe(false);
-  });
-});
-
-describe("state left behind by LanDrop 1.x", () => {
-  it("is absent on a fresh install, and where there is no localStorage at all", () => {
-    expect(loadLegacyState(storage({}))).toBeNull();
-    expect(loadLegacyState(storage({ "landrop-theme": "{}" }))).toBeNull();
-    expect(loadLegacyState(null)).toBeNull();
-  });
-
-  it("is read into a snapshot", () => {
-    const legacy = loadLegacyState(
-      storage({
-        "landrop-devices": JSON.stringify([{ id: "laptop", alias: "Laptop" }]),
-        "landrop-active-device": "laptop",
-        "landrop-messages": JSON.stringify([
-          { id: "m1", peerId: "laptop", direction: "sent", text: "old", timestamp: "2025-01-01" },
-          { junk: true },
-        ]),
-        "landrop-settings": JSON.stringify({ n: false, pop: true }),
-        "landrop-hotkeys": JSON.stringify({ quickSend: "F8" }),
-      }),
-    );
-    expect(legacy).toMatchObject({
-      version: 1,
-      activeDeviceId: "laptop",
-      notificationsEnabled: false,
-      popOnReceive: true,
-      // Missing fields come from the defaults.
-      hotkeys: { quickSend: "F8", enabled: false },
-    });
-    expect(legacy?.devices).toEqual([{ id: "laptop", alias: "Laptop" }]);
-    expect(legacy?.messages?.map((message) => message.id)).toEqual(["m1"]);
-    expect(legacy?.lastReadAt).toBeUndefined();
-  });
-
-  it("survives a key that holds something other than JSON", () => {
-    const legacy = loadLegacyState(
-      storage({ "landrop-messages": "{not json", "landrop-settings": "also not json" }),
-    );
-    expect(legacy).toMatchObject({ messages: [], notificationsEnabled: true, popOnReceive: false });
-  });
-
-  it("is hydrated as read: old history does not flood the unread badge", () => {
-    const app = new AppState();
-    const legacy = loadLegacyState(
-      storage({
-        "landrop-messages": JSON.stringify([
-          {
-            id: "m1",
-            peerId: "laptop",
-            direction: "received",
-            text: "old",
-            timestamp: "2025-01-01",
-          },
-        ]),
-      }),
-    );
-    hydrateAppState(app, legacy, snapshotMessages(legacy as PersistedAppState));
-    expect(app.conversations).toHaveLength(1);
-    expect(app.totalUnread).toBe(0);
-  });
-
-  it("is removed key by key, leaving everything else in localStorage alone", () => {
-    const store = storage({
-      "landrop-devices": "[]",
-      "landrop-active-device": "x",
-      "landrop-messages": "[]",
-      "landrop-activity": "[]",
-      "landrop-settings": "{}",
-      "landrop-receive-options": "{}",
-      "landrop-hotkeys": "{}",
-      "landrop-theme": "{}",
-    });
-    clearLegacyState(store);
-    expect(store.keys()).toEqual(["landrop-theme"]);
-    expect(() => clearLegacyState(null)).not.toThrow();
   });
 });

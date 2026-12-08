@@ -40,9 +40,9 @@ Linux); it is skipped on Wayland.
 Only a missing `device_id.txt` creates a new UUID. A file that cannot be read is
 retried; if it still cannot be read, the session runs with a temporary UUID that is
 not saved, so the stored identity survives. A file that holds something other than a
-UUID is renamed to `device_id.txt.invalid-<unix seconds>` and a new UUID is created.
+UUID is overwritten with a new UUID.
 
-### Settings snapshot (version 3)
+### Settings snapshot
 
 `app-state.json` holds one key, `app-state`, with:
 
@@ -55,14 +55,13 @@ UUID is renamed to `device_id.txt.invalid-<unix seconds>` and a new UUID is crea
 | `hotkeys` | The global shortcut |
 | `activeDeviceId`, `receiveOptions` | Always `null` and `{}`; receive routing lives in `receive_folders.json` |
 
-Messages are not in the snapshot since version 3. It is saved shortly after a change
-and at once when the window loses focus, is hidden (an Android app going to the
-background) or closes. It is never saved before it has been read: when
-`app-state.json` exists but cannot be read, nothing is written to it for the rest of
-the session, and the user is offered **Reset**. Reset moves the file aside to
-`app-state.json.unreadable-<unix seconds>` only when it can be read but does not parse,
-and then starts again with default settings; a file that cannot be read right now
-(locked, not permitted) or that parses is left in place and the error is shown.
+Messages are not in the snapshot. It is saved shortly after a change and at once when
+the window loses focus, is hidden (an Android app going to the background) or closes.
+It is never saved before it has been read. A snapshot of any other version, such as
+one from 2.0.x with its messages, is not used: the defaults apply and the next save
+replaces it. So is a file that cannot be parsed; no copy of it is kept. A file that
+cannot be read right now (locked, not permitted) is not written for the rest of the
+session, so good settings are not replaced, and the user is told.
 
 ### Message history
 
@@ -73,8 +72,8 @@ lock. It runs in WAL mode.
 - **Schema.** One row per message in `messages(id, peer_id, ts, seq, body)`, where
   `body` is the interface's message JSON exactly as it was sent and `seq` keeps the
   stored order of messages with equal timestamps; a `meta` table records the next
-  `seq` and whether the one-time import has run. Migrations are numbered by SQLite's
-  `user_version`; a released step is never edited.
+  `seq`. Migrations are numbered by SQLite's `user_version`; a released step is never
+  edited.
 - **Limits.** An ID of at most 256 bytes, a timestamp of at most 64 bytes, a body of
   at most 8 MiB. The interface does not send a message beyond them; it keeps showing
   it until the app closes and tells the user it is not saved.
@@ -82,37 +81,17 @@ lock. It runs in WAL mode.
   object identity, collects the changes per message ID for 250 ms, and writes them in
   one transaction (`history_apply`), one write at a time. A failed write is kept and
   retried after 1, 2, 4 … up to 30 seconds, with any later changes on top; nothing is
-  dropped. The queue is flushed when the window loses focus, is hidden or unloads,
-  before an update installs, and before **Reset** reloads the app. There is no message
-  limit.
+  dropped. The queue is flushed when the window loses focus, is hidden or unloads, and
+  before an update installs. There is no message limit.
 - **Opening.** Before anything is written the database must pass SQLite's quick check
-  and have a schema this version can read. A file that is not a database or fails the
-  check is moved aside, with its sidecar files, to
-  `history.sqlite3.corrupt-<unix seconds>` (a taken name gets `-1`, `-2`, …), a new
-  database is started, and the user is told. A database written by a newer LanDrop, or
-  one that is locked or unreadable, is left exactly as it is: every history command
-  fails with `storage` for the session, nothing is created in its place, and new
-  messages are shown but not saved.
-
-### Migration from the version 2 snapshot
-
-Until version 3, `app-state.json` also held every message (at most 2,000). At the
-first start of a version that has the database, the messages move once, in this
-order:
-
-1. The snapshot's messages are imported with `history_import_legacy`, which never
-   replaces a stored message and runs once per database.
-2. The history is read back, and every imported message must be in it.
-3. `app-state.json` is copied to `app-state.v2.backup.json` beside it. An existing
-   backup is never replaced.
-4. Only then is the snapshot written again in version 3, without messages.
-
-If any step fails, `app-state.json` stays as it is, the messages are still shown for
-that session, and the move is tried again at the next start. A message larger than the
-database accepts is not moved; it stays in the backup, and the log says so.
-State that LanDrop 1.x kept in the WebView's `localStorage` is imported the same way
-(there is no file to back up), and those keys are removed only after the new snapshot
-was saved.
+  and have a schema this version can read. A file that is not a database, fails the
+  check or was written by a newer LanDrop is deleted with its sidecar files (`-wal`,
+  `-shm`, `-journal`), a new, empty database is created, and the log and the user are
+  told once: "Message history was damaged and has been reset." No copy is kept. A
+  database that cannot be opened for another reason (locked, not permitted) is left
+  exactly as it is: every history command fails with `storage` for the session,
+  nothing is deleted or created in its place, and new messages are shown but not
+  saved.
 
 ## Receive folders and part files
 
@@ -133,7 +112,7 @@ written before the app started.
 | Location | What | Removed |
 | --- | --- | --- |
 | Data `media_history/` | Durable copies of files sent from Android, so the message can still show them after the picker's URI has expired | When no message shows the file any more |
-| Data `voice/` | Voice notes, recorded (`save_voice_note`) or received; at most 32 MiB each | When no message shows the file any more; a recording discarded from a draft at once. At startup, voice notes from earlier runs that no stored message names (a draft left when the app quit) are deleted, unless the history failed to open or a damaged database was ever moved aside |
+| Data `voice/` | Voice notes, recorded (`save_voice_note`) or received; at most 32 MiB each | When no message shows the file any more; a recording discarded from a draft at once. At startup, voice notes from earlier runs that no stored message names (a draft left when the app quit) are deleted, unless the history failed to open |
 | Cache `send_cache/` | Android staging copies, one directory per picked file | After the send that used them, and all of them at startup |
 | Cache `thumbnails/` | Generated thumbnails, keyed by the source's path, file size and modification time and the requested size | At startup: older than 30 days, then the oldest until the folder is at most 256 MiB |
 | Cache `paste/` | Pasted images, videos and audio, under unpredictable names | At startup: older than 90 days, then the oldest until the folder is at most 1 GiB |
@@ -152,10 +131,8 @@ in its receive folder and is not affected.
 - Received files in any receive folder, including `files/received/` on Android.
   Deleting or clearing a conversation removes the messages, not the files.
 - Files exported on Android to `Pictures/LanDrop` or `Download/LanDrop`.
-- The backups and asides: `app-state.v2.backup.json`,
-  `app-state.json.unreadable-*`, `history.sqlite3.corrupt-*` with its sidecars, and
-  `device_id.txt.invalid-*`.
-- Messages: the history has no limit and no pruning. Only the user removes messages.
+- Messages: the history has no limit and no pruning. Only the user removes messages,
+  except that a damaged history is reset (above).
 - `device_id.txt`, `receive_folders.json` and `app-state.json`.
 
 Uninstalling LanDrop on Android removes everything in its private storage, but not

@@ -3,14 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: mocks.invoke }));
 
-import {
-  backupAppStateFile,
-  historyApply,
-  historyImportLegacy,
-  historyLoad,
-  historyLoadConversation,
-  quarantineAppStateFile,
-} from "./history";
+import { historyApply, historyLoad } from "./history";
 
 beforeEach(() => {
   mocks.invoke.mockReset();
@@ -22,22 +15,10 @@ describe("the history commands", () => {
     const upserts = [{ id: "m1" }];
     await historyApply(upserts, ["m0"]);
     expect(mocks.invoke).toHaveBeenLastCalledWith("history_apply", { upserts, deletes: ["m0"] });
-    await historyImportLegacy(upserts);
-    expect(mocks.invoke).toHaveBeenLastCalledWith("history_import_legacy", { messages: upserts });
-    await historyLoadConversation("laptop", null, 50);
-    expect(mocks.invoke).toHaveBeenLastCalledWith("history_load_conversation", {
-      peerId: "laptop",
-      before: null,
-      limit: 50,
-    });
-    await backupAppStateFile();
-    expect(mocks.invoke).toHaveBeenLastCalledWith("backup_app_state_file");
-    await quarantineAppStateFile();
-    expect(mocks.invoke).toHaveBeenLastCalledWith("quarantine_app_state_file");
   });
 
   it("loads the history as the backend returns it", async () => {
-    const loaded = { messages: [{ id: "m1" }], imported: true, quarantined: null };
+    const loaded = { messages: [{ id: "m1" }], reset: true };
     mocks.invoke.mockResolvedValue(loaded);
     await expect(historyLoad()).resolves.toEqual(loaded);
     expect(mocks.invoke).toHaveBeenLastCalledWith("history_load");

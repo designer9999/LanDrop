@@ -137,18 +137,14 @@ export interface ReceiveOptions {
 }
 
 /**
- * The small saved state in app-state.json. Since version 3 it holds no
- * messages: they live in the history database, one row each.
+ * The small saved state in app-state.json. It holds no messages: they live
+ * in the history database, one row each.
  */
 export interface PersistedAppState {
+  /** Always PERSISTED_STATE_VERSION; a snapshot of any other version is not used. */
   version: number;
   devices: DiscoveredDevice[];
   activeDeviceId: string | null;
-  /**
-   * The message history, in snapshots before version 3 only. Such a snapshot
-   * is moved into the history database once (src/app/restore.ts).
-   */
-  messages?: MessageEntry[];
   /** ISO time each conversation was last viewed, for unread badges. */
   lastReadAt?: Record<string, string>;
   notificationsEnabled: boolean;

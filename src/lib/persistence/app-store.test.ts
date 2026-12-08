@@ -7,10 +7,9 @@ const mocks = vi.hoisted(() => ({ load: vi.fn() }));
 vi.mock("@tauri-apps/plugin-store", () => ({ load: mocks.load }));
 
 const saved: PersistedAppState = {
-  version: 2,
+  version: 3,
   devices: [],
   activeDeviceId: null,
-  messages: [],
   notificationsEnabled: true,
   popOnReceive: false,
   receiveOptions: {},
@@ -60,16 +59,6 @@ describe("loading saved state", () => {
     expect(store.save).toHaveBeenCalledOnce();
   });
 
-  it("treats an empty file as a first run: there is nothing in it to protect", async () => {
-    // What an interrupted write leaves behind; refusing to save would never recover.
-    const message = "Failed to deserialize store. EOF while parsing a value at line 1 column 0";
-    const store = fakeStore({ reload: vi.fn(async () => Promise.reject(message)) });
-    mocks.load.mockResolvedValue(store);
-    const { loadPersistedAppState, savePersistedAppState } = await freshModule();
-    expect(await loadPersistedAppState()).toBeNull();
-    await expect(savePersistedAppState(saved)).resolves.toBeUndefined();
-  });
-
   it("treats a readable file without saved state as a first run", async () => {
     const store = fakeStore();
     mocks.load.mockResolvedValue(store);
@@ -79,59 +68,45 @@ describe("loading saved state", () => {
   });
 });
 
-describe("a state file that cannot be read", () => {
+describe("a state file that cannot be parsed", () => {
   // The store plugin swallows read and parse errors when it opens a file and
   // hands back an empty store; only an explicit reload reports them.
   it.each([
     "Failed to deserialize store. expected value at line 1 column 1",
     "Failed to deserialize store. EOF while parsing a string at line 1 column 4096",
+    "Failed to deserialize store. EOF while parsing a value at line 1 column 0",
+  ])("reads as nothing saved, and the next save replaces it: %s", async (message) => {
+    const store = fakeStore({ reload: vi.fn(async () => Promise.reject(message)) });
+    mocks.load.mockResolvedValue(store);
+    const { loadPersistedAppState, savePersistedAppState } = await freshModule();
+    expect(await loadPersistedAppState()).toBeNull();
+    await savePersistedAppState(saved);
+    expect(store.set).toHaveBeenCalledWith("app-state", saved);
+    expect(store.save).toHaveBeenCalledOnce();
+    expect(store.close).not.toHaveBeenCalled();
+  });
+});
+
+describe("a state file that cannot be read right now", () => {
+  it.each([
     "Access is denied. (os error 5)",
     "Permission denied (os error 13)",
-  ])("fails the load instead of reporting an empty history: %s", async (message) => {
+    "The process cannot access the file because it is being used by another process. (os error 32)",
+  ])("fails the load: %s", async (message) => {
     const store = fakeStore({ reload: vi.fn(async () => Promise.reject(message)) });
     mocks.load.mockResolvedValue(store);
     const { loadPersistedAppState } = await freshModule();
     await expect(loadPersistedAppState()).rejects.toThrow(message);
   });
 
-  it("never writes over it for the rest of the session", async () => {
+  it("releases the empty store so the plugin cannot save it over the file when the app exits", async () => {
     const store = fakeStore({
-      reload: vi.fn(async () => Promise.reject("Failed to deserialize store. EOF")),
-    });
-    mocks.load.mockResolvedValue(store);
-    const { loadPersistedAppState, savePersistedAppState } = await freshModule();
-    await expect(loadPersistedAppState()).rejects.toThrow();
-    await expect(savePersistedAppState(saved)).rejects.toThrow(/not saved/i);
-    expect(store.set).not.toHaveBeenCalled();
-    expect(store.save).not.toHaveBeenCalled();
-    expect(mocks.load).toHaveBeenCalledOnce();
-  });
-
-  it("releases the empty store so the plugin cannot save it when the app exits", async () => {
-    const store = fakeStore({
-      reload: vi.fn(async () => Promise.reject("Failed to deserialize store. EOF")),
+      reload: vi.fn(async () => Promise.reject("Access is denied. (os error 5)")),
     });
     mocks.load.mockResolvedValue(store);
     const { loadPersistedAppState } = await freshModule();
     await expect(loadPersistedAppState()).rejects.toThrow();
     expect(store.close).toHaveBeenCalledOnce();
-  });
-
-  it("refuses to save when the store itself could not be opened", async () => {
-    mocks.load.mockImplementation(async () => {
-      throw new Error("plugin store not found");
-    });
-    const { loadPersistedAppState, savePersistedAppState } = await freshModule();
-    await expect(loadPersistedAppState()).rejects.toThrow("plugin store not found");
-    await expect(savePersistedAppState(saved)).rejects.toThrow(/not saved/i);
-  });
-
-  it("refuses to save before anything was loaded", async () => {
-    const store = fakeStore();
-    mocks.load.mockResolvedValue(store);
-    const { savePersistedAppState } = await freshModule();
-    await expect(savePersistedAppState(saved)).rejects.toThrow(/not saved/i);
-    expect(store.set).not.toHaveBeenCalled();
   });
 });
 
@@ -150,7 +125,7 @@ describe("capabilities the load check depends on", () => {
   const grantsAny = (...permissions: string[]) =>
     permissions.some((permission) => granted.includes(permission));
 
-  it("may reload the store, which is what tells an unreadable file from a missing one", () => {
+  it("may reload the store, which is what tells a locked file from a missing one", () => {
     expect(grantsAny("store:default", "store:allow-reload")).toBe(true);
   });
 

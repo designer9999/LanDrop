@@ -526,16 +526,12 @@ Message bodies are the interface's own JSON and are stored as given.
 
 | Command | Arguments | Result |
 | --- | --- | --- |
-| `history_load` | none | `{ messages, imported, quarantined }`: every message, oldest first; whether the one-time import has run; and where a damaged database was moved this session, or `null` |
+| `history_load` | none | `{ messages, reset }`: every message, oldest first, and whether a damaged database was reset since the last load (true once) |
 | `history_apply` | `upserts`, `deletes` (message IDs) | One transaction: the deletes, then the upserts, each replacing a stored message with the same `id`. One malformed message rejects the whole change |
-| `history_import_legacy` | `messages` | `{ inserted, alreadyImported }`. Runs once per database and never replaces a stored message |
-| `history_stats` | none | `{ count, bytes }`: messages stored and the database file's size |
-| `history_load_conversation` | `peerId`, `before?` (a message ID), `limit` | Up to `limit` messages of one conversation, oldest first: the latest, or those just older than `before`. Not used by the interface yet |
-| `backup_app_state_file` | none | Copies `app-state.json` to `app-state.v2.backup.json` unless that backup exists; resolves with whether a copy was written |
-| `quarantine_app_state_file` | none | Moves an unreadable `app-state.json` aside and resolves with its new path, or `null` when there is no file; rejects with `invalid_input` when the file can be read |
 
-A database that cannot be opened rejects every history command with `storage` for the
-rest of the session.
+A damaged database is deleted and created again, empty. A database that cannot be
+opened for another reason rejects every history command with `storage` for the rest of
+the session.
 
 ### File and media commands
 

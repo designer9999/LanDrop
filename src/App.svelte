@@ -97,7 +97,6 @@
   onMount(() =>
     startApp(services, {
       notify,
-      reload: () => location.reload(),
       onNotificationTarget: followNotification,
       micaEnabled: () => theme.mica,
     }),
@@ -181,14 +180,7 @@
 {/if}
 
 <ContextMenu />
-<Snackbar
-  message={snackbar.message}
-  seq={snackbar.seq}
-  actionLabel={snackbar.action?.label}
-  onaction={() => snackbar.action?.run()}
-  closable={snackbar.action !== null}
-  bind:visible={snackbar.visible}
-/>
+<Snackbar message={snackbar.message} seq={snackbar.seq} bind:visible={snackbar.visible} />
 
 <style>
   .shell {

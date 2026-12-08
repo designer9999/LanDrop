@@ -19,7 +19,7 @@ Tokio. What crosses to the interface is in
 | `session/` | Sessions: `inbound` (listener and dispatch), `admission` (session pools), `unit` (the one unit of a session), `ack`, `outbound` (sending a unit), `queue` (sender queue), `progress` |
 | `receive/` | File bodies (`files`, with the stall rule), `part_file` (guard, final rename, startup sweep), `routing` (destination folder, escape checks, free space) |
 | `media/` | `scope` (asset-protocol allowlist), `thumbnails`, `preview`, `store` (staging, history copies, pasted media), `voice`, `content_uri` |
-| `store/` | `history` (the SQLite message store), `app_state` (backup and quarantine of `app-state.json`), `aside` (moving a damaged file out of the way) |
+| `store/` | `history` (the SQLite message store) and its owner, `History` |
 | `platform/` | `paths` (name sanitising, atomic writes), `shell`, `clipboard`, and `windows/` (Explorer selection, firewall rules, toasts) |
 | `identity.rs`, `settings.rs` | The device UUID and alias; receive-folder settings under one lock |
 | `events.rs` | One typed payload and one emit helper per event; tests pin every payload's JSON |
@@ -94,7 +94,7 @@ qualifies as a voice note. On Android the unit also raises the system notificati
 ## Message history
 
 `store::History` owns one SQLite connection behind a lock and runs every call on the
-blocking pool. The `history_*` commands load, apply changes in one transaction, run the
-one-time import and report statistics. A damaged file is moved aside and a new
-database started; any other open failure is reported to every call for the session and
-nothing is created in its place.
+blocking pool. The `history_*` commands load and apply changes in one transaction. A
+damaged database (or one written by a newer schema) is deleted with its sidecar files
+and created again, empty, and the next load says so once; any other open failure is
+reported to every call for the session and nothing is deleted or created in its place.

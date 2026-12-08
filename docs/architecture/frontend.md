@@ -53,9 +53,10 @@ touch more than one slice. Components get it with `getAppState()`.
 `app/bootstrap.ts` runs the sequence; `app/services.ts` builds the long-lived objects
 it uses (the chat controller, the autosave, the history writer, the updater).
 
-1. `app/restore.ts` reads `app-state.json` and the history database side by side,
-   moves the messages of an older snapshot into the database once, and hydrates the
-   state. What could not be read is left untouched and not saved over for the session.
+1. `app/restore.ts` reads `app-state.json` and the history database side by side
+   and hydrates the state. A snapshot of another version, or one that cannot be
+   parsed, gives the defaults. A file that cannot be read right now is not saved over
+   for the session.
 2. Listeners for notification clicks and every backend event are registered.
 3. The status and the receive folders are read.
 4. `start_lan_service` starts discovery. If it cannot (the port is taken), the
