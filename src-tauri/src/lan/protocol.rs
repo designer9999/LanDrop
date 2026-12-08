@@ -161,7 +161,7 @@ impl ChatEvent {
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_caps, ChatEvent, Message};
+    use super::{ChatEvent, Message, parse_caps};
 
     #[test]
     fn legacy_1_8_frames_still_parse() {

@@ -13,11 +13,11 @@ use tokio::task::JoinSet;
 use tokio::time;
 use tokio_util::sync::CancellationToken;
 
-use super::identity::{normalize_uuid, DeviceIdentity};
-use super::protocol::{local_caps, parse_caps, LOCAL_CAPS, MDNS_SERVICE_TYPE, TCP_PORT};
+use super::identity::{DeviceIdentity, normalize_uuid};
 use super::protocol::{ChatEvent, Message};
+use super::protocol::{LOCAL_CAPS, MDNS_SERVICE_TYPE, TCP_PORT, local_caps, parse_caps};
 use super::tailscale;
-use super::transfer::{probe_peer_id, Connection, ProgressSink, ReceiveProgress};
+use super::transfer::{Connection, ProgressSink, ReceiveProgress, probe_peer_id};
 
 const MAX_INCOMING_SESSIONS: usize = 32;
 
@@ -1395,11 +1395,11 @@ async fn handle_incoming_session(
             return Ok(());
         }
         Some(super::protocol::Message::Identity { .. }) => {
-            return Err("Unexpected identity response".into())
+            return Err("Unexpected identity response".into());
         }
         Some(super::protocol::Message::Done) => return Ok(()),
         Some(super::protocol::Message::Ack { .. }) => {
-            return Err("Unexpected acknowledgement without a transfer".into())
+            return Err("Unexpected acknowledgement without a transfer".into());
         }
         Some(message) => message,
     };

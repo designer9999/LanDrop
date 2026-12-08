@@ -546,13 +546,17 @@ mod tests {
         schedule.select(&eligible, &HashSet::new(), now);
         schedule.record(ip, false, now);
         assert!(!schedule.request_probe(ip, now + Duration::from_secs(1)));
-        assert!(schedule
-            .select(&eligible, &HashSet::new(), now + Duration::from_secs(1))
-            .is_empty());
+        assert!(
+            schedule
+                .select(&eligible, &HashSet::new(), now + Duration::from_secs(1))
+                .is_empty()
+        );
         assert!(schedule.request_probe(ip, now + DISCOVERY_COOLDOWN));
-        assert!(schedule
-            .select(&eligible, &eligible, now + DISCOVERY_COOLDOWN)
-            .is_empty());
+        assert!(
+            schedule
+                .select(&eligible, &eligible, now + DISCOVERY_COOLDOWN)
+                .is_empty()
+        );
         assert_eq!(
             schedule.select(&eligible, &HashSet::new(), now + DISCOVERY_COOLDOWN),
             [ip]
@@ -649,13 +653,15 @@ mod tests {
             assert_eq!(schedule.select(&eligible, &HashSet::new(), now), vec![ip]);
             schedule.record(ip, false, now);
             let delay = Duration::from_secs(seconds);
-            assert!(schedule
-                .select(
-                    &eligible,
-                    &HashSet::new(),
-                    now + delay - Duration::from_millis(1)
-                )
-                .is_empty());
+            assert!(
+                schedule
+                    .select(
+                        &eligible,
+                        &HashSet::new(),
+                        now + delay - Duration::from_millis(1)
+                    )
+                    .is_empty()
+            );
             now += delay;
         }
         assert_eq!(schedule.select(&eligible, &HashSet::new(), now), vec![ip]);
@@ -675,9 +681,11 @@ mod tests {
         let mut schedule = ProbeSchedule::default();
         schedule.select(&eligible, &HashSet::new(), now);
         schedule.record(ip, true, now);
-        assert!(schedule
-            .select(&eligible, &eligible, now + DISCOVERY_COOLDOWN)
-            .is_empty());
+        assert!(
+            schedule
+                .select(&eligible, &eligible, now + DISCOVERY_COOLDOWN)
+                .is_empty()
+        );
         assert_eq!(
             schedule.select(&eligible, &HashSet::new(), now + DISCOVERY_COOLDOWN),
             vec![ip]
@@ -705,9 +713,11 @@ mod tests {
         assert!(parse_status(br#"{"BackendState":"NeedsLogin"}"#).is_err());
         assert!(parse_status(br#"{"BackendState":"NoState"}"#).is_err());
         assert!(parse_status(b"invalid").is_err());
-        assert!(parse_status(br#"{"BackendState":"Running"}"#)
-            .unwrap()
-            .is_empty());
+        assert!(
+            parse_status(br#"{"BackendState":"Running"}"#)
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[test]

@@ -27,9 +27,15 @@ pub fn run() {
     #[cfg(target_os = "linux")]
     {
         if commands::platform::is_wayland_session() {
-            // Always set, even if AppImage hook set it to x11
-            std::env::set_var("GDK_BACKEND", "wayland");
-            std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
+            // Always set, even if AppImage hook set it to x11.
+            // SAFETY: this is the first statement of `run`, called from `main`
+            // before the Tauri builder exists, so no other thread can be
+            // reading or writing the process environment yet.
+            #[expect(unsafe_code, reason = "environment must be set before GTK starts")]
+            unsafe {
+                std::env::set_var("GDK_BACKEND", "wayland");
+                std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
+            }
         }
     }
 

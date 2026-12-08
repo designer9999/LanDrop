@@ -212,17 +212,17 @@ pub async fn get_explorer_selection() -> Result<Vec<String>, String> {
 #[cfg(target_os = "windows")]
 #[expect(unsafe_code, reason = "COM shell interop requires unsafe FFI")]
 fn explorer_selection_com() -> Result<Vec<String>, String> {
-    use windows::core::Interface as _;
     use windows::Win32::Foundation::HWND;
     use windows::Win32::System::Com::{
-        CoCreateInstance, CoInitializeEx, CoUninitialize, IServiceProvider, CLSCTX_ALL,
-        COINIT_APARTMENTTHREADED,
+        CLSCTX_ALL, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize,
+        IServiceProvider,
     };
     use windows::Win32::UI::Shell::{
         IFolderView2, IShellBrowser, IShellItem, IShellItemArray, IShellView, IShellWindows,
-        IWebBrowser2, SID_STopLevelBrowser, ShellWindows, SIGDN_FILESYSPATH,
+        IWebBrowser2, SID_STopLevelBrowser, SIGDN_FILESYSPATH, ShellWindows,
     };
     use windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
+    use windows::core::Interface as _;
 
     unsafe {
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);

@@ -6,14 +6,14 @@ use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::net::TcpStream;
+use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::sync::Mutex;
 use tokio::time;
 use tokio_util::sync::CancellationToken;
 use walkdir::WalkDir;
 
-use super::protocol::{parse_caps, ChatEvent, Message, CHUNK_SIZE, TCP_PORT};
+use super::protocol::{CHUNK_SIZE, ChatEvent, Message, TCP_PORT, parse_caps};
 
 use crate::path_utils::sanitize_relative_path;
 
@@ -1490,8 +1490,8 @@ fn resolve_receive_base_dir(
 #[cfg(test)]
 mod tests {
     use super::{
-        receive_batch, receive_file, validate_message, Connection, Message, MAX_BATCH_FILES,
-        MAX_CONTROL_FRAME_BYTES, MAX_TEXT_BYTES,
+        Connection, MAX_BATCH_FILES, MAX_CONTROL_FRAME_BYTES, MAX_TEXT_BYTES, Message,
+        receive_batch, receive_file, validate_message,
     };
     use std::net::Ipv4Addr;
     use std::path::{Path, PathBuf};
@@ -2187,10 +2187,12 @@ mod tests {
 
         // An empty folder falls back to the platform Downloads directory.
         #[cfg(not(target_os = "android"))]
-        assert!(!resolve_receive_base_dir("", false, None)
-            .unwrap()
-            .as_os_str()
-            .is_empty());
+        assert!(
+            !resolve_receive_base_dir("", false, None)
+                .unwrap()
+                .as_os_str()
+                .is_empty()
+        );
         let private = root.join("files").join("received");
         assert_eq!(
             resolve_receive_base_dir("", false, Some(&private)).unwrap(),
@@ -2447,35 +2449,43 @@ mod tests {
 
     #[test]
     fn rejects_excessive_control_values() {
-        assert!(validate_message(&Message::Batch {
-            count: MAX_BATCH_FILES + 1,
-            id: None,
-            reply_to: None,
-            reply_preview: None,
-        })
-        .is_err());
-        assert!(validate_message(&Message::Text {
-            text: "x".repeat(MAX_TEXT_BYTES + 1),
-            id: None,
-            reply_to: None,
-            reply_preview: None,
-            sent_at: None,
-        })
-        .is_err());
-        assert!(validate_message(&Message::Text {
-            text: "ok".into(),
-            id: Some("x".repeat(129)),
-            reply_to: None,
-            reply_preview: None,
-            sent_at: None,
-        })
-        .is_err());
-        assert!(validate_message(&Message::Chat {
-            kind: "react".into(),
-            id: "m1".into(),
-            text: None,
-            emoji: Some("x".repeat(65)),
-        })
-        .is_err());
+        assert!(
+            validate_message(&Message::Batch {
+                count: MAX_BATCH_FILES + 1,
+                id: None,
+                reply_to: None,
+                reply_preview: None,
+            })
+            .is_err()
+        );
+        assert!(
+            validate_message(&Message::Text {
+                text: "x".repeat(MAX_TEXT_BYTES + 1),
+                id: None,
+                reply_to: None,
+                reply_preview: None,
+                sent_at: None,
+            })
+            .is_err()
+        );
+        assert!(
+            validate_message(&Message::Text {
+                text: "ok".into(),
+                id: Some("x".repeat(129)),
+                reply_to: None,
+                reply_preview: None,
+                sent_at: None,
+            })
+            .is_err()
+        );
+        assert!(
+            validate_message(&Message::Chat {
+                kind: "react".into(),
+                id: "m1".into(),
+                text: None,
+                emoji: Some("x".repeat(65)),
+            })
+            .is_err()
+        );
     }
 }

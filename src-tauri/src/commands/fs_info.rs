@@ -420,7 +420,7 @@ pub async fn read_file_bytes(path: String) -> Result<Response, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{cached_thumbnail, media_scope_path, read_text_preview, PREVIEW_MAX_BYTES};
+    use super::{PREVIEW_MAX_BYTES, cached_thumbnail, media_scope_path, read_text_preview};
     use std::path::PathBuf;
 
     fn test_directory(label: &str) -> PathBuf {

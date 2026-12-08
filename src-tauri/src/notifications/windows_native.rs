@@ -2,13 +2,13 @@
 //! Unlike callback-only wrappers, protocol activation also works after exit.
 //! The NSIS hook supplies the matching AUMID shortcut, stub CLSID and protocol.
 
-use super::{toast_xml, NativeNotification, NotificationTarget};
+use super::{NativeNotification, NotificationTarget, toast_xml};
 use tauri::{AppHandle, Manager};
 use windows::{
-    core::{Interface, HSTRING},
     Data::Xml::Dom::XmlDocument,
     Foundation::{DateTime, IReference, PropertyValue},
     UI::Notifications::{NotificationSetting, ToastNotification, ToastNotificationManager},
+    core::{HSTRING, Interface},
 };
 
 pub(super) fn show(app: &AppHandle, notification: &NativeNotification) -> Result<(), String> {

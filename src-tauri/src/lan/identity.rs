@@ -108,7 +108,7 @@ impl DeviceIdentity {
 
 #[cfg(test)]
 mod tests {
-    use super::{normalize_uuid, sanitize_alias, MAX_ALIAS_BYTES};
+    use super::{MAX_ALIAS_BYTES, normalize_uuid, sanitize_alias};
 
     #[test]
     fn sanitizes_and_caps_alias() {

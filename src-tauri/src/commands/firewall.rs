@@ -109,13 +109,13 @@ pub async fn allow_through_firewall() -> Result<(), String> {
     reason = "UAC elevation requires the ShellExecuteExW FFI call"
 )]
 fn run_elevated(script: &str) -> Result<(), String> {
-    use windows::core::{w, HSTRING, PCWSTR};
     use windows::Win32::Foundation::{CloseHandle, ERROR_CANCELLED, WAIT_OBJECT_0};
-    use windows::Win32::System::Threading::{GetExitCodeProcess, WaitForSingleObject, INFINITE};
+    use windows::Win32::System::Threading::{GetExitCodeProcess, INFINITE, WaitForSingleObject};
     use windows::Win32::UI::Shell::{
-        ShellExecuteExW, SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW,
+        SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW,
     };
     use windows::Win32::UI::WindowsAndMessaging::SW_HIDE;
+    use windows::core::{HSTRING, PCWSTR, w};
 
     // /s keeps the inner quotes literal once the outer pair is stripped.
     let parameters = HSTRING::from(format!("/d /s /c \"{script}\""));

@@ -208,7 +208,9 @@ fn toast_xml(notification: &NativeNotification, icon_uri: &str) -> String {
     };
     format!(
         "<toast activationType=\"protocol\" launch=\"{uri}\"><visual><binding template=\"ToastGeneric\"><image placement=\"appLogoOverride\" src=\"{}\" alt=\"LanDrop\"/><text>{}</text><text>{}</text></binding></visual><actions><action content=\"{action_label}\" activationType=\"protocol\" arguments=\"{uri}\"/></actions>{audio}</toast>",
-        xml_escape(icon_uri), xml_escape(&notification.title), xml_escape(&notification.body)
+        xml_escape(icon_uri),
+        xml_escape(&notification.title),
+        xml_escape(&notification.body)
     )
 }
 
@@ -265,10 +267,12 @@ mod tests {
             serde_json::to_value(target).unwrap(),
             serde_json::json!({"kind":"peer", "peerId":PEER_ID})
         );
-        assert!(serde_json::from_value::<NotificationTarget>(
-            serde_json::json!({"kind":"updates", "url":"https://evil.test"})
-        )
-        .is_err());
+        assert!(
+            serde_json::from_value::<NotificationTarget>(
+                serde_json::json!({"kind":"updates", "url":"https://evil.test"})
+            )
+            .is_err()
+        );
     }
 
     #[test]

@@ -11,7 +11,7 @@ use std::{
     time::Duration,
 };
 
-use futures::{stream::FuturesUnordered, StreamExt};
+use futures::{StreamExt, stream::FuturesUnordered};
 use hickory_proto::{
     op::{Message, MessageType, OpCode, Query, ResponseCode},
     rr::{DNSClass, Name, RData, RecordType},
@@ -19,7 +19,7 @@ use hickory_proto::{
 use net_route::{Handle, Route, RouteChange};
 use tokio::{
     net::UdpSocket,
-    sync::{watch, Semaphore},
+    sync::{Semaphore, watch},
     time::Instant,
 };
 use tokio_util::sync::CancellationToken;
@@ -585,7 +585,7 @@ mod tests {
 
     #[test]
     fn dns_classifies_only_matching_complete_ptr_answers() {
-        use hickory_proto::rr::{rdata::PTR, Record};
+        use hickory_proto::rr::{Record, rdata::PTR};
         let query = Query::query(
             reverse_name(Ipv4Addr::new(100, 70, 1, 2)).unwrap(),
             RecordType::PTR,
@@ -691,7 +691,10 @@ mod tests {
         assert!(authority().read().unwrap().snapshot.is_none());
         let (candidates, mullvad, unknown) =
             completed.expect("Local PTR classification did not complete within15s");
-        eprintln!("Provider lifecycle: candidates={candidates}, Mullvad={mullvad}, nonservice={}, unknown={unknown}, elapsed_ms={}, cancellation=clean",
-            candidates.saturating_sub(mullvad + unknown), elapsed.as_millis());
+        eprintln!(
+            "Provider lifecycle: candidates={candidates}, Mullvad={mullvad}, nonservice={}, unknown={unknown}, elapsed_ms={}, cancellation=clean",
+            candidates.saturating_sub(mullvad + unknown),
+            elapsed.as_millis()
+        );
     }
 }

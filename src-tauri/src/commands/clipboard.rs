@@ -111,7 +111,7 @@ pub async fn get_clipboard_files() -> Result<Vec<String>, String> {
 fn get_clipboard_files_blocking() -> Result<Vec<String>, String> {
     #[cfg(target_os = "windows")]
     {
-        use clipboard_win::{formats, Clipboard};
+        use clipboard_win::{Clipboard, formats};
         let _clip = Clipboard::new_attempts(10).map_err(|e| e.to_string())?;
         let file_list = formats::FileList;
         let mut output = Vec::new();

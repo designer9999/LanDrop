@@ -11,17 +11,17 @@ use std::collections::HashMap;
 use std::fs;
 use std::net::Ipv4Addr;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use tauri::{AppHandle, Emitter};
-use tokio::sync::{watch, Mutex};
+use tokio::sync::{Mutex, watch};
 use tokio::task::{JoinHandle, JoinSet};
 use tokio_util::sync::CancellationToken;
 
 use discovery::DiscoveredPeer;
-use identity::normalize_uuid;
 use identity::DeviceIdentity;
-use protocol::{ChatEvent, CAP_CHAT};
+use identity::normalize_uuid;
+use protocol::{CAP_CHAT, ChatEvent};
 use transfer::{ProgressSink, SendStatus, UnitMeta};
 
 fn peer_uuid_bytes(peer_id: &str) -> Result<[u8; 16], String> {
@@ -561,7 +561,7 @@ impl LanState {
 
 #[cfg(test)]
 mod tests {
-    use super::{load_folder_settings, save_folder_settings, TransferRegistry};
+    use super::{TransferRegistry, load_folder_settings, save_folder_settings};
     use std::collections::HashMap;
 
     #[test]
