@@ -1,0 +1,22 @@
+name: Set up Node.js and pnpm
+description: >-
+  Install the pnpm release pinned by packageManager in package.json and the
+  Node.js release pinned in .nvmrc, restore the pnpm store, and install the
+  locked dependencies.
+
+runs:
+  using: composite
+  steps:
+    # pnpm goes first: setup-node asks it for the store path it caches.
+    - name: Install pnpm
+      uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+    - name: Install Node.js
+      uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      with:
+        node-version-file: .nvmrc
+        cache: pnpm
+
+    - name: Install locked dependencies
+      shell: bash
+      run: pnpm install --frozen-lockfile

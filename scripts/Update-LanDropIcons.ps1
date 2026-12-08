@@ -1,6 +1,7 @@
 param(
     [string]$CliProjectPath = (Split-Path $PSScriptRoot -Parent),
-    [switch]$AndroidDensityRepairOnly
+    # Generate and check everything, but leave the repository untouched.
+    [switch]$PreflightOnly
 )
 
 $ErrorActionPreference = 'Stop'
@@ -8,37 +9,40 @@ $repo = Split-Path $PSScriptRoot -Parent
 $master = Join-Path $repo 'assets\branding\landrop-icon.png'
 $output = Join-Path ([System.IO.Path]::GetTempPath()) ('landrop-icons-' + [guid]::NewGuid().ToString('N'))
 $androidRes = Join-Path $repo 'src-tauri\gen\android\app\src\main\res'
+$desktopFiles = @('32x32.png', '64x64.png', '128x128.png', '128x128@2x.png', 'icon.png', 'icon.ico', 'icon.icns')
+# android:icon="@mipmap/ic_launcher" is the only launcher bitmap the app uses.
+# Android 8 and later resolve it to LanDrop's own adaptive vector layers, so the
+# round and foreground bitmaps the generator also emits are not copied.
+$androidIcon = 'ic_launcher.png'
+$androidDensities = [ordered]@{ mdpi = 1; hdpi = 1.5; xhdpi = 2; xxhdpi = 3; xxxhdpi = 4 }
 
-function Repair-AndroidHdpi([string]$ResourcePath) {
-    # CLI 2.11.4's Android table mistakenly emits 49px at hdpi, not 72px.
-    # Downsample its correctly masked 192px variants with the same pinned CLI;
-    # this preserves the approved artwork and avoids enlarging the broken 49px.
-    # https://github.com/tauri-apps/tauri/blob/tauri-cli-v2.11.4/crates/tauri-cli/src/icon.rs#L393
-    foreach ($name in @('ic_launcher.png', 'ic_launcher_round.png')) {
-        $source = Join-Path $ResourcePath "mipmap-xxxhdpi\$name"
-        $sourceImage = [System.Drawing.Bitmap]::new($source)
-        try {
-            if ($sourceImage.Width -ne 192 -or $sourceImage.Height -ne 192) {
-                throw "Expected 192px source launcher asset: $source"
-            }
-        } finally { $sourceImage.Dispose() }
-        $custom = Join-Path $output ('hdpi-' + [IO.Path]::GetFileNameWithoutExtension($name))
-        Push-Location $CliProjectPath
-        try {
-            & npm.cmd run tauri -- icon $source --png 72 --output $custom
-            if ($LASTEXITCODE -ne 0) { throw 'HDPI launcher generation failed' }
-        } finally { Pop-Location }
-        $corrected = Join-Path $custom '72x72.png'
-        $check = [System.Drawing.Bitmap]::new($corrected)
-        try {
-            if ($check.Width -ne 72 -or $check.Height -ne 72) { throw 'HDPI launcher must be 72px' }
-        } finally { $check.Dispose() }
-        Copy-Item -LiteralPath $corrected -Destination (Join-Path $ResourcePath "mipmap-hdpi\$name") -Force
+function Invoke-Pnpm {
+    # Run this project's pinned pnpm on Windows. -CommandType Application skips
+    # pnpm.ps1, which an execution policy can block. Without a pnpm on PATH,
+    # fall back to npx with the exact release from package.json, as start.bat does.
+    $pnpm = Get-Command pnpm -CommandType Application -ErrorAction SilentlyContinue |
+        Where-Object { $_.Extension -in '.exe', '.cmd' } | Select-Object -First 1
+    if ($pnpm) {
+        & $pnpm.Source @args
+    } else {
+        $package = Get-Content -Raw -LiteralPath (Join-Path $CliProjectPath 'package.json') | ConvertFrom-Json
+        if ($package.packageManager -notmatch '^pnpm@\d+\.\d+\.\d+$') {
+            throw 'package.json must declare packageManager as pnpm@version.'
+        }
+        & npx.cmd --yes $package.packageManager @args
     }
 }
 
-# Use Windows Node and this project's installed, pinned Tauri CLI. Never download
-# an unpinned generator or mix Windows and WSL dependency trees.
+function Assert-SquareImage([string]$Path, [int]$Size) {
+    if (-not (Test-Path -LiteralPath $Path)) { throw "Missing generated icon: $Path" }
+    $bitmap = [System.Drawing.Bitmap]::new($Path)
+    try {
+        if ($bitmap.Width -ne $Size -or $bitmap.Height -ne $Size) {
+            throw "Expected ${Size}px, found $($bitmap.Width)x$($bitmap.Height): $Path"
+        }
+    } finally { $bitmap.Dispose() }
+}
+
 Add-Type -AssemblyName System.Drawing
 $image = [System.Drawing.Bitmap]::new($master)
 try {
@@ -52,50 +56,43 @@ try {
     $image.Dispose()
 }
 
-if ($AndroidDensityRepairOnly) {
-    Repair-AndroidHdpi $androidRes
-    Write-Output 'Corrected only the two Android HDPI launcher assets to 72px; desktop artwork unchanged.'
-    return
-}
-
+# Use Windows Node and this project's installed, pinned Tauri CLI. Never download
+# an unpinned generator or mix Windows and WSL dependency trees.
 Push-Location $CliProjectPath
 try {
-    & npm.cmd run tauri -- icon $master --output $output
+    Invoke-Pnpm exec tauri icon $master --output $output
     if ($LASTEXITCODE -ne 0) { throw "Tauri icon generation failed: $LASTEXITCODE" }
 } finally {
     Pop-Location
 }
 
-$desktopFiles = @('32x32.png', '64x64.png', '128x128.png', '128x128@2x.png', 'icon.png', 'icon.ico', 'icon.icns')
+# Preflight every expected output before replacing any repository asset.
 foreach ($name in $desktopFiles) {
-    if (-not (Test-Path (Join-Path $output $name))) { throw "Missing generated icon: $name" }
+    if (-not (Test-Path -LiteralPath (Join-Path $output $name))) { throw "Missing generated icon: $name" }
 }
-# Update only existing Android launcher assets; do not overwrite native project
-# configuration, signing, themes, or resources unrelated to branding.
-Repair-AndroidHdpi (Join-Path $output 'android')
-foreach ($density in @('mdpi', 'hdpi', 'xhdpi', 'xxhdpi', 'xxxhdpi')) {
-    foreach ($name in @('ic_launcher.png', 'ic_launcher_round.png', 'ic_launcher_foreground.png')) {
-        $generated = Join-Path $output "android\mipmap-$density\$name"
-        if (-not (Test-Path $generated)) { throw "Missing generated Android icon: $generated" }
-        $scale = @{ mdpi = 1; hdpi = 1.5; xhdpi = 2; xxhdpi = 3; xxxhdpi = 4 }[$density]
-        $expectedSize = [int]($(if ($name -eq 'ic_launcher_foreground.png') { 108 } else { 48 }) * $scale)
-        $generatedImage = [System.Drawing.Bitmap]::new($generated)
-        try {
-            if ($generatedImage.Width -ne $expectedSize -or $generatedImage.Height -ne $expectedSize) {
-                throw "Wrong Android icon dimensions: $generated"
-            }
-        } finally { $generatedImage.Dispose() }
-    }
+Assert-SquareImage (Join-Path $output '128x128.png') 128
+# Tauri CLI before 2.12.0 emitted 49px instead of 72px at hdpi
+# (https://github.com/tauri-apps/tauri/pull/16101). The pinned CLI is fixed; this
+# check keeps a regression from reaching the repository.
+foreach ($density in $androidDensities.Keys) {
+    $generated = Join-Path $output "android\mipmap-$density\$androidIcon"
+    Assert-SquareImage $generated ([int](48 * $androidDensities[$density]))
 }
-# Preflight all expected output files before replacing any repository assets.
+
+if ($PreflightOnly) {
+    Write-Output "Preflight passed; the repository was not changed. Generated files: $output"
+    return
+}
+
+# Update only existing branding assets; native project configuration, signing,
+# themes and the adaptive-icon XML are left alone.
 foreach ($name in $desktopFiles) {
-    Copy-Item (Join-Path $output $name) (Join-Path $repo "src-tauri\icons\$name") -Force
+    Copy-Item -LiteralPath (Join-Path $output $name) -Destination (Join-Path $repo "src-tauri\icons\$name") -Force
 }
-Copy-Item (Join-Path $output '128x128.png') (Join-Path $repo 'public\app-icon.png') -Force
-foreach ($density in @('mdpi', 'hdpi', 'xhdpi', 'xxhdpi', 'xxxhdpi')) {
-    foreach ($name in @('ic_launcher.png', 'ic_launcher_round.png', 'ic_launcher_foreground.png')) {
-        Copy-Item (Join-Path $output "android\mipmap-$density\$name") (Join-Path $androidRes "mipmap-$density\$name") -Force
-    }
+Copy-Item -LiteralPath (Join-Path $output '128x128.png') -Destination (Join-Path $repo 'public\app-icon.png') -Force
+foreach ($density in $androidDensities.Keys) {
+    Copy-Item -LiteralPath (Join-Path $output "android\mipmap-$density\$androidIcon") `
+        -Destination (Join-Path $androidRes "mipmap-$density\$androidIcon") -Force
 }
 Write-Output "Updated desktop, in-app, notification, and Android launcher assets from $master"
 Write-Output "Generated intermediate files retained at $output"

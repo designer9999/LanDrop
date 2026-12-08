@@ -1,6 +1,9 @@
-* text=auto
+# Text files are stored with LF in the repository and checked out with LF on
+# every platform, unless a rule below says otherwise.
+* text=auto eol=lf
 
 *.css text eol=lf
+*.gradle text eol=lf
 *.html text eol=lf
 *.java text eol=lf
 *.js text eol=lf
@@ -8,7 +11,9 @@
 *.kt text eol=lf
 *.kts text eol=lf
 *.md text eol=lf
+*.mjs text eol=lf
 *.nsh text eol=lf
+*.pro text eol=lf
 *.properties text eol=lf
 *.rs text eol=lf
 *.sh text eol=lf
@@ -18,14 +23,18 @@
 *.xml text eol=lf
 *.yaml text eol=lf
 *.yml text eol=lf
+gradlew text eol=lf
 
+# Windows command interpreters need CRLF.
 *.bat text eol=crlf
 *.cmd text eol=crlf
 *.ps1 text eol=crlf
 
 *.icns binary
 *.ico binary
-*.jpg binary
+*.jar binary
 *.jks binary
+*.jpg binary
+*.keystore binary
 *.png binary
 *.webp binary

@@ -1,0 +1,4 @@
+allowBuilds:
+  # fsevents (macOS only, optional peer of the file watchers) ships a prebuilt
+  # binary; its node-gyp install script never needs to run.
+  fsevents: false

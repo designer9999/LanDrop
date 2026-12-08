@@ -1,0 +1,52 @@
+name: Build and check the unsigned Android APK
+description: >-
+  Build the arm64 release APK without any signing material, run Android lint
+  and the JVM unit tests, and verify the 16 KB ELF alignment of every packaged
+  library. CI runs these steps on every push and the release workflow runs the
+  same steps before it signs, so a release never compiles Android for the
+  first time.
+
+inputs:
+  ndk-path:
+    description: Android NDK path reported by the setup-android action
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Build Android APK
+      shell: bash
+      env:
+        NDK_HOME: ${{ inputs.ndk-path }}
+      # Tauri merges tauri.android.conf.json for this target, which sets both
+      # the application package and the generated Rust JNI names.
+      # Gradle starts a second Tauri CLI process through pnpm, which runs from
+      # the package root, so that Cargo invocation does not discover
+      # src-tauri/.cargo/config.toml. Passing the file explicitly applies the
+      # 16 KB linker flags to both compilations and keeps Tauri's own Android
+      # flags. scripts/Verify-AndroidElfAlignment.test.mjs guards this line.
+      run: pnpm tauri android build --target aarch64 --apk --ci -- --locked --config "$PWD/src-tauri/.cargo/config.toml"
+
+    - name: Lint and unit-test the Android project
+      shell: bash
+      env:
+        NDK_HOME: ${{ inputs.ndk-path }}
+      # The Gradle project applies files that the build above generates, so
+      # these tasks cannot run before it. The Rust library is already built.
+      run: |
+        bash src-tauri/gen/android/gradlew --no-daemon \
+          -p src-tauri/gen/android \
+          :app:lintArm64Release :app:testArm64ReleaseUnitTest -x :app:rustBuildArm64Release
+
+    - name: Verify packaged Android ELF 16 KB alignment
+      shell: bash
+      env:
+        NDK_HOME: ${{ inputs.ndk-path }}
+      run: |
+        set -euo pipefail
+        mapfile -d '' -t APKS < <(find src-tauri/gen/android/app/build/outputs/apk -type f -name "*release-unsigned.apk" -print0)
+        test "${#APKS[@]}" -eq 1
+        node scripts/Verify-AndroidElfAlignment.mjs \
+          --apk "${APKS[0]}" \
+          --readelf "$NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf" \
+          --jar "$JAVA_HOME/bin/jar"

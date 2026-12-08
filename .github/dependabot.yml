@@ -1,5 +1,7 @@
 version: 2
 updates:
+  # "npm" is Dependabot's name for the JavaScript ecosystem; it reads
+  # package.json and updates pnpm-lock.yaml.
   - package-ecosystem: npm
     directory: /
     schedule:
@@ -15,6 +17,14 @@ updates:
           - "svelte"
           - "tailwindcss"
           - "vite"
+    ignore:
+      # TypeScript 7 is the native compiler and does not yet expose a stable
+      # tooling API. Svelte and other embedded-language tooling stays on
+      # TypeScript 6 until it does. Remove this entry when svelte-check and
+      # typescript-eslint support TypeScript 7.
+      - dependency-name: typescript
+        update-types:
+          - version-update:semver-major
     open-pull-requests-limit: 10
 
   - package-ecosystem: cargo
@@ -28,14 +38,30 @@ updates:
           - "tauri-*"
     open-pull-requests-limit: 10
 
-  - package-ecosystem: gradle
-    directory: /src-tauri/gen/android
-    schedule:
-      interval: weekly
-    open-pull-requests-limit: 5
+  # There is deliberately no "gradle" entry. src-tauri/gen/android is generated
+  # from Tauri's Android template: its Gradle wrapper, Android Gradle Plugin,
+  # Kotlin plugin and AndroidX libraries are a set that Tauri tests together.
+  # They are moved together when the Tauri version changes, not one pull
+  # request at a time.
 
   - package-ecosystem: github-actions
-    directory: /
+    # "/" covers .github/workflows. Composite actions are only scanned in the
+    # directories listed here, so add a line when adding an action.
+    directories:
+      - /
+      - /.github/actions/build-android-apk
+      - /.github/actions/package-desktop
+      - /.github/actions/setup-android
+      - /.github/actions/setup-node-pnpm
+      - /.github/actions/setup-rust
     schedule:
       interval: weekly
+    ignore:
+      # tauri-action 1.x renames the updater assets. The publish job in
+      # release.yml checks the 0.6 names exactly (for example
+      # LanDrop_x64.app.tar.gz), so the major update has to change both
+      # together. Updates within 0.x are still proposed.
+      - dependency-name: tauri-apps/tauri-action
+        update-types:
+          - version-update:semver-major
     open-pull-requests-limit: 5

@@ -7,14 +7,7 @@ import svelteConfig from "./svelte.config.js";
 
 export default defineConfig(
   {
-    ignores: [
-      "dist/",
-      "node_modules/",
-      "src-tauri/",
-      "android/",
-      "m3 Expressive/",
-      "public/boot-theme.js",
-    ],
+    ignores: ["dist/", "node_modules/", "src-tauri/", "m3 Expressive/", "public/boot-theme.js"],
   },
   js.configs.recommended,
   ...ts.configs.recommended,

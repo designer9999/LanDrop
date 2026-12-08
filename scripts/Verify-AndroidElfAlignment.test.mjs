@@ -3,14 +3,27 @@ import fs from "node:fs";
 import test from "node:test";
 import { selectArm64Libraries, verifyReadelf } from "./Verify-AndroidElfAlignment.mjs";
 
-test("release build forwards the source Cargo config through both Android compilations", () => {
-  const workflow = fs.readFileSync(
-    new URL("../.github/workflows/release.yml", import.meta.url),
-    "utf8",
+const read = (relative) => fs.readFileSync(new URL(relative, import.meta.url), "utf8");
+
+test("the shared Android build forwards the source Cargo config through both compilations", () => {
+  // Gradle starts a second Tauri CLI process from the package root, where Cargo
+  // does not find src-tauri/.cargo/config.toml. Without the explicit --config
+  // the 16 KB linker flags are silently dropped from the packaged library.
+  const action = read("../.github/actions/build-android-apk/action.yml");
+  const step = action.split("- name: Build Android APK")[1]?.split("- name:")[0];
+  assert(step, "Android build step is missing");
+  assert.match(
+    step,
+    /run: pnpm tauri android build .* -- --locked --config "\$PWD\/src-tauri\/\.cargo\/config\.toml"\n/,
   );
-  const step = workflow.split("- name: Build Android APK")[1]?.split("- name:")[0];
-  assert(step, "Android release build step is missing");
-  assert.match(step, /-- --locked --config "\$PWD\/src-tauri\/\.cargo\/config\.toml"/);
+});
+
+test("CI and the release build Android only through the shared action", () => {
+  for (const workflow of ["ci.yml", "release.yml"]) {
+    const text = read(`../.github/workflows/${workflow}`);
+    assert.match(text, /uses: \.\/\.github\/actions\/build-android-apk\n/, workflow);
+    assert.doesNotMatch(text, /tauri android build/, `${workflow}: bypasses the shared build`);
+  }
 });
 
 const valid = `ELF Header:

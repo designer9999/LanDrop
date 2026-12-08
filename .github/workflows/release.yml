@@ -4,83 +4,46 @@ on:
   push:
     tags:
       - "v*"
-  workflow_dispatch:
-    inputs:
-      release_tag:
-        description: "Existing draft tag whose Android SDK setup failed"
-        required: true
-        type: string
-      failed_run_id:
-        description: "Original release workflow run ID (first attempt)"
-        required: true
-        type: string
 
 permissions:
   contents: read
 
 concurrency:
-  group: release-${{ github.event_name == 'workflow_dispatch' && format('refs/tags/{0}', inputs.release_tag) || github.ref }}
+  group: release-${{ github.ref }}
   cancel-in-progress: false
 
 env:
   CARGO_TERM_COLOR: always
 
+# Job graph:
+#
+#   verify -> prepare-release -> build-windows -> build-macos -> build-linux
+#          -> build-android (only when ENABLE_ANDROID_RELEASE is "true")
+#          -> publish-release
+#
+# The desktop jobs run one after another because each one reads and rewrites
+# latest.json on the draft release. publish-release needs every desktop job to
+# succeed and the Android job to succeed or be skipped.
+#
+# Tool versions are not repeated here: Node.js comes from .nvmrc, pnpm from
+# packageManager in package.json, Rust from rust-toolchain.toml, and the Android
+# toolchain from .github/actions/setup-android. CI runs the same composite
+# actions on every push; it runs package-desktop without a tag, which compiles
+# and bundles but does not sign or upload.
+
 jobs:
-  recover-android:
-    name: Validate Android-only recovery
-    if: github.event_name == 'workflow_dispatch'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    permissions:
-      actions: read
-      # GitHub hides draft releases from tokens without repository push access.
-      # The validation helper itself makes only GET requests.
-      contents: write
-    outputs:
-      source_sha: ${{ steps.guard.outputs.source_sha }}
-      asset_snapshot: ${{ steps.guard.outputs.asset_snapshot }}
-      release_id: ${{ steps.guard.outputs.release_id }}
-    steps:
-      - name: Require trusted main workflow
-        env:
-          WORKFLOW_REF: ${{ github.ref }}
-        run: test "$WORKFLOW_REF" = refs/heads/main
-
-      - name: Check out recovery infrastructure
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-        with:
-          persist-credentials: false
-
-      - name: Validate failed run, immutable source and draft assets
-        id: guard
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          RELEASE_TAG: ${{ inputs.release_tag }}
-          FAILED_RUN_ID: ${{ inputs.failed_run_id }}
-        run: node scripts/Verify-AndroidReleaseRecovery.mjs
-
   verify:
     name: Verify release source
-    if: github.event_name == 'push'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
       - name: Check out repository
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Set up Node.js
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
-        with:
-          node-version-file: .nvmrc
-          cache: npm
-
-      - name: Verify tag and manifest versions
-        env:
-          RELEASE_TAG: ${{ github.ref_name }}
+      - name: Require a tagged commit that is on main
         run: |
           git fetch origin main --no-tags
           git merge-base --is-ancestor "$GITHUB_SHA" origin/main || {
@@ -88,35 +51,18 @@ jobs:
             exit 1
           }
 
-          node --input-type=module <<'NODE'
-          import fs from "node:fs";
+      - name: Set up Node.js, pnpm and dependencies
+        uses: ./.github/actions/setup-node-pnpm
 
-          if (!/^v\d+\.\d+\.\d+$/.test(process.env.RELEASE_TAG)) {
-            console.error("Release tags must use stable SemVer form vMAJOR.MINOR.PATCH");
-            process.exit(1);
-          }
-          if (!fs.existsSync(`documentation/releases/${process.env.RELEASE_TAG}.md`)) {
-            console.error("Release notes are missing for this tag");
-            process.exit(1);
-          }
-          const expected = process.env.RELEASE_TAG.replace(/^v/, "");
-          const packageVersion = JSON.parse(fs.readFileSync("package.json", "utf8")).version;
-          const tauriVersion = JSON.parse(fs.readFileSync("src-tauri/tauri.conf.json", "utf8")).version;
-          const cargoManifest = fs.readFileSync("src-tauri/Cargo.toml", "utf8");
-          const cargoVersion = cargoManifest.match(/^\s*version\s*=\s*"([^"]+)"/m)?.[1];
-          const versions = { tag: expected, package: packageVersion, tauri: tauriVersion, cargo: cargoVersion };
-          if (new Set(Object.values(versions)).size !== 1) {
-            console.error("Release versions do not match:", versions);
-            process.exit(1);
-          }
-          console.log(`Verified release version ${expected}`);
-          NODE
+      - name: Verify tag, manifest versions and release notes
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          node scripts/Verify-ManifestVersions.mjs --tag "$RELEASE_TAG"
+          node scripts/Format-ReleaseNotes.mjs --tag "$RELEASE_TAG" --output "$RUNNER_TEMP/release-notes.md"
 
       - name: Set up Rust
-        uses: dtolnay/rust-toolchain@2c7215f132e9ebf062739d9130488b56d53c060c
-        with:
-          toolchain: 1.99.1
-          components: clippy, rustfmt
+        uses: ./.github/actions/setup-rust
 
       - name: Install Linux system dependencies
         run: |
@@ -126,13 +72,11 @@ jobs:
             librsvg2-dev \
             libwebkit2gtk-4.1-dev
 
-      - name: Install frontend dependencies
-        run: npm ci
-
       - name: Verify frontend
         run: |
-          npm run verify
-          npm audit --audit-level=high
+          pnpm verify
+          node --test "scripts/*.test.mjs"
+          pnpm audit --audit-level=high
 
       - name: Verify Rust
         run: |
@@ -141,7 +85,7 @@ jobs:
           cargo test --manifest-path src-tauri/Cargo.toml --locked --all-targets --all-features
 
       - name: Install cargo-audit
-        uses: taiki-e/install-action@1ed6d7be6168f6c9046541087ff549b6bc581fdf # v2.87.2
+        uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
         with:
           tool: cargo-audit@0.22.2
 
@@ -157,14 +101,19 @@ jobs:
     timeout-minutes: 10
     steps:
       - name: Check out repository
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
+      # The notes file links to other files in the repository. The script turns
+      # those links into absolute URLs pinned to this tag, so they work on the
+      # Releases page. It uses only Node.js built-ins, so the runner's own
+      # Node.js is enough here.
       - name: Create draft release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          node scripts/Format-ReleaseNotes.mjs --tag "$GITHUB_REF_NAME" --output "$RUNNER_TEMP/release-notes.md"
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
             test "$(gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft)" = "true"
           else
@@ -172,7 +121,7 @@ jobs:
               --draft \
               --verify-tag \
               --title "LanDrop $GITHUB_REF_NAME" \
-              --notes-file "documentation/releases/$GITHUB_REF_NAME.md"
+              --notes-file "$RUNNER_TEMP/release-notes.md"
           fi
 
   build-windows:
@@ -185,44 +134,27 @@ jobs:
     timeout-minutes: 60
     steps:
       - name: Check out repository
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - name: Set up Node.js
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
-        with:
-          node-version-file: .nvmrc
-          cache: npm
+      - name: Set up Node.js, pnpm and dependencies
+        uses: ./.github/actions/setup-node-pnpm
 
       - name: Set up Rust
-        uses: dtolnay/rust-toolchain@2c7215f132e9ebf062739d9130488b56d53c060c
+        uses: ./.github/actions/setup-rust
         with:
-          toolchain: 1.99.1
+          cache-key: tauri-windows
 
-      - name: Cache Rust build
-        uses: Swatinem/rust-cache@779680da715d629ac1d338a641029a2f4372abb5 # v2.8.2
+      # The updater key is passed to the action, which exposes it only to the
+      # bundle-and-sign step. See the comment at the top of that action.
+      - name: Package, sign and upload Windows artifacts
+        uses: ./.github/actions/package-desktop
         with:
-          workspaces: "./src-tauri -> target"
-          cache-on-failure: true
-          shared-key: tauri-windows
-
-      - name: Install frontend dependencies
-        run: npm ci
-
-      - name: Build and upload Windows artifacts
-        uses: tauri-apps/tauri-action@84b9d35b5fc46c1e45415bdb6144030364f7ebc5 # v0.6.2
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        with:
-          tagName: ${{ github.ref_name }}
-          releaseName: "LanDrop ${{ github.ref_name }}"
-          releaseBody: "See the commit history for changes in this release. Install only artifacts published by this repository."
-          releaseDraft: true
-          prerelease: false
-          args: -- --locked
+          tag: ${{ github.ref_name }}
+          signing-key: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          signing-key-password: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          github-token: ${{ github.token }}
 
   build-macos:
     name: macOS (${{ matrix.arch }})
@@ -243,45 +175,27 @@ jobs:
     timeout-minutes: 90
     steps:
       - name: Check out repository
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - name: Set up Node.js
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
-        with:
-          node-version-file: .nvmrc
-          cache: npm
+      - name: Set up Node.js, pnpm and dependencies
+        uses: ./.github/actions/setup-node-pnpm
 
       - name: Set up Rust
-        uses: dtolnay/rust-toolchain@2c7215f132e9ebf062739d9130488b56d53c060c
+        uses: ./.github/actions/setup-rust
         with:
-          toolchain: 1.99.1
           targets: ${{ matrix.target }}
+          cache-key: tauri-macos-${{ matrix.arch }}
 
-      - name: Cache Rust build
-        uses: Swatinem/rust-cache@779680da715d629ac1d338a641029a2f4372abb5 # v2.8.2
+      - name: Package, sign and upload macOS artifacts
+        uses: ./.github/actions/package-desktop
         with:
-          workspaces: "./src-tauri -> target"
-          cache-on-failure: true
-          shared-key: tauri-macos-${{ matrix.arch }}
-
-      - name: Install frontend dependencies
-        run: npm ci
-
-      - name: Build and upload macOS artifacts
-        uses: tauri-apps/tauri-action@84b9d35b5fc46c1e45415bdb6144030364f7ebc5 # v0.6.2
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        with:
-          tagName: ${{ github.ref_name }}
-          releaseName: "LanDrop ${{ github.ref_name }}"
-          releaseBody: "See the commit history for changes in this release. Install only artifacts published by this repository."
-          releaseDraft: true
-          prerelease: false
-          args: --target ${{ matrix.target }} -- --locked
+          tag: ${{ github.ref_name }}
+          target: ${{ matrix.target }}
+          signing-key: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          signing-key-password: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          github-token: ${{ github.token }}
 
   build-linux:
     name: Linux
@@ -289,11 +203,17 @@ jobs:
     permissions:
       contents: write
     environment: release
+    # Deliberately the oldest supported image: the AppImage and .deb then run on
+    # glibc 2.35 and newer. The "package" job in ci.yml compiles and bundles on
+    # this image on every push. GitHub retires its oldest Ubuntu image some time
+    # after a new LTS image arrives; when ubuntu-22.04 is withdrawn, move this
+    # job and that CI matrix entry to the next oldest image and state the new
+    # minimum glibc in the release notes.
     runs-on: ubuntu-22.04
     timeout-minutes: 60
     steps:
       - name: Check out repository
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
@@ -306,64 +226,42 @@ jobs:
             libwebkit2gtk-4.1-dev \
             patchelf
 
-      - name: Set up Node.js
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
-        with:
-          node-version-file: .nvmrc
-          cache: npm
+      - name: Set up Node.js, pnpm and dependencies
+        uses: ./.github/actions/setup-node-pnpm
 
       - name: Set up Rust
-        uses: dtolnay/rust-toolchain@2c7215f132e9ebf062739d9130488b56d53c060c
+        uses: ./.github/actions/setup-rust
         with:
-          toolchain: 1.99.1
+          cache-key: tauri-linux
 
-      - name: Cache Rust build
-        uses: Swatinem/rust-cache@779680da715d629ac1d338a641029a2f4372abb5 # v2.8.2
+      - name: Package, sign and upload Linux artifacts
+        uses: ./.github/actions/package-desktop
         with:
-          workspaces: "./src-tauri -> target"
-          cache-on-failure: true
-          shared-key: tauri-linux
-
-      - name: Install frontend dependencies
-        run: npm ci
-
-      - name: Build and upload Linux artifacts
-        uses: tauri-apps/tauri-action@84b9d35b5fc46c1e45415bdb6144030364f7ebc5 # v0.6.2
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        with:
-          tagName: ${{ github.ref_name }}
-          releaseName: "LanDrop ${{ github.ref_name }}"
-          releaseBody: "See the commit history for changes in this release. Install only artifacts published by this repository."
-          releaseDraft: true
-          prerelease: false
-          args: -- --locked
+          tag: ${{ github.ref_name }}
+          signing-key: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          signing-key-password: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          github-token: ${{ github.token }}
 
   build-android:
     name: Android (arm64)
-    needs: [build-linux, recover-android]
-    if: >-
-      ${{ always() && vars.ENABLE_ANDROID_RELEASE == 'true' &&
-        ((github.event_name == 'push' && needs.build-linux.result == 'success') ||
-         (github.event_name == 'workflow_dispatch' && needs.recover-android.result == 'success')) }}
+    needs: build-linux
+    # No status function is used, so this job also requires build-linux (and
+    # therefore every desktop job before it) to have succeeded.
+    if: vars.ENABLE_ANDROID_RELEASE == 'true'
     permissions:
       contents: write
     environment: release
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     env:
-      RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
-      ANDROID_BUILD_TOOLS_VERSION: "36.0.0"
+      RELEASE_TAG: ${{ github.ref_name }}
       ANDROID_APPLICATION_ID: io.github.designer9999.landrop
       # Public fingerprint of the exposed historical signer. Never trust it again.
       ANDROID_REVOKED_CERT_SHA256: D55EE2D0DBBC31BDB14FAD8BB15D0C9104F829F0D169AA8AFD53E4598C996CB9
     steps:
       - name: Check out repository
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.recover-android.outputs.source_sha || github.sha }}
           fetch-depth: 0
           persist-credentials: false
 
@@ -392,17 +290,12 @@ jobs:
           [[ "$EXPECTED_CERT" =~ ^[0-9A-F]{64}$ ]]
           test "$EXPECTED_CERT" != "$ANDROID_REVOKED_CERT_SHA256"
 
-      - name: Set up Node.js
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
-        with:
-          node-version-file: .nvmrc
-          cache: npm
+      - name: Set up Node.js, pnpm and dependencies
+        uses: ./.github/actions/setup-node-pnpm
 
-      - name: Set up Java
-        uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00 # v4.7.1
-        with:
-          distribution: temurin
-          java-version: 17
+      - name: Set up the Android toolchain
+        id: android
+        uses: ./.github/actions/setup-android
 
       - name: Verify new Android identity and signing certificate before build
         shell: bash
@@ -438,80 +331,23 @@ jobs:
           assert.equal(android.version ?? base.version, process.env.RELEASE_TAG.slice(1), "Android config version must match the tag");
           NODE
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3.2.2
-        with:
-          # The action's legacy default includes the retired SDK `tools` package.
-          # Command-line tools are installed by the action itself; pin build tools below.
-          packages: platform-tools
-
-      - name: Install pinned Android Build Tools
-        shell: bash
-        run: |
-          set -euo pipefail
-          sdkmanager --install "build-tools;$ANDROID_BUILD_TOOLS_VERSION" "platforms;android-36"
-          for tool in aapt apksigner zipalign; do
-            test -x "$ANDROID_HOME/build-tools/$ANDROID_BUILD_TOOLS_VERSION/$tool"
-          done
-
       - name: Set up Rust
-        uses: dtolnay/rust-toolchain@2c7215f132e9ebf062739d9130488b56d53c060c
+        uses: ./.github/actions/setup-rust
         with:
-          toolchain: 1.99.1
           targets: aarch64-linux-android
+          cache-key: tauri-android
 
-      - name: Set up Android NDK
-        uses: nttld/setup-ndk@afb4c9964b521afb97c864b7d40b11e6911bd410 # v1.5.0
-        id: setup-ndk
+      # Build, lint, unit tests and the 16 KB ELF check: the same steps CI runs
+      # on every push. No signing material is present while they run.
+      - name: Build and check the unsigned APK
+        uses: ./.github/actions/build-android-apk
         with:
-          ndk-version: r27
-
-      - name: Cache Rust build
-        uses: Swatinem/rust-cache@779680da715d629ac1d338a641029a2f4372abb5 # v2.8.2
-        with:
-          workspaces: "./src-tauri -> target"
-          cache-on-failure: true
-          shared-key: tauri-android
-
-      - name: Install frontend dependencies
-        run: npm ci
-
-      - name: Build Android APK
-        # Tauri automatically merges tauri.android.conf.json for this target,
-        # including both the application package and generated Rust JNI names.
-        # Gradle invokes npm from the package root; Cargo's second invocation
-        # otherwise misses src-tauri/.cargo. Forward the immutable source config
-        # explicitly to both compilations, preserving Tauri's own Android flags.
-        run: npx tauri android build --target aarch64 --apk --ci -- --locked --config "$PWD/src-tauri/.cargo/config.toml"
-        env:
-          NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
-
-      - name: Lint and test Android release
-        shell: bash
-        env:
-          NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
-        run: |
-          bash src-tauri/gen/android/gradlew --no-daemon \
-            -p src-tauri/gen/android \
-            :app:lintArm64Release :app:testArm64ReleaseUnitTest -x :app:rustBuildArm64Release
-
-      - name: Verify packaged Android ELF 16-KB alignment
-        shell: bash
-        env:
-          NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
-        run: |
-          set -euo pipefail
-          node --test scripts/Verify-AndroidElfAlignment.test.mjs scripts/Verify-AndroidIcons.test.mjs
-          mapfile -d '' -t APKS < <(find src-tauri/gen/android/app/build/outputs/apk -type f -name "*release-unsigned.apk" -print0)
-          test "${#APKS[@]}" -eq 1
-          node scripts/Verify-AndroidElfAlignment.mjs \
-            --apk "${APKS[0]}" \
-            --readelf "$NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf" \
-            --jar "$JAVA_HOME/bin/jar"
+          ndk-path: ${{ steps.android.outputs.ndk-path }}
 
       - name: Sign and verify Android APK
         shell: bash
         env:
+          BUILD_TOOLS: ${{ steps.android.outputs.build-tools-path }}
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
@@ -525,7 +361,7 @@ jobs:
             exit 1
           fi
           APK="${APKS[0]}"
-          BUILD_TOOLS="$ANDROID_HOME/build-tools/$ANDROID_BUILD_TOOLS_VERSION"
+          test -x "$BUILD_TOOLS/apksigner"
           export BADGING_PATH="$RUNNER_TEMP/landrop-apk-badging.txt"
           "$BUILD_TOOLS/aapt" dump badging "$APK" > "$BADGING_PATH"
           node --input-type=module <<'NODE'
@@ -588,22 +424,16 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          EXPECTED_RELEASE_ID: ${{ needs.recover-android.outputs.release_id }}
         run: |
           git fetch origin "refs/tags/$RELEASE_TAG:refs/landrop-upload-tag"
           test "$(git rev-parse refs/landrop-upload-tag^{commit})" = "$(git rev-parse HEAD)"
           test "$(gh release view "$RELEASE_TAG" --json isDraft --jq .isDraft)" = true
-          if [ -n "$EXPECTED_RELEASE_ID" ]; then
-            test "$(gh api "repos/$GH_REPO/releases/$EXPECTED_RELEASE_ID" --jq .tag_name)" = "$RELEASE_TAG"
-            test "$(gh api "repos/$GH_REPO/releases/$EXPECTED_RELEASE_ID" --jq .draft)" = true
-          fi
-          # No --clobber: never replace an existing APK during a recovery or retry.
+          # No --clobber: a re-run must never replace an APK that is already attached.
           gh release upload "$RELEASE_TAG" landrop-android-arm64-release.apk
 
   publish-release:
     name: Publish completed release
     needs:
-      - recover-android
       - build-windows
       - build-macos
       - build-linux
@@ -614,64 +444,23 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
-      RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
+      RELEASE_TAG: ${{ github.ref_name }}
+    # always() lets this job run when build-android was skipped; every desktop
+    # result is then checked explicitly, so a failed, cancelled or skipped
+    # desktop job still blocks publication.
     if: >-
       ${{
         always()
-        && ((github.event_name == 'push'
         && needs.build-windows.result == 'success'
         && needs.build-macos.result == 'success'
         && needs.build-linux.result == 'success'
-        && (needs.build-android.result == 'success' || needs.build-android.result == 'skipped'))
-        || (github.event_name == 'workflow_dispatch'
-        && needs.recover-android.result == 'success'
-        && needs.build-android.result == 'success'))
+        && (needs.build-android.result == 'success' || needs.build-android.result == 'skipped')
       }}
     steps:
       - name: Check out release notes
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.recover-android.outputs.source_sha || github.sha }}
           persist-credentials: false
-
-      - name: Verify recovery preserved the draft and desktop assets
-        if: github.event_name == 'workflow_dispatch'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          EXPECTED_ASSETS: ${{ needs.recover-android.outputs.asset_snapshot }}
-          EXPECTED_RELEASE_ID: ${{ needs.recover-android.outputs.release_id }}
-          EXPECTED_SOURCE_SHA: ${{ needs.recover-android.outputs.source_sha }}
-        run: |
-          node --input-type=module <<'NODE'
-          import assert from 'node:assert/strict';
-          const { GH_TOKEN, GH_REPO, RELEASE_TAG, EXPECTED_ASSETS, EXPECTED_RELEASE_ID, EXPECTED_SOURCE_SHA } = process.env;
-          async function get(path) {
-            const response = await fetch(`https://api.github.com/repos/${GH_REPO}/${path}`, {
-              headers: { Authorization: `Bearer ${GH_TOKEN}`, Accept: 'application/vnd.github+json' },
-              signal: AbortSignal.timeout(30000),
-            });
-            assert(response.ok, `GitHub metadata HTTP ${response.status}`);
-            return response.json();
-          }
-          let ref = (await get(`git/ref/tags/${encodeURIComponent(RELEASE_TAG)}`)).object;
-          for (let n = 0; ref.type === 'tag' && n < 5; n++) ref = (await get(`git/tags/${ref.sha}`)).object;
-          assert.equal(ref.type, 'commit');
-          assert.equal(ref.sha, EXPECTED_SOURCE_SHA, 'Release tag changed during recovery');
-          const release = await get(`releases/${EXPECTED_RELEASE_ID}`);
-          assert.equal(release.tag_name, RELEASE_TAG);
-          assert.equal(release.draft, true);
-          assert.equal(release.prerelease, false);
-          const before = JSON.parse(EXPECTED_ASSETS);
-          assert.equal(release.assets.length, before.length + 1);
-          for (const saved of before) {
-            const current = release.assets.find(asset => asset.id === saved.id);
-            assert(current, `Original asset missing: ${saved.name}`);
-            for (const key of ['id', 'name', 'size', 'digest']) assert.equal(current[key], saved[key], `Original asset changed: ${saved.name}`);
-          }
-          assert.equal(release.assets.filter(asset => asset.name === 'landrop-android-arm64-release.apk').length, 1);
-          console.log('Immutable tag, draft and all original desktop assets preserved');
-          NODE
 
       - name: Validate release assets and publish checksums
         env:
@@ -760,4 +549,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-        run: gh release edit "$RELEASE_TAG" --notes-file "documentation/releases/$RELEASE_TAG.md" --draft=false
+        run: |
+          node scripts/Format-ReleaseNotes.mjs --tag "$RELEASE_TAG" --output "$RUNNER_TEMP/release-notes.md"
+          gh release edit "$RELEASE_TAG" --notes-file "$RUNNER_TEMP/release-notes.md" --draft=false

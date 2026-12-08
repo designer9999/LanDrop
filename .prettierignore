@@ -3,7 +3,6 @@ node_modules/
 pnpm-lock.yaml
 src-tauri/target/
 src-tauri/gen/
-android/
 m3 Expressive/
 *.md
 .github/
