@@ -63,10 +63,10 @@ fn save_folder_settings(
         sort_by_date,
     };
 
-    if let Ok(json) = serde_json::to_string_pretty(&payload) {
-        if let Err(error) = crate::path_utils::write_atomic(&settings_path, json.as_bytes()) {
-            eprintln!("Failed to save receive folder settings: {error}");
-        }
+    if let Ok(json) = serde_json::to_string_pretty(&payload)
+        && let Err(error) = crate::path_utils::write_atomic(&settings_path, json.as_bytes())
+    {
+        eprintln!("Failed to save receive folder settings: {error}");
     }
 }
 
@@ -176,10 +176,11 @@ impl LanService {
 
     pub async fn start(&self) -> Result<(), String> {
         let mut run = self.run.lock().await;
-        if let Some(active) = run.as_ref() {
-            if !active.cancel.is_cancelled() && !active.join.is_finished() {
-                return Ok(());
-            }
+        if let Some(active) = run.as_ref()
+            && !active.cancel.is_cancelled()
+            && !active.join.is_finished()
+        {
+            return Ok(());
         }
         // Await the previous run before spawning again: its mDNS goodbye is
         // sent and its TCP listener released, so a fresh registration cannot
@@ -437,10 +438,9 @@ impl LanService {
         if let Some(ip) = peer_ip_hint
             .map(str::trim)
             .filter(|ip| discovery::is_current_lan_peer_ip(ip))
+            && !ips.iter().any(|existing| existing == ip)
         {
-            if !ips.iter().any(|existing| existing == ip) {
-                ips.insert(0, ip.to_string());
-            }
+            ips.insert(0, ip.to_string());
         }
         ips.retain(|ip| {
             if discovery::is_current_lan_peer_ip(ip) {

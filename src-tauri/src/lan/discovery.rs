@@ -945,18 +945,17 @@ pub async fn run_discovery(
                 // seen as an incoming connection, ask it once for its identity
                 // so the user sees its real name and chat capabilities are known.
                 let mut learned = false;
-                if peer.known_caps().is_none() {
-                    if let Ok(info) = super::transfer::probe_peer_info(&ip, &my_uuid_scan).await {
-                        if info.id == peer_id {
-                            let mut peers = peers_scan.lock().await;
-                            if let Some(entry) = peers.get_mut(&peer_id) {
-                                entry.alias = info.alias;
-                                entry.device_type = info.device_type;
-                                entry.set_caps(info.caps);
-                                peer = entry.clone();
-                                learned = true;
-                            }
-                        }
+                if peer.known_caps().is_none()
+                    && let Ok(info) = super::transfer::probe_peer_info(&ip, &my_uuid_scan).await
+                    && info.id == peer_id
+                {
+                    let mut peers = peers_scan.lock().await;
+                    if let Some(entry) = peers.get_mut(&peer_id) {
+                        entry.alias = info.alias;
+                        entry.device_type = info.device_type;
+                        entry.set_caps(info.caps);
+                        peer = entry.clone();
+                        learned = true;
                     }
                 }
 
@@ -1387,10 +1386,8 @@ async fn handle_incoming_session(
             // A bounded reciprocal hint makes app startup visible even when
             // the friend's Tailscale route existed throughout our backoff.
             // Only a successful reverse listener probe can publish the peer.
-            if allowed_tailnet {
-                if let IpAddr::V4(ip) = sender_addr.ip() {
-                    let _ = context.tailnet_hints.try_send(ip);
-                }
+            if allowed_tailnet && let IpAddr::V4(ip) = sender_addr.ip() {
+                let _ = context.tailnet_hints.try_send(ip);
             }
             return Ok(());
         }

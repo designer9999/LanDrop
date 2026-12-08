@@ -170,12 +170,12 @@ pub fn run() {
                         _ => {}
                     })
                     .on_tray_icon_event(|tray, event| {
-                        if let tauri::tray::TrayIconEvent::DoubleClick { .. } = event {
-                            if let Some(win) = tray.app_handle().get_webview_window("main") {
-                                let _ = win.show();
-                                let _ = win.unminimize();
-                                let _ = win.set_focus();
-                            }
+                        if let tauri::tray::TrayIconEvent::DoubleClick { .. } = event
+                            && let Some(win) = tray.app_handle().get_webview_window("main")
+                        {
+                            let _ = win.show();
+                            let _ = win.unminimize();
+                            let _ = win.set_focus();
                         }
                     })
                     .build(app)?;

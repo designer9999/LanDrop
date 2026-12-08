@@ -386,21 +386,19 @@ pub async fn run(cancel: CancellationToken, tx: watch::Sender<Result<HashSet<Ipv
         let mut dirty = true;
         loop {
             let now = Instant::now();
-            if !dirty {
-                if let Some(current) = &snapshot {
-                    let mut due: Vec<_> = cache
-                        .iter()
-                        .filter(|(ip, entry)| entry.next_query <= now && !in_flight.contains(*ip))
-                        .map(|(ip, entry)| (entry.mullvad.is_some(), *ip))
-                        .collect();
-                    due.sort_unstable();
-                    for (_, ip) in due
-                        .into_iter()
-                        .take(DNS_CONCURRENCY.saturating_sub(pending.len()))
-                    {
-                        in_flight.insert(ip);
-                        pending.push(classify_ptr(ip, current.local_ipv4[0]));
-                    }
+            if !dirty && let Some(current) = &snapshot {
+                let mut due: Vec<_> = cache
+                    .iter()
+                    .filter(|(ip, entry)| entry.next_query <= now && !in_flight.contains(*ip))
+                    .map(|(ip, entry)| (entry.mullvad.is_some(), *ip))
+                    .collect();
+                due.sort_unstable();
+                for (_, ip) in due
+                    .into_iter()
+                    .take(DNS_CONCURRENCY.saturating_sub(pending.len()))
+                {
+                    in_flight.insert(ip);
+                    pending.push(classify_ptr(ip, current.local_ipv4[0]));
                 }
             }
             let query_at = if dirty || pending.len() >= DNS_CONCURRENCY {
@@ -666,14 +664,14 @@ mod tests {
             loop {
                 {
                     let state = authority().read().unwrap();
-                    if let Some(snapshot) = &state.snapshot {
-                        if state.classified_count == snapshot.candidates.len() {
-                            return (
-                                snapshot.candidates.len(),
-                                state.mullvad_count,
-                                state.unknown.len(),
-                            );
-                        }
+                    if let Some(snapshot) = &state.snapshot
+                        && state.classified_count == snapshot.candidates.len()
+                    {
+                        return (
+                            snapshot.candidates.len(),
+                            state.mullvad_count,
+                            state.unknown.len(),
+                        );
                     }
                 }
                 // Test-only completion observation; production has no polling

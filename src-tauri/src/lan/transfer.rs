@@ -288,10 +288,10 @@ impl Connection {
     /// snapshot. This is route validation, not cryptographic UUID authentication.
     pub(super) fn ensure_current_route(&self) -> Result<(), String> {
         #[cfg(windows)]
-        if let Some((ip, binding)) = self.tailnet_route {
-            if binding.is_none() || super::windows_tailnet::binding_for(ip) != binding {
-                return Err("Tailscale route changed; reconnect before sending again".into());
-            }
+        if let Some((ip, binding)) = self.tailnet_route
+            && (binding.is_none() || super::windows_tailnet::binding_for(ip) != binding)
+        {
+            return Err("Tailscale route changed; reconnect before sending again".into());
         }
         Ok(())
     }
@@ -560,20 +560,20 @@ async fn write_file_chunk(w: &mut OwnedWriteHalf, bytes: &[u8]) -> Result<(), St
 /// No system route, VPN setting, or Tailscale control API is changed here.
 async fn connect_stream(addr: SocketAddr) -> Result<TcpStream, String> {
     #[cfg(windows)]
-    if let std::net::IpAddr::V4(ip) = addr.ip() {
-        if super::tailscale::is_tailscale_ipv4(ip) {
-            let binding = super::windows_tailnet::binding_for(ip)
-                .ok_or("No current Tailscale host route for this device")?;
-            let socket = tokio::net::TcpSocket::new_v4().map_err(|e| e.to_string())?;
-            socket
-                .bind(SocketAddr::from((binding.local_ipv4, 0)))
-                .map_err(|_| "Cannot bind the current Tailscale adapter")?;
-            let stream = socket.connect(addr).await.map_err(|e| e.to_string())?;
-            if super::windows_tailnet::binding_for(ip) != Some(binding) {
-                return Err("Tailscale route changed during connection".into());
-            }
-            return Ok(stream);
+    if let std::net::IpAddr::V4(ip) = addr.ip()
+        && super::tailscale::is_tailscale_ipv4(ip)
+    {
+        let binding = super::windows_tailnet::binding_for(ip)
+            .ok_or("No current Tailscale host route for this device")?;
+        let socket = tokio::net::TcpSocket::new_v4().map_err(|e| e.to_string())?;
+        socket
+            .bind(SocketAddr::from((binding.local_ipv4, 0)))
+            .map_err(|_| "Cannot bind the current Tailscale adapter")?;
+        let stream = socket.connect(addr).await.map_err(|e| e.to_string())?;
+        if super::windows_tailnet::binding_for(ip) != Some(binding) {
+            return Err("Tailscale route changed during connection".into());
         }
+        return Ok(stream);
     }
     TcpStream::connect(addr).await.map_err(|e| e.to_string())
 }
@@ -1033,10 +1033,10 @@ pub async fn receive_file(
         .ok_or_else(|| "Receive path has no parent directory".to_string())?;
     let canonical_base = ensure_receive_directory(&base_dir, parent).await?;
 
-    if let Ok(canonical_out) = desired_out_path.canonicalize() {
-        if !canonical_out.starts_with(&canonical_base) {
-            return Err("Path traversal detected".into());
-        }
+    if let Ok(canonical_out) = desired_out_path.canonicalize()
+        && !canonical_out.starts_with(&canonical_base)
+    {
+        return Err("Path traversal detected".into());
     }
 
     check_disk_space(&desired_out_path, size)?;

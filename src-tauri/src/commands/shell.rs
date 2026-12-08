@@ -275,10 +275,10 @@ fn explorer_selection_com() -> Result<Vec<String>, String> {
                     let result = name_ptr.to_string();
                     // Free COM-allocated PWSTR to prevent memory leak
                     windows::Win32::System::Com::CoTaskMemFree(Some(name_ptr.0 as *const _));
-                    if let Ok(s) = result {
-                        if !s.is_empty() {
-                            paths.push(s);
-                        }
+                    if let Ok(s) = result
+                        && !s.is_empty()
+                    {
+                        paths.push(s);
                     }
                 }
                 return Ok(paths);
