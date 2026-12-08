@@ -6,7 +6,7 @@
 -->
 <script lang="ts">
   import { onMount } from "svelte";
-  import { refreshLanDiscovery } from "$lib/platform/lan";
+  import { rescanDevices } from "./discovery";
   import { getAppState } from "$lib/state/app-state.svelte";
   import { notify } from "$lib/state/snackbar.svelte";
   import Icon from "$lib/ui/Icon.svelte";
@@ -63,17 +63,9 @@
   async function refresh() {
     if (refreshing) return;
     refreshing = true;
-    try {
-      await refreshLanDiscovery();
-      app.devices.discoveryError = "";
-    } catch (error) {
-      app.devices.discoveryError =
-        "Device scan failed. Try again or check the debug log in Settings.";
-      app.logs.add("error", `Discovery refresh failed: ${error}`);
-      notify(app.devices.discoveryError);
-    } finally {
-      refreshing = false;
-    }
+    // The strip has room for "Can't look for devices", not for the reason.
+    if (!(await rescanDevices(app))) notify(app.devices.discoveryError);
+    refreshing = false;
   }
 </script>
 

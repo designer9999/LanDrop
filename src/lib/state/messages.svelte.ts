@@ -22,6 +22,7 @@ import {
 import type { ChatEvent, IncomingFiles, IncomingText } from "$lib/chat/message-reducers";
 import { sanitizeAttachments } from "$lib/persistence/sanitize";
 import { pathsNotShown, unreferencedAttachmentPaths } from "$lib/chat/attachment-paths";
+import { textMatches } from "$lib/chat/rich-text";
 import { isoNow } from "./clock";
 import type { MessageEntry, MessageStatus } from "./model";
 
@@ -50,12 +51,16 @@ export class MessagesState {
     return this.all.filter((m) => m.peerId === peerId);
   }
 
-  /** Messages whose text or attachment names contain `query`. */
+  /**
+   * Messages whose text or attachment names contain `query`, ignoring case.
+   * Text is matched as it is written and as it reads (`pnpm test` matches
+   * "run pnpm"), which is what the bubbles then mark.
+   */
   search(query: string, peerId?: string): MessageEntry[] {
     const q = query.toLowerCase();
     return this.all.filter((m) => {
       if (peerId && m.peerId !== peerId) return false;
-      if (m.text.toLowerCase().includes(q)) return true;
+      if (m.text.toLowerCase().includes(q) || textMatches(m.text, query)) return true;
       return (m.attachments ?? []).some((a) => a.name.toLowerCase().includes(q));
     });
   }

@@ -22,7 +22,7 @@
   import {
     DEFAULT_THEME,
     generateColorTokens,
-    PRESET_COLORS,
+    PRESETS,
     VARIANT_INFO,
     type SchemeVariant,
   } from "$lib/theme/m3-color";
@@ -176,13 +176,13 @@
       <Switch bind:checked={isDark} icons aria-label="Dark scheme" />
     </label>
     <div class="gallery-swatches" role="group" aria-label="Seed colour">
-      {#each PRESET_COLORS as color (color)}
+      {#each PRESETS as { name, color } (color)}
         <button
           type="button"
           class="gallery-seed"
           class:gallery-seed-selected={seed.toLowerCase() === color.toLowerCase()}
           style:background-color={color}
-          aria-label="Seed {color}"
+          aria-label="Seed {name}"
           aria-pressed={seed.toLowerCase() === color.toLowerCase()}
           onclick={() => (seed = color)}
         ></button>
@@ -318,7 +318,7 @@
       />
       <TextField label="Disabled" value="Read only" disabled supportingText="Set by your admin" />
       <TextField label="Search" placeholder="Name or address" leadingIcon="search" />
-      <TextField label="Port" value="53317" mono trailingIcon="lan" />
+      <TextField label="Port" value="29171" mono trailingIcon="lan" />
       <TextField aria-label="No label" placeholder="A field without a label" />
       <TextField label="Notes" bind:value={notes} multiline rows={3} />
     </div>

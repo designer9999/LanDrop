@@ -247,16 +247,33 @@
           <LoadingIndicator aria-label="Loading {item?.name ?? 'media'}" />
         {/if}
 
+        <!-- Tonal icon buttons on a container of their own instead of a
+             veil, with the chevron drawn bold (40dp) so it holds up over any
+             picture. -->
         {#if index > 0}
-          <span class="nav nav-previous media-veil">
-            <IconButton inherit size="medium" title="Previous (←)" onclick={() => go(-1)}>
+          <span class="nav nav-previous">
+            <IconButton
+              variant="tonal"
+              size="medium"
+              bold
+              class="shadow-level2"
+              title="Previous (←)"
+              onclick={() => go(-1)}
+            >
               <Icon name="chevron_left" />
             </IconButton>
           </span>
         {/if}
         {#if index < items.length - 1}
-          <span class="nav nav-next media-veil">
-            <IconButton inherit size="medium" title="Next (→)" onclick={() => go(1)}>
+          <span class="nav nav-next">
+            <IconButton
+              variant="tonal"
+              size="medium"
+              bold
+              class="shadow-level2"
+              title="Next (→)"
+              onclick={() => go(1)}
+            >
               <Icon name="chevron_right" />
             </IconButton>
           </span>
@@ -326,7 +343,6 @@
     position: absolute;
     inset-block-start: 50%;
     display: flex;
-    border-radius: var(--md-sys-shape-corner-full);
     translate: 0 -50%;
   }
   .nav-previous {

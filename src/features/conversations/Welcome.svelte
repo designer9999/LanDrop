@@ -6,10 +6,8 @@
   import Button from "$lib/ui/Button.svelte";
   import Icon from "$lib/ui/Icon.svelte";
   import LoadingIndicator from "$lib/ui/LoadingIndicator.svelte";
-  import { refreshLanDiscovery } from "$lib/platform/lan";
   import { getAppState } from "$lib/state/app-state.svelte";
-  import { notify } from "$lib/state/snackbar.svelte";
-  import { errorText } from "$lib/utils/errors";
+  import { rescanDevices } from "../peers/discovery";
 
   const app = getAppState();
   const problem = $derived(app.devices.discoveryError);
@@ -34,17 +32,12 @@
   ];
 
   let rescanning = $state(false);
+  /** A failure shows in the status below, which says why and offers to try again. */
   async function rescan() {
     if (rescanning) return;
     rescanning = true;
-    try {
-      await refreshLanDiscovery();
-      app.devices.discoveryError = "";
-    } catch (error) {
-      notify(`Couldn't rescan: ${errorText(error)}`);
-    } finally {
-      rescanning = false;
-    }
+    await rescanDevices(app);
+    rescanning = false;
   }
 </script>
 

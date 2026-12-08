@@ -12,6 +12,7 @@ import type {
 import type { AppState } from "$lib/state/app-state.svelte";
 import { attachmentsFromReceived } from "./attachments";
 import { messagePreview } from "./message-reducers";
+import { plainText } from "./rich-text";
 import type { Notifier } from "./notifier";
 import type { ChatPorts } from "./ports";
 import type { ProgressTracker } from "./progress-tracker.svelte";
@@ -42,7 +43,7 @@ export class Inbox {
       "info",
       `Received text from ${event.peer_id.slice(0, 8)} (${event.text.length} chars)`,
     );
-    this.#arrived(event.peer_id, event.text);
+    this.#arrived(event.peer_id, plainText(event.text));
   }
 
   handleFiles(event: FilesReceivedEvent) {

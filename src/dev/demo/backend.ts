@@ -78,13 +78,19 @@ export function installDemoBackend(options: DemoBackendOptions): DemoBackend {
   const send = (event: string, payload: unknown) => emit(event, payload);
 
   async function startDiscovery() {
-    if (options.discoveryFails) throw new Error("mDNS responder could not bind to port 5353");
+    // What the backend says when another app holds the transfer port.
+    if (options.discoveryFails) {
+      throw new Error(
+        "Cannot listen on TCP port 29171 after 5 attempts: Only one usage of each socket " +
+          "address (protocol/network address/port) is normally permitted. (os error 10048)",
+      );
+    }
     const tailscale: TailscaleStatus =
       options.empty || options.nobodyOnline
         ? { state: "stopped", message: "Tailscale is installed but not connected" }
         : { state: "available", message: "Connected to the tailnet" };
     await send("tailscale_status", tailscale);
-    await send("lan_log", { level: "info", text: "LAN service started on port 53317" });
+    await send("lan_log", { level: "info", text: "LAN service started on port 29171" });
     if (!options.empty && !options.nobodyOnline) {
       for (const peer of world.online) await send("lan_peer_discovered", peer);
     }

@@ -148,6 +148,12 @@ describe("what the user hears about incoming traffic", () => {
     });
   });
 
+  it("shows a message's plain text in the notification, without code fences", () => {
+    const { controller, ports } = setupChat();
+    controller.handleText({ peer_id: laptop.id, text: "Try:\n```sh\npnpm `test`\n```", id: "m1" });
+    expect(ports.nativeNotification.mock.calls[0][1]).toBe("Try: pnpm `test`");
+  });
+
   it("only chimes when the window has focus", () => {
     const { controller, ports, world } = setupChat();
     world.focused = true;

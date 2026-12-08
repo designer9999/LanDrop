@@ -2,6 +2,10 @@
  * The startup sequence: read the saved state, subscribe to the backend, then
  * start discovery. The order matters — every listener is registered before the
  * LAN service starts, so the first peer events cannot be missed.
+ *
+ * Discovery that cannot start (its port is taken) is not a failed app: the
+ * listeners stay, the reason is shown where the devices would be, and a
+ * Refresh starts it again.
  */
 import { loadPersistedAppState, savePersistedAppState } from "$lib/persistence/app-store";
 import { clearLegacyState, hydrateAppState, loadLegacyState } from "$lib/persistence/snapshot";
@@ -23,6 +27,8 @@ import type { NotificationTarget, UnlistenFn } from "$lib/platform/types";
 import { applyMica } from "$lib/platform/window";
 import type { AppState } from "$lib/state/app-state.svelte";
 import type { LogEntry } from "$lib/state/model";
+import { errorText } from "$lib/utils/errors";
+import { describeDiscoveryFailure } from "../features/peers/discovery";
 import type { AppServices } from "./services";
 import { repairStoredMessagePaths } from "./stored-paths";
 
@@ -149,6 +155,17 @@ export function startApp(
     if (failed) throw failed.reason;
   }
 
+  /** Start mDNS discovery; when it cannot start, say why and keep everything else running. */
+  async function startDiscovery() {
+    try {
+      await startLanService();
+    } catch (error) {
+      alive();
+      app.logs.add("error", `Discovery could not start: ${errorText(error)}`);
+      app.devices.discoveryError = describeDiscoveryFailure(error);
+    }
+  }
+
   async function repairStoredPaths() {
     try {
       const repaired = await repairStoredMessagePaths(app, async (path) =>
@@ -174,7 +191,7 @@ export function startApp(
     }
     await listenToBackend();
     // Start mDNS discovery only after every frontend listener is ready.
-    await startLanService();
+    await startDiscovery();
     alive();
     await repairStoredPaths();
   }
@@ -183,8 +200,8 @@ export function startApp(
     if (disposed || error instanceof Disposed) return;
     stopListening();
     app.logs.add("error", `Application startup failed: ${error}`);
+    // Shown where the devices would be; a snackbar would only say it again.
     app.devices.discoveryError = "LanDrop could not start. Check the debug log in Settings.";
-    hooks.notify("LanDrop could not start. Check the debug log and try again.");
   });
 
   return () => {

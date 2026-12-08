@@ -2,6 +2,8 @@
  * Tokenise message text into plain text, links, inline code and fenced code
  * blocks. Rendering stays text-only (no HTML injection): components map each
  * token to elements, so a peer can never smuggle markup into the webview.
+ * The same tokens give a message's one-line plain text for previews, and the
+ * segments a search marks.
  */
 import type { HLJSApi } from "highlight.js";
 
@@ -112,6 +114,131 @@ export function tokenizeMessage(text: string): RichToken[] {
   }
   if (last < text.length) inline(text.slice(last), out);
   return out.filter((token) => token.type !== "text" || token.value.length > 0);
+}
+
+/** A fence mark and its language, left in text by a fence that was never closed. */
+const STRAY_FENCE = /```[\w+#.-]*/g;
+
+/**
+ * A message's text as a reader sees it, on one line: code fences with their
+ * language and the backticks of inline code are dropped (a code block keeps
+ * its own), and whitespace runs become one space. For previews: a reply
+ * quote, the composer's banner, the conversation list, a notification.
+ */
+export function plainText(text: string): string {
+  return tokenizeMessage(text)
+    .map((token) => {
+      if (token.type === "text") return token.value.replace(STRAY_FENCE, " ");
+      return token.type === "codeblock" ? ` ${token.value} ` : token.value;
+    })
+    .join("")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/** A stretch of a token's text, and whether it matches the search. */
+export interface Segment {
+  text: string;
+  match: boolean;
+}
+
+export type MarkedToken = RichToken & { segments: Segment[] };
+
+/** Range of a match in a run of text, end exclusive. */
+type Range = readonly [start: number, end: number];
+
+/**
+ * `source` lower-cased, with the source position each lower-cased code unit
+ * came from. Lower-casing can lengthen a character ("İ" becomes two units),
+ * so matches are found in the folded text and cut from the original.
+ */
+function fold(source: string) {
+  const units: string[] = [];
+  const starts: number[] = [];
+  const ends: number[] = [];
+  let index = 0;
+  for (const char of source) {
+    const lower = char.toLowerCase();
+    const next = index + char.length;
+    for (let unit = 0; unit < lower.length; unit += 1) {
+      starts.push(index);
+      ends.push(next);
+    }
+    units.push(lower);
+    index = next;
+  }
+  return { text: units.join(""), starts, ends };
+}
+
+/** Every non-overlapping match of `needle` (already lower-cased) in `source`, ignoring case. */
+function findMatches(source: string, needle: string): Range[] {
+  const folded = fold(source);
+  const ranges: Range[] = [];
+  for (let at = folded.text.indexOf(needle); at >= 0;) {
+    ranges.push([folded.starts[at], folded.ends[at + needle.length - 1]]);
+    at = folded.text.indexOf(needle, at + needle.length);
+  }
+  return ranges;
+}
+
+/**
+ * Split each token's text into matching and other segments. Text, links and
+ * inline code read as one run, so a match can cross from one into the next;
+ * a code block is a run of its own. Segments are text, never markup.
+ */
+export function markMatches(tokens: readonly RichToken[], query: string): MarkedToken[] {
+  const needle = query.toLowerCase();
+  const marked: MarkedToken[] = [];
+  let run: RichToken[] = [];
+
+  const flush = () => {
+    if (run.length === 0) return;
+    const ranges = needle ? findMatches(run.map((token) => token.value).join(""), needle) : [];
+    let offset = 0;
+    let first = 0;
+    for (const token of run) {
+      const end = offset + token.value.length;
+      // Ranges are in order: skip those that ended before this token.
+      while (first < ranges.length && ranges[first][1] <= offset) first += 1;
+      const segments: Segment[] = [];
+      let cursor = offset;
+      for (let index = first; index < ranges.length && ranges[index][0] < end; index += 1) {
+        const start = Math.max(ranges[index][0], offset);
+        const stop = Math.min(ranges[index][1], end);
+        if (start > cursor) {
+          segments.push({ text: token.value.slice(cursor - offset, start - offset), match: false });
+        }
+        segments.push({ text: token.value.slice(start - offset, stop - offset), match: true });
+        cursor = stop;
+      }
+      if (cursor < end || segments.length === 0) {
+        segments.push({ text: token.value.slice(cursor - offset), match: false });
+      }
+      marked.push({ ...token, segments });
+      offset = end;
+    }
+    run = [];
+  };
+
+  for (const token of tokens) {
+    if (token.type === "codeblock") {
+      flush();
+      run = [token];
+      flush();
+    } else {
+      run.push(token);
+    }
+  }
+  flush();
+  return marked;
+}
+
+/** Whether a search for `query` marks anything in the text a reader sees. */
+export function textMatches(text: string, query: string): boolean {
+  if (!query) return false;
+  return markMatches(tokenizeMessage(text), query).some((token) =>
+    token.segments.some((segment) => segment.match),
+  );
 }
 
 /** A message made only of emoji (up to three) is shown larger, like most messengers. */

@@ -9,14 +9,17 @@
   import Slider from "$lib/ui/Slider.svelte";
   import Switch from "$lib/ui/Switch.svelte";
   import TextField from "$lib/ui/TextField.svelte";
+  import { tooltip } from "$lib/ui/tooltip-state.svelte";
   import SettingsBlock from "../SettingsBlock.svelte";
   import SettingsSection from "../SettingsSection.svelte";
+  import { swatchColumns } from "../swatch-columns";
   import { applyMica } from "$lib/platform/window";
   import { IS_MOBILE } from "$lib/platform/platform";
   import { getAppState } from "$lib/state/app-state.svelte";
   import {
     generateColorTokens,
     PRESET_COLORS,
+    PRESETS,
     VARIANT_INFO,
     type SchemeVariant,
   } from "$lib/theme/m3-color";
@@ -32,6 +35,10 @@
   const isPreset = $derived(
     PRESET_COLORS.some((color) => color.toLowerCase() === theme.seedColor.toLowerCase()),
   );
+
+  /** Width the swatches have; unknown until measured, when the widest layout is assumed. */
+  let swatchArea = $state<number>();
+  const columns = $derived(swatchColumns(swatchArea ?? Number.POSITIVE_INFINITY, PRESETS.length));
 
   /** Each style's three accent colours for the current colour and scheme. */
   const previews = $derived(
@@ -153,17 +160,24 @@
   {/if}
 
   <SettingsBlock label="Colour">
-    <div class="swatches">
-      {#each PRESET_COLORS as color (color)}
-        <button
-          type="button"
-          class="swatch touch-target"
-          style:--_color={color}
-          aria-label="Colour {color.toUpperCase()}"
-          aria-pressed={theme.seedColor.toLowerCase() === color.toLowerCase()}
-          onclick={() => setSeedColor(color)}
-        ></button>
-      {/each}
+    <div bind:clientWidth={swatchArea}>
+      <div
+        class="swatches"
+        class:swatches-folded={columns < PRESETS.length / 2}
+        style:--_columns={columns}
+      >
+        {#each PRESETS as preset (preset.color)}
+          <button
+            type="button"
+            class="swatch touch-target"
+            style:--_color={preset.color}
+            aria-label={preset.name}
+            aria-pressed={theme.seedColor.toLowerCase() === preset.color.toLowerCase()}
+            onclick={() => setSeedColor(preset.color)}
+            {@attach tooltip(preset.name)}
+          ></button>
+        {/each}
+      </div>
     </div>
     <div class="custom">
       <span class="custom-swatch" class:custom-swatch-chosen={!isPreset}>
@@ -227,15 +241,20 @@
     min-inline-size: 0;
   }
 
-  /* Swatches: two even rows of eight, 40dp each, spread up to 16dp apart. At
-     the narrowest window the gap shrinks to a few dp and their 48dp targets
-     overlap by about as much; even rows read better than a ragged third. */
+  /* Swatches: two even rows of eight, 40dp each, spread up to 16dp apart.
+     Where eight in a row would make their 48dp targets overlap they fold
+     into four rows of four (swatch-columns.ts) at the widest spacing, so no
+     row is ragged and no target overlaps another. */
   .swatches {
     display: grid;
-    grid-template-columns: repeat(8, var(--app-swatch-size));
+    grid-template-columns: repeat(var(--_columns), var(--app-swatch-size));
     justify-content: space-between;
     row-gap: var(--md-sys-measurement-space100);
     max-inline-size: calc(8 * var(--app-swatch-size) + 7 * var(--md-sys-measurement-space200));
+  }
+  .swatches-folded {
+    justify-content: start;
+    column-gap: var(--md-sys-measurement-space200);
   }
   .swatch {
     position: relative;

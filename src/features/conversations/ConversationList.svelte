@@ -2,7 +2,8 @@
   Every device you can reach now, and the conversations kept from devices that
   are away: two groups, each a segmented list (Components/Lists.txt), most
   recent activity first. While no device is reachable the first group says
-  what the app is doing about it.
+  what the app is doing about it, unless the welcome card beside the list
+  already does (`quiet`): then the list only says where devices will appear.
 -->
 <script lang="ts">
   import Button from "$lib/ui/Button.svelte";
@@ -10,17 +11,18 @@
   import IconButton from "$lib/ui/IconButton.svelte";
   import LoadingIndicator from "$lib/ui/LoadingIndicator.svelte";
   import ConversationRow from "./ConversationRow.svelte";
-  import { refreshLanDiscovery } from "$lib/platform/lan";
   import { getAppState } from "$lib/state/app-state.svelte";
   import type { Conversation } from "$lib/state/model";
   import { notify } from "$lib/state/snackbar.svelte";
-  import { errorText } from "$lib/utils/errors";
+  import { rescanDevices } from "../peers/discovery";
 
   interface Props {
     onselect?: (id: string) => void;
+    /** The welcome card is beside the list and shows discovery's state; don't repeat it. */
+    quiet?: boolean;
   }
 
-  let { onselect }: Props = $props();
+  let { onselect, quiet = false }: Props = $props();
 
   const app = getAppState();
   let refreshing = $state(false);
@@ -32,14 +34,10 @@
   async function refresh() {
     if (refreshing) return;
     refreshing = true;
-    try {
-      await refreshLanDiscovery();
-      notify("Looking for devices…");
-    } catch (error) {
-      notify(`Couldn't rescan: ${errorText(error)}`);
-    } finally {
-      refreshing = false;
-    }
+    const running = await rescanDevices(app);
+    refreshing = false;
+    // Without devices the status card (or the welcome card) says what happened.
+    if (online.length > 0) notify(running ? "Looking for devices…" : app.devices.discoveryError);
   }
 
   function select(id: string) {
@@ -83,6 +81,10 @@
   <div class="scroll">
     {#if online.length > 0}
       {@render group("Online", "devices-online", online)}
+    {:else if quiet}
+      <p class="quiet type-body-medium">
+        Devices running LanDrop on your network or your tailnet appear here.
+      </p>
     {:else}
       <div class="searching" class:searching-problem={!!problem} role="status">
         {#if problem}
@@ -165,6 +167,12 @@
     gap: var(--md-comp-list-segmented-gap);
     border-radius: var(--md-comp-list-container-shape);
     overflow: hidden;
+  }
+
+  .quiet {
+    margin: 0;
+    padding: var(--md-sys-measurement-space100) var(--md-sys-measurement-space150);
+    color: var(--md-sys-color-on-surface-variant);
   }
 
   .searching {

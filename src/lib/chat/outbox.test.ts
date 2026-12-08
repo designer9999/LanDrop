@@ -191,6 +191,29 @@ describe("failure and retry", () => {
     expect(controller.transfers.busy).toBe(false);
   });
 
+  it("says an unconfirmed message may or may not have arrived, and retries it with its ID", async () => {
+    const { app, controller, ports } = setupChat();
+    ports.sendText.mockRejectedValueOnce("Delivery was not confirmed");
+    app.draft.text = "hello";
+
+    await controller.sendDraft();
+
+    const [message] = app.messages.all;
+    expect(message).toMatchObject({ status: "failed", error: "Delivery was not confirmed" });
+    expect(ports.notice).toHaveBeenCalledExactlyOnceWith(
+      "Laptop didn't confirm your message. It may or may not have arrived.",
+    );
+    // The receiver merges a retry by message ID, so sending again is safe.
+    await controller.retry(message.id);
+    expect(ports.sendText).toHaveBeenLastCalledWith(
+      laptop.id,
+      "hello",
+      expect.objectContaining({ messageId: message.id }),
+    );
+    expect(app.messages.all).toHaveLength(1);
+    expect(app.messages.all[0].status).toBe("delivered");
+  });
+
   it("does not send the files when their caption could not be sent", async () => {
     const { app, controller, ports } = setupChat();
     ports.sendText.mockRejectedValueOnce(new Error("peer went away"));

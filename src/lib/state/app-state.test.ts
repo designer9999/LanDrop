@@ -430,3 +430,17 @@ describe("opening a conversation from a notification or the list", () => {
     expect(queued(app)).toEqual(["/draft.txt"]);
   });
 });
+
+describe("message search", () => {
+  it("finds text as it reads, across inline code, ignoring case", () => {
+    const app = new AppState();
+    app.upsertDevice(laptop);
+    app.messages.add({ peerId: laptop.id, direction: "sent", text: "Run `pnpm test` first" });
+    app.messages.add({ peerId: laptop.id, direction: "sent", text: "Nothing here" });
+    expect(app.messages.search("RUN PNPM", laptop.id).map((m) => m.text)).toEqual([
+      "Run `pnpm test` first",
+    ]);
+    expect(app.messages.search("`pnpm", laptop.id)).toHaveLength(1);
+    expect(app.messages.search("walk", laptop.id)).toEqual([]);
+  });
+});

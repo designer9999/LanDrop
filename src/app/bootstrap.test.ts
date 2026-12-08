@@ -32,6 +32,7 @@ const backend = vi.hoisted(() => {
     clearLegacy: vi.fn(),
     getStatus: vi.fn(),
     startLanService: vi.fn(),
+    refreshLanDiscovery: vi.fn(),
     getReceiveFolderSettings: vi.fn(),
     onNotificationActivation: vi.fn(),
     getFileInfo: vi.fn(),
@@ -62,6 +63,7 @@ vi.mock("$lib/platform/files", () => ({ getFileInfo: backend.getFileInfo }));
 vi.mock("$lib/platform/lan", () => ({
   getStatus: backend.getStatus,
   startLanService: backend.startLanService,
+  refreshLanDiscovery: backend.refreshLanDiscovery,
 }));
 vi.mock("$lib/platform/notifications", () => ({
   onNotificationActivation: backend.onNotificationActivation,
@@ -131,6 +133,7 @@ beforeEach(() => {
   backend.startLanService.mockReset().mockImplementation(async () => {
     backend.calls.push("start lan service");
   });
+  backend.refreshLanDiscovery.mockReset().mockResolvedValue(undefined);
   backend.getReceiveFolderSettings.mockReset().mockResolvedValue({
     default_out_folder: " D:\\Downloads ",
     peer_folders: { laptop: "D:\\Laptop" },
@@ -270,19 +273,73 @@ describe("the startup sequence", () => {
     );
   });
 
+  it("keeps listening when discovery cannot start, says why, and a later Refresh works", async () => {
+    const portInUse =
+      "Cannot listen on TCP port 29171 after 5 attempts: Only one usage of each socket address " +
+      "(protocol/network address/port) is normally permitted. (os error 10048)";
+    backend.startLanService.mockImplementation(async () => {
+      backend.calls.push("start lan service");
+      throw portInUse;
+    });
+    const { app, notify, started } = setup();
+    await started();
+
+    // Why discovery is off and how to get it back, shown once, where the
+    // devices would be: not also as a snackbar.
+    expect(app.devices.discoveryError).toBe(
+      "Port 29171 is in use by another app, perhaps another copy of LanDrop. Close it, then try again.",
+    );
+    expect(notify).not.toHaveBeenCalled();
+    expect(app.logs.entries.some((entry) => entry.text.includes(portInUse))).toBe(true);
+    // The listeners stay, so the peers a later Refresh finds reach the app.
+    for (const name of EVENTS) expect(backend.unlisten[name]).not.toHaveBeenCalled();
+    const { rescanDevices } = await import("../features/peers/discovery");
+    await expect(rescanDevices(app)).resolves.toBe(true);
+    expect(app.devices.discoveryError).toBe("");
+    (backend.handlers["peer-discovered"] as (peer: unknown) => void)({
+      id: "laptop",
+      alias: "Laptop",
+      device_type: "desktop",
+      ip: "192.168.1.10",
+      port: 53318,
+    });
+    expect(app.devices.get("laptop")?.online).toBe(true);
+  });
+
+  it("still repairs stored paths when discovery cannot start", async () => {
+    backend.startLanService.mockRejectedValue(new Error("network down"));
+    backend.load.mockResolvedValue(
+      saved([
+        {
+          id: "m1",
+          peerId: "laptop",
+          direction: "received",
+          text: "",
+          timestamp: "2026-01-01",
+          attachments: [{ name: "a.txt", path: "C:\\gone\\a.txt", type: "file" }],
+        },
+      ]),
+    );
+    const { app } = setup();
+    await vi.waitFor(() => expect(app.devices.discoveryError).not.toBe(""));
+    await vi.waitFor(() => expect(backend.getFileInfo).toHaveBeenCalled());
+    expect(app.devices.discoveryError).toBe(
+      "Discovery is off: network down. Try again, or check the debug log in Settings.",
+    );
+  });
+
   it("gives up cleanly when a backend event cannot be subscribed to", async () => {
     const { onLanFilesReceived } = await import("$lib/platform/events");
     vi.mocked(onLanFilesReceived).mockRejectedValueOnce(new Error("event system down"));
     const { app, notify } = setup();
-    await vi.waitFor(() => expect(notify).toHaveBeenCalled());
+    await vi.waitFor(() => expect(app.devices.discoveryError).not.toBe(""));
 
     expect(backend.calls).not.toContain("start lan service");
     expect(app.devices.discoveryError).toBe(
       "LanDrop could not start. Check the debug log in Settings.",
     );
-    expect(notify).toHaveBeenCalledExactlyOnceWith(
-      "LanDrop could not start. Check the debug log and try again.",
-    );
+    // Said once, where the devices would be.
+    expect(notify).not.toHaveBeenCalled();
     // The subscriptions that did succeed are not left behind.
     for (const name of EVENTS.filter((event) => event !== "files")) {
       expect(backend.unlisten[name]).toHaveBeenCalledOnce();
@@ -291,8 +348,8 @@ describe("the startup sequence", () => {
 
   it("reports a backend that does not answer at all", async () => {
     backend.getStatus.mockRejectedValue(new Error("ipc unavailable"));
-    const { app, notify } = setup();
-    await vi.waitFor(() => expect(notify).toHaveBeenCalled());
+    const { app } = setup();
+    await vi.waitFor(() => expect(app.devices.discoveryError).not.toBe(""));
     expect(app.logs.entries.at(-1)?.text).toContain("Application startup failed");
     expect(backend.calls).not.toContain("start lan service");
   });

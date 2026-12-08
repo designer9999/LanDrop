@@ -9,6 +9,7 @@ import {
   editOwnMessage,
   failIncomingTransfer,
   messagePreview,
+  quotedText,
   setMessageStatus,
   setMyReaction,
 } from "./message-reducers";
@@ -280,5 +281,20 @@ describe("summaries", () => {
       "Message deleted",
     );
     expect(messagePreview(received("a", "alice", "  multi\n line "))).toBe("multi line");
+  });
+
+  it("previews message text as plain text, without code fences or backticks", () => {
+    expect(
+      messagePreview(received("a", "alice", "Here:\n```ts\nconst a = `x`;\n```\nRun `pnpm test`")),
+    ).toBe("Here: const a = `x`; Run pnpm test");
+  });
+
+  it("quotes the message itself while it is kept, else the preview saved with the reply", () => {
+    expect(quotedText(received("a", "alice", "Run `pnpm test`"), "stale")).toBe("Run pnpm test");
+    // A peer may have sent its preview as raw text, fences and all.
+    expect(quotedText(undefined, "Here: ```ts export function size(")).toBe(
+      "Here: export function size(",
+    );
+    expect(quotedText(undefined, undefined)).toBe("");
   });
 });

@@ -6,7 +6,6 @@
   import Icon from "$lib/ui/Icon.svelte";
   import IconButton from "$lib/ui/IconButton.svelte";
   import { messagePreview } from "$lib/chat/message-reducers";
-  import { plainText } from "../plain-text";
   import type { MessageEntry } from "$lib/state/model";
 
   interface Props {
@@ -31,7 +30,7 @@
   <div class="banner-text">
     <span class="banner-title type-label-large">{title}</span>
     <span class="banner-preview type-body-medium">
-      {plainText(messagePreview(editing ?? replying ?? undefined))}
+      {messagePreview(editing ?? replying ?? undefined)}
     </span>
   </div>
   <IconButton

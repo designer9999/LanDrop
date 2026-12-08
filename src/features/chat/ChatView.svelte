@@ -56,9 +56,11 @@
   let highlightTimer: ReturnType<typeof setTimeout> | undefined;
 
   const filtered = $derived(!!app.messageSearch.trim() || app.starredOnly);
+  /** The search the list is showing; the starred filter takes precedence over it. */
+  const query = $derived(app.starredOnly ? "" : app.messageSearch.trim());
   const messages = $derived.by(() => {
     if (app.starredOnly) return app.messages.starred(device.id);
-    if (app.messageSearch.trim()) return app.messages.search(app.messageSearch.trim(), device.id);
+    if (query) return app.messages.search(query, device.id);
     return app.messages.forPeer(device.id);
   });
 
@@ -217,7 +219,14 @@
   />
 
   {#if messages.length > 0}
-    <MessageList bind:this={list} {messages} peerAlias={device.alias} {filtered} {highlightId} />
+    <MessageList
+      bind:this={list}
+      {messages}
+      peerAlias={device.alias}
+      {filtered}
+      {highlightId}
+      {query}
+    />
   {:else if app.starredOnly}
     <EmptyState icon="star" title="No starred messages">
       <p>Star a message from its menu to keep it here, even after the chat is cleared.</p>

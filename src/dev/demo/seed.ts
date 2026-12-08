@@ -211,7 +211,11 @@ export function buildDemoWorld(now: Date = new Date()): DemoWorld {
       ],
     }),
     received(MESSAGES.question, 40 * MINUTE, "See you at 6?", { reactions: { mine: "👍" } }),
-    sent("p18", 38 * MINUTE, "On my way", { status: "sent" }),
+    // Sent, but the receipt never came back.
+    sent("p18", 38 * MINUTE, "On my way", {
+      status: "failed",
+      error: "Delivery was not confirmed",
+    }),
     sent(MESSAGES.failed, 20 * MINUTE, "Can you resend the invoice? Only one page came through.", {
       status: "failed",
       error: "Pixel 9 did not answer",
@@ -299,7 +303,7 @@ export function buildDemoWorld(now: Date = new Date()): DemoWorld {
       alias: device.alias,
       device_type: device.deviceType,
       ip,
-      port: 53317,
+      port: 29171,
       caps,
       ...routes,
     };

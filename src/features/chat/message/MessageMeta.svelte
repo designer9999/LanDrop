@@ -7,6 +7,7 @@
 <script lang="ts">
   import Icon from "$lib/ui/Icon.svelte";
   import { tooltip } from "$lib/ui/tooltip-state.svelte";
+  import { describeSendFailure } from "$lib/chat/delivery";
   import { formatTime } from "$lib/chat/timeline";
   import type { MessageEntry, MessageStatus } from "$lib/state/model";
 
@@ -23,11 +24,14 @@
     failed: { icon: "error", label: "Not delivered" },
   };
 
-  const status = $derived(
-    message.direction === "sent" && !message.deleted && message.status
-      ? STATUS[message.status]
-      : undefined,
-  );
+  const status = $derived.by(() => {
+    if (message.direction !== "sent" || message.deleted || !message.status) return undefined;
+    // Sent, but its receipt never came back: maybe delivered, maybe not.
+    if (message.status === "failed" && describeSendFailure(message.error).kind === "unconfirmed") {
+      return { icon: "help", label: "Delivery not confirmed" };
+    }
+    return STATUS[message.status];
+  });
 </script>
 
 <span class="meta type-body-small">

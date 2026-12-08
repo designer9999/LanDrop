@@ -4,8 +4,7 @@
   A block set into the bubble, in a tint of the bubble's own content colour.
 -->
 <script lang="ts">
-  import { messagePreview } from "$lib/chat/message-reducers";
-  import { plainText } from "../plain-text";
+  import { quotedText } from "$lib/chat/message-reducers";
   import type { MessageEntry } from "$lib/state/model";
 
   interface Props {
@@ -20,10 +19,7 @@
   let { target, preview, peerAlias, onreveal }: Props = $props();
 
   const author = $derived(target ? (target.direction === "sent" ? "You" : peerAlias) : "Reply");
-  const text = $derived(
-    plainText(target ? messagePreview(target) : preview || "") ||
-      "Original message isn't available",
-  );
+  const text = $derived(quotedText(target, preview) || "Original message isn't available");
 </script>
 
 <button

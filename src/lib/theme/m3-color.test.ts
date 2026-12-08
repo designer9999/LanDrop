@@ -16,7 +16,7 @@ registerHooks({
     }
   },
 });
-const { DEFAULT_THEME, PRESET_COLORS, VARIANT_INFO, generateColorTokens } =
+const { DEFAULT_THEME, PRESETS, PRESET_COLORS, VARIANT_INFO, generateColorTokens } =
   await import("./m3-color");
 
 /** WCAG 2 relative luminance of a `#rrggbb` colour. */
@@ -136,5 +136,15 @@ describe("generateColorTokens", () => {
     const purple = generateColorTokens("#6750A4", "tonalSpot", false);
     const orange = generateColorTokens("#D97706", "tonalSpot", false);
     expect(purple.success).not.toBe(orange.success);
+  });
+});
+
+describe("PRESETS", () => {
+  it("gives every swatch a human name to announce, not its hex code", () => {
+    const names = PRESETS.map((preset) => preset.name);
+    expect(new Set(names).size).toBe(PRESETS.length);
+    for (const name of names) expect(name).toMatch(/^[A-Z][a-z]+(?: [a-z]+)?$/);
+    expect(PRESET_COLORS).toEqual(PRESETS.map((preset) => preset.color));
+    expect(PRESET_COLORS).toContain(DEFAULT_THEME.seedColor);
   });
 });

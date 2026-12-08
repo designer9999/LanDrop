@@ -10,7 +10,7 @@
   import ListItem from "$lib/ui/ListItem.svelte";
   import PeerAvatar from "../peers/PeerAvatar.svelte";
   import { messagePreview } from "$lib/chat/message-reducers";
-  import { plainText } from "../chat/plain-text";
+  import { plainText } from "$lib/chat/rich-text";
   import { formatListTime } from "$lib/chat/timeline";
   import type { Conversation, Draft } from "$lib/state/model";
   import { peerRouteDescription, peerRouteLabel } from "$lib/utils/peer-utils";
@@ -37,7 +37,7 @@
   });
   const preview = $derived.by(() => {
     if (!last) return device.online ? `Ready · ${peerRouteLabel(device)}` : "No messages yet";
-    const text = plainText(messagePreview(last));
+    const text = messagePreview(last);
     return last.direction === "sent" ? `You: ${text}` : text;
   });
   /** Everything the row shows, for a screen reader: it is one button. */

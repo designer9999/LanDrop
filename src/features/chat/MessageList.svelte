@@ -28,9 +28,11 @@
     /** Search or starred filter: flat list, no auto-scroll. */
     filtered?: boolean;
     highlightId?: string | null;
+    /** The search being run; the bubbles mark what matches it. */
+    query?: string;
   }
 
-  let { messages, peerAlias, filtered = false, highlightId = null }: Props = $props();
+  let { messages, peerAlias, filtered = false, highlightId = null, query = "" }: Props = $props();
 
   const app = getAppState();
   const chat = getChatContext();
@@ -247,6 +249,7 @@
             progress={chat.controller.transfers.progress.get(item.message.id)}
             highlighted={highlightId === item.message.id}
             current={currentId === item.message.id}
+            {query}
             {peerAlias}
           />
         {/if}

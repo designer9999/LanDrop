@@ -27,6 +27,7 @@
   import { getAppState } from "$lib/state/app-state.svelte";
   import type { MessageEntry, MessageProgress } from "$lib/state/model";
   import { menu } from "$lib/ui/menu-state.svelte";
+  import { describeSendFailure } from "$lib/chat/delivery";
   import { isEmojiOnly } from "$lib/chat/rich-text";
   import { formatTime, type BubblePosition } from "$lib/chat/timeline";
   import { getChatContext } from "../chat-context";
@@ -41,6 +42,8 @@
     highlighted?: boolean;
     /** This message is the list's stop in the Tab order. */
     current?: boolean;
+    /** The search being run: what matches it in the text is marked. */
+    query?: string;
     peerAlias: string;
   }
 
@@ -51,6 +54,7 @@
     progress,
     highlighted = false,
     current = false,
+    query = "",
     peerAlias,
   }: Props = $props();
 
@@ -71,6 +75,8 @@
     media.length > 0 && files.length === 0 && !message.text && !progress && !message.deleted,
   );
   const failed = $derived(message.status === "failed" && !message.deleted);
+  /** It may have arrived: the bubble keeps its colours, the line under it says so. */
+  const unconfirmed = $derived(failed && describeSendFailure(message.error).kind === "unconfirmed");
 
   let bubbleEl: HTMLDivElement | undefined = $state();
 
@@ -133,7 +139,7 @@
       class:bubble-has-media={media.length > 0 && !message.deleted}
       class:bubble-bare={bigEmoji}
       class:bubble-deleted={message.deleted}
-      class:bubble-failed={failed && mine}
+      class:bubble-failed={failed && mine && !unconfirmed}
       class:bubble-highlight={highlighted}
       role="article"
       tabindex={current ? 0 : -1}
@@ -200,7 +206,7 @@
 
         {#if message.text}
           <div class="part" class:text-emoji={bigEmoji}>
-            <RichText text={message.text} trailing={meta} />
+            <RichText text={message.text} {query} trailing={meta} />
           </div>
         {:else if !mediaLast}
           <div class="part part-meta">{@render meta()}</div>

@@ -13,6 +13,12 @@
 
   `inherit` is for a standard icon button inside a coloured container (a chat
   bubble, a banner): the icon takes the colour of the text around it.
+
+  `bold` draws the icon at 40dp, the extra-large size's icon and one of the
+  optical sizes Material Symbols are drawn for, in the same container (the
+  side padding gives way so the shape stays as wide as it is tall). The icon
+  font ships only its 48dp master, so a 24dp stroke comes out thin; this is
+  for an icon that has to hold up over a picture.
 -->
 <script lang="ts">
   import type { Snippet } from "svelte";
@@ -31,6 +37,8 @@
       selected?: boolean;
       /** Standard style: take the surrounding text colour instead of on-surface-variant. */
       inherit?: boolean;
+      /** A 40dp icon in this size's container. */
+      bold?: boolean;
       disabled?: boolean;
       class?: string;
       children: Snippet;
@@ -43,6 +51,7 @@
     shape = "round",
     selected,
     inherit = false,
+    bold = false,
     disabled = false,
     type = "button",
     title,
@@ -63,6 +72,7 @@
   class:icon-btn-toggle={selected !== undefined}
   class:icon-btn-selected={selected === true}
   class:icon-btn-inherit={inherit}
+  class:icon-btn-bold={bold}
   {type}
   {disabled}
   aria-label={ariaLabel ?? title}
@@ -195,6 +205,11 @@
   }
   .icon-btn-xlarge.icon-btn-wide {
     --_space: var(--md-comp-icon-button-xlarge-wide-leading-space);
+  }
+
+  .icon-btn-bold {
+    --_icon-size: var(--md-comp-icon-button-xlarge-icon-size);
+    --_space: max(0px, calc((var(--_height) - var(--_icon-size)) / 2));
   }
 
   /* Colour styles: default button, then toggle unselected, then toggle selected */

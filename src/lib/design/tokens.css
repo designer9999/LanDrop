@@ -779,6 +779,7 @@
   --app-presence-min-size: 8px;
   --app-highlight-duration: 1600ms;
   --app-log-max-height: 320px;
+  --app-code-scroll-fade: var(--md-sys-measurement-space600);
   --app-swatch-size: 40px;
   --app-notice-max-width: 480px;
   --app-notice-text-max-width: 352px;

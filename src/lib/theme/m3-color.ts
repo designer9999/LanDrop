@@ -85,24 +85,30 @@ export const VARIANT_INFO: {
   { id: "fruitSalad", name: "Fruit Salad", desc: "Playful shifted hues" },
 ];
 
-export const PRESET_COLORS = [
-  "#6750A4",
-  "#B91C1C",
-  "#0D9488",
-  "#2563EB",
-  "#D97706",
-  "#7C3AED",
-  "#059669",
-  "#DC2626",
-  "#4F46E5",
-  "#EA580C",
-  "#0891B2",
-  "#C026D3",
-  "#65A30D",
-  "#E11D48",
-  "#0284C7",
-  "#FACC15",
-];
+/**
+ * The seed colours offered as swatches, each with the name a screen reader
+ * announces and the swatch's tooltip shows.
+ */
+export const PRESETS = [
+  { name: "Purple", color: "#6750A4" },
+  { name: "Ruby", color: "#B91C1C" },
+  { name: "Teal", color: "#0D9488" },
+  { name: "Blue", color: "#2563EB" },
+  { name: "Amber", color: "#D97706" },
+  { name: "Violet", color: "#7C3AED" },
+  { name: "Emerald", color: "#059669" },
+  { name: "Red", color: "#DC2626" },
+  { name: "Indigo", color: "#4F46E5" },
+  { name: "Orange", color: "#EA580C" },
+  { name: "Cyan", color: "#0891B2" },
+  { name: "Fuchsia", color: "#C026D3" },
+  { name: "Lime", color: "#65A30D" },
+  { name: "Rose", color: "#E11D48" },
+  { name: "Sky blue", color: "#0284C7" },
+  { name: "Yellow", color: "#FACC15" },
+] as const satisfies readonly { name: string; color: string }[];
+
+export const PRESET_COLORS: readonly string[] = PRESETS.map((preset) => preset.color);
 
 /**
  * The theme a first launch starts with. Tonal Spot is Material's default

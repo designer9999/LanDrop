@@ -5,6 +5,7 @@
  * otherwise, so callers can skip reactive writes for no-op events.
  */
 import type { MessageAttachment, MessageEntry, MessageStatus } from "$lib/state/model";
+import { plainText } from "./rich-text";
 
 export interface IncomingText {
   peerId: string;
@@ -349,11 +350,14 @@ export function indexById(messages: readonly MessageEntry[]): ReadonlyMap<string
   return new Map(messages.map((message) => [message.id, message]));
 }
 
-/** One-line preview of a message for conversation lists and reply quotes. */
+/**
+ * One-line preview of a message for conversation lists, reply quotes and
+ * notifications: plain text, without code fences or backticks.
+ */
 export function messagePreview(message: MessageEntry | undefined): string {
   if (!message) return "";
   if (message.deleted) return "Message deleted";
-  const text = message.text.replace(/\s+/g, " ").trim();
+  const text = plainText(message.text);
   if (text) return text;
   const attachments = message.attachments ?? [];
   if (attachments.length === 0) {
@@ -370,4 +374,13 @@ export function messagePreview(message: MessageEntry | undefined): string {
   if (images === attachments.length) return `${images} photos`;
   if (videos === attachments.length) return `${videos} videos`;
   return `${attachments.length} items`;
+}
+
+/**
+ * The text of a reply's quote: the quoted message itself while this
+ * conversation still has it, else the preview saved with the reply. That one
+ * was written by the peer, perhaps by a version that sent raw text.
+ */
+export function quotedText(target: MessageEntry | undefined, savedPreview?: string): string {
+  return target ? messagePreview(target) : plainText(savedPreview ?? "");
 }

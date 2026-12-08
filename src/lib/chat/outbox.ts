@@ -8,6 +8,7 @@ import type { AppState } from "$lib/state/app-state.svelte";
 import type { DiscoveredDevice, MessageEntry } from "$lib/state/model";
 import { errorText } from "$lib/utils/errors";
 import { attachmentsFromSelection } from "./attachments";
+import { DELIVERY_UNCONFIRMED, SEND_CANCELLED } from "./delivery";
 import { messagePreview } from "./message-reducers";
 import type { ChatPorts } from "./ports";
 import type { ProgressTracker } from "./progress-tracker.svelte";
@@ -156,9 +157,13 @@ export class Outbox {
       const cancelled = detail === CANCELLED;
       // Deleted for everyone while sending: the tombstone needs no retry state.
       if (messages.get(message.id)?.deleted) return;
-      messages.setStatus(message.id, "failed", cancelled ? "Cancelled" : detail);
+      messages.setStatus(message.id, "failed", cancelled ? SEND_CANCELLED : detail);
       if (!cancelled) {
-        this.#ports.notice(`Not delivered to ${device.alias}: ${detail}`);
+        this.#ports.notice(
+          detail === DELIVERY_UNCONFIRMED
+            ? `${device.alias} didn't confirm your message. It may or may not have arrived.`
+            : `Not delivered to ${device.alias}: ${detail}`,
+        );
         logs.add("warn", `Send to ${device.alias} failed: ${detail}`);
       }
     } finally {

@@ -44,6 +44,8 @@
   /** Wide enough for the conversation list to have its own pane. */
   const twoPane = $derived(windowWidth >= windowSizeClass.expanded);
   const inSettings = $derived(app.activeView === "settings");
+  /** First run: nothing to show but the welcome card, which also says how discovery is doing. */
+  const welcome = $derived(!app.activeDevice && app.conversations.length === 0);
   let drawerOpen = $state(false);
 
   // The drawer belongs to the one-pane conversation layout.
@@ -116,7 +118,7 @@
         <aside
           class="list-pane w-(--md-spec-layout-fixed-pane-width) large:w-(--md-spec-layout-fixed-pane-width-large)"
         >
-          <ConversationList />
+          <ConversationList quiet={welcome} />
         </aside>
       {/if}
       <div class="detail-pane">

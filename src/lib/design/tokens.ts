@@ -929,6 +929,8 @@ export const appValues = {
   "highlight-duration": ms(1600),
   /** Tallest the debug log and a code block in a bubble grow before they scroll. */
   "log-max-height": dp(320),
+  /** The fade at the edge of a code block that scrolls sideways: more code lies that way. */
+  "code-scroll-fade": ref("md.sys.measurement.space600"),
   /** Side of a swatch in a colour or icon picker. */
   "swatch-size": dp(40),
   /** Widest an empty state or the welcome card grows, and the text inside an empty state. */
