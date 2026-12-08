@@ -166,7 +166,7 @@
             aria-pressed={index === color}
             onclick={() => (color = index)}
           >
-            {#if index === color}<Icon name="check" size={20} />{/if}
+            <span class="swatch-check"><Icon name="check" size={20} /></span>
           </button>
         {/each}
       </div>
@@ -280,15 +280,30 @@
     block-size: var(--app-swatch-size);
     padding: 0;
     border: 0;
-    border-radius: var(--md-sys-shape-corner-full);
+    /* Fully rounded as half its side, a length the corner can morph from
+       (never md.sys.shape.corner.full; see fullCornerPx in tokens.ts). */
+    border-radius: calc(var(--app-swatch-size) / 2);
     background-color: var(--_color);
     color: var(--app-color-on-avatar);
     cursor: pointer;
     transition: border-radius var(--app-motion-spring-fast-spatial);
   }
-  /* The chosen one is marked by a check and by its shape, not by colour. */
+  /* The chosen one is marked by a check and by its shape, not by colour. The
+     check is always there, unseen until chosen, and grows as it fades in. */
   .swatch[aria-pressed="true"] {
     border-radius: var(--md-sys-shape-corner-medium);
+  }
+  .swatch-check {
+    display: inline-flex;
+    opacity: 0;
+    scale: var(--app-selection-mark-enter-scale);
+    transition:
+      opacity var(--app-motion-spring-fast-effects),
+      scale var(--app-motion-spring-fast-effects);
+  }
+  .swatch[aria-pressed="true"] .swatch-check {
+    opacity: 1;
+    scale: 1;
   }
 
   .folder {
@@ -325,6 +340,10 @@
   @media (prefers-reduced-motion: reduce) {
     .swatch {
       transition: none;
+    }
+    .swatch-check {
+      scale: 1;
+      transition: opacity var(--app-motion-spring-fast-effects);
     }
   }
 </style>

@@ -43,6 +43,7 @@ describe("findViolations", () => {
     expect(rules("transition: all .3s cubic-bezier(0.2, 0, 0, 1);")).toEqual([
       "raw duration",
       "raw easing",
+      "transition all",
     ]);
     expect(rules('<div class="transition duration-200 ease-in-out">')).toEqual([
       "raw easing",
@@ -73,6 +74,45 @@ describe("findViolations", () => {
     expect(rules("border-top-left-radius: 4px;")).toEqual(["raw corner radius"]);
     expect(rules("border-radius: inherit;")).toEqual([]);
     expect(rules('<div class="rounded-[6px]">')).toEqual(["arbitrary value"]);
+  });
+
+  it("flags transitions that animate everything", () => {
+    expect(rules("transition: all var(--app-motion-spring-fast-effects);")).toEqual([
+      "transition all",
+    ]);
+    expect(rules("transition-property: all;")).toEqual(["transition all"]);
+    expect(rules('<div class="transition-all spring-fast-effects">')).toEqual(["transition all"]);
+    expect(rules("transition: background-color var(--app-motion-spring-fast-effects);")).toEqual(
+      [],
+    );
+  });
+
+  it("flags a corner that morphs from fully rounded", () => {
+    const morph = (radius: string, transition: string) => `
+      .a {
+        border-radius: ${radius};
+        transition:
+          ${transition} var(--app-motion-spring-fast-spatial),
+          color var(--app-motion-spring-fast-effects);
+      }
+      .a-chosen {
+        border-radius: var(--md-sys-shape-corner-medium);
+      }`;
+    expect(findViolations(morph("var(--md-sys-shape-corner-full)", "border-radius"))).toEqual([
+      {
+        line: 3,
+        rule: "full corner morph",
+        text: "border-radius: var(--md-sys-shape-corner-full);",
+      },
+    ]);
+    expect(rules(morph("var(--radius-full)", "all"))).toEqual(["full corner morph"]);
+    expect(rules(morph("calc(var(--_size) / 2)", "border-radius"))).toEqual([]);
+    // A fully rounded element whose corners never animate is fine.
+    expect(rules(morph("var(--md-sys-shape-corner-full)", "background-color"))).toEqual([]);
+    expect(
+      rules('<span class="rounded-full transition-[border-radius] spring-fast-spatial">'),
+    ).toEqual(["full corner morph"]);
+    expect(rules('<span class="rounded-full transition-colors spring-fast-effects">')).toEqual([]);
   });
 
   it("flags raw colours", () => {

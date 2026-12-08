@@ -171,7 +171,8 @@ export type TransitionPairName = keyof typeof transitionPairs;
 /**
  * Corner radius scale in dp. Source: Styles/Shape.txt, Corner radius scale
  * tab — md.sys.shape.corner-value.* and md.sys.shape.corner.full ("fully
- * rounded", a shape family rather than a number).
+ * rounded", a shape family rather than a number). A corner that morphs never
+ * starts or ends at `full`; see fullCornerPx.
  */
 export const shapeCorner = {
   none: 0,
@@ -821,6 +822,22 @@ export const systemFontFallback = ["Segoe UI", "system-ui", "sans-serif"] as con
 /**
  * The CSS radius that stands for md.sys.shape.corner.full. Fully rounded is
  * a shape family in Material; CSS needs a length that exceeds any component.
+ *
+ * Shape morphing: this stand-in is only for corners that never animate. A
+ * spatial spring overshoots its target by a share of the distance it travels
+ * (the expressive fast spring by about 9%). From 9999px to a 12px corner that
+ * share is some 900px, so the radius falls far below zero, is drawn as a
+ * square corner, and snaps back to 12px at the end. In the other direction
+ * the first frame already exceeds half the element's size, so the shape
+ * jumps instead of morphing. A corner that morphs therefore has a real length
+ * at both ends: fully rounded, for an element whose corners animate, is half
+ * its height, computed from the size token that sets the height, as in
+ * `--_shape-round: calc(var(--_height) / 2)`. The overshoot is then a pixel
+ * of bounce, as Material intends. The same holds for any value on a spatial
+ * spring: keep both ends close enough that the overshoot cannot cross a bound
+ * (a radius or size below zero, a width that reflows its neighbours).
+ * token-usage.ts rejects a rule that animates border-radius and takes a
+ * radius from md.sys.shape.corner.full.
  */
 export const fullCornerPx = 9999;
 
@@ -946,6 +963,12 @@ export const appValues = {
   "code-scroll-fade": ref("md.sys.measurement.space600"),
   /** Side of a swatch in a colour or icon picker. */
   "swatch-size": dp(40),
+  /**
+   * The share of its size a selection mark (a swatch's ring or check) grows
+   * from as it fades in. The ring, 4dp outside a 40dp swatch, starts on the
+   * swatch's own edge: 40 / 48.
+   */
+  "selection-mark-enter-scale": 0.833,
   /** Widest an empty state or the welcome card grows, and the text inside an empty state. */
   "notice-max-width": dp(480),
   "notice-text-max-width": dp(352),

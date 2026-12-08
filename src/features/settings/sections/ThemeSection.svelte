@@ -222,7 +222,7 @@
           </span>
           <span class="style-name type-label-large">
             {style.name}
-            {#if chosen}<Icon name="check" size={18} />{/if}
+            <span class="style-check"><Icon name="check" size={18} /></span>
           </span>
           <span id="{uid}-{style.id}" class="style-desc type-body-small">{style.desc}</span>
         </button>
@@ -263,24 +263,8 @@
     block-size: var(--app-swatch-size);
     padding: 0;
     border: 0;
-    border-radius: var(--md-sys-shape-corner-full);
     background-color: var(--_color);
     cursor: pointer;
-    transition: border-radius var(--app-motion-spring-fast-spatial);
-  }
-  /* The chosen colour is marked by its shape and a ring, not by colour. */
-  .swatch[aria-pressed="true"],
-  .custom-swatch-chosen {
-    border-radius: var(--md-sys-shape-corner-medium);
-  }
-  .swatch[aria-pressed="true"]::after,
-  .custom-swatch-chosen::after {
-    content: "";
-    position: absolute;
-    inset: calc(-1 * var(--md-sys-measurement-space50));
-    border: var(--md-sys-measurement-space25) solid var(--md-sys-color-on-surface);
-    border-radius: var(--md-sys-shape-corner-large);
-    pointer-events: none;
   }
 
   .custom {
@@ -294,8 +278,45 @@
     flex-shrink: 0;
     inline-size: var(--app-swatch-size);
     block-size: var(--app-swatch-size);
-    border-radius: var(--md-sys-shape-corner-full);
+  }
+
+  /* The chosen colour is marked by its shape and a ring, not by colour. The
+     swatch morphs from a circle to a rounded square on the spatial spring;
+     its circle is half its side, a length the corner can morph from (never
+     md.sys.shape.corner.full; see fullCornerPx in tokens.ts). The ring is
+     always there, unseen until chosen: it grows out of the swatch's edge as it
+     fades in on the effects spring, and its corner follows the swatch's on
+     the swatch's own spring, so the two stay concentric. */
+  .swatch,
+  .custom-swatch {
+    --_shape: calc(var(--app-swatch-size) / 2);
+    --_ring-gap: var(--md-sys-measurement-space50);
+    border-radius: var(--_shape);
     transition: border-radius var(--app-motion-spring-fast-spatial);
+  }
+  .swatch[aria-pressed="true"],
+  .custom-swatch-chosen {
+    --_shape: var(--md-sys-shape-corner-medium);
+  }
+  .swatch::after,
+  .custom-swatch::after {
+    content: "";
+    position: absolute;
+    inset: calc(-1 * var(--_ring-gap));
+    border: var(--md-sys-measurement-space25) solid var(--md-sys-color-on-surface);
+    border-radius: calc(var(--_shape) + var(--_ring-gap));
+    opacity: 0;
+    scale: var(--app-selection-mark-enter-scale);
+    pointer-events: none;
+    transition:
+      border-radius var(--app-motion-spring-fast-spatial),
+      opacity var(--app-motion-spring-fast-effects),
+      scale var(--app-motion-spring-fast-effects);
+  }
+  .swatch[aria-pressed="true"]::after,
+  .custom-swatch-chosen::after {
+    opacity: 1;
+    scale: 1;
   }
   .custom-input {
     inline-size: 100%;
@@ -341,7 +362,8 @@
     transition:
       border-radius var(--app-motion-spring-fast-spatial),
       background-color var(--app-motion-spring-fast-effects),
-      border-color var(--app-motion-spring-fast-effects);
+      border-color var(--app-motion-spring-fast-effects),
+      color var(--app-motion-spring-fast-effects);
   }
   .style[aria-pressed="true"] {
     --state-layer-color: var(--md-sys-color-on-secondary-container);
@@ -361,6 +383,8 @@
     border: var(--md-sys-measurement-space25) solid var(--_card);
     border-radius: var(--md-sys-shape-corner-full);
     background-color: var(--_color);
+    /* The cut-out between the dots is the card's colour, and fades with it. */
+    transition: border-color var(--app-motion-spring-fast-effects);
   }
   .style-color + .style-color {
     margin-inline-start: calc(-1 * var(--md-sys-measurement-space100));
@@ -370,20 +394,46 @@
     align-items: center;
     gap: var(--md-sys-measurement-space50);
   }
+  /* The check is always there, so choosing a style moves nothing; it grows
+     and fades in with the card's colour. */
+  .style-check {
+    display: inline-flex;
+    opacity: 0;
+    scale: var(--app-selection-mark-enter-scale);
+    transition:
+      opacity var(--app-motion-spring-fast-effects),
+      scale var(--app-motion-spring-fast-effects);
+  }
+  .style[aria-pressed="true"] .style-check {
+    opacity: 1;
+    scale: 1;
+  }
   .style-desc {
     color: var(--md-sys-color-on-surface-variant);
+    transition: color var(--app-motion-spring-fast-effects);
   }
   .style[aria-pressed="true"] .style-desc {
     color: inherit;
   }
 
+  /* Reduced motion: shapes change at once; the ring, the check and the
+     card's colours only fade. */
   @media (prefers-reduced-motion: reduce) {
     .swatch,
-    .custom-swatch,
+    .custom-swatch {
+      transition: none;
+    }
+    .swatch::after,
+    .custom-swatch::after,
+    .style-check {
+      scale: 1;
+      transition: opacity var(--app-motion-spring-fast-effects);
+    }
     .style {
       transition:
         background-color var(--app-motion-spring-fast-effects),
-        border-color var(--app-motion-spring-fast-effects);
+        border-color var(--app-motion-spring-fast-effects),
+        color var(--app-motion-spring-fast-effects);
     }
   }
 </style>

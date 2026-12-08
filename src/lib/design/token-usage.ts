@@ -1,9 +1,12 @@
 /**
  * Finds values in a stylesheet or component that should have come from a
  * token: raw durations and easings, font sizes, weights and tracking, corner
- * radii, colours, z-indexes and shadows. Used by token-usage.test.ts.
+ * radii, colours, z-indexes and shadows. Used by token-usage.test.ts. It
+ * also rejects two kinds of transition that glitch: `transition: all`, and a
+ * corner that morphs from or to md.sys.shape.corner.full.
  *
- * The rules read source text line by line; comments are ignored. They are
+ * The rules read source text line by line, except the corner morph, which
+ * reads a declaration block; comments are ignored. They are
  * deliberately simple: what they miss, review catches, and what they flag is
  * always a literal that has a token.
  */
@@ -102,7 +105,27 @@ const RULES: readonly Rule[] = [
     name: "arbitrary value",
     pattern: new RegExp(`(?<![\\w-])(?:${ARBITRARY_PREFIXES})-\\[(?!var\\(|--)[^\\]]*\\]`),
   },
+  {
+    // A transition names what it animates, so a spring meant for one
+    // property never drives another (and nothing animates layout by accident).
+    name: "transition all",
+    pattern:
+      /(?<![\w-])transition(?:-property)?\s*:\s*all(?![\w-])|(?<![\w-])transition-all(?![\w-])/,
+  },
+  {
+    // The class form of the rule below: a fully rounded element on a spatial spring.
+    name: "full corner morph",
+    pattern:
+      /^(?=.*(?<![\w-])rounded-full(?![\w-]))(?=.*(?<![\w-])spring-(?:fast|default|slow)-spatial(?![\w-]))/,
+  },
 ];
+
+/** A declaration block whose transition animates corners. */
+const ANIMATES_CORNERS =
+  /(?<![\w-])transition(?:-property)?\s*:[^;}]*(?:border(?:-[a-z]+)*-radius|(?<![\w-])all(?![\w-]))/;
+/** A corner taken from md.sys.shape.corner.full, directly or through the Tailwind theme. */
+const FULL_CORNER =
+  /border(?:-[a-z]+)*-radius\s*:[^;}]*--(?:md-sys-shape-corner|radius)-full(?![\w-])/;
 
 /** Replace comments with spaces, keeping every line where it was. */
 export function stripComments(source: string): string {
@@ -115,15 +138,35 @@ export function stripComments(source: string): string {
 
 export function findViolations(source: string): Violation[] {
   const violations: Violation[] = [];
-  stripComments(source)
-    .split("\n")
-    .forEach((text, index) => {
-      const seen = new Set<string>();
-      for (const rule of RULES) {
-        if (seen.has(rule.name) || !rule.pattern.test(text)) continue;
-        seen.add(rule.name);
-        violations.push({ line: index + 1, rule: rule.name, text: text.trim() });
-      }
-    });
-  return violations;
+  const stripped = stripComments(source);
+  const lines = stripped.split("\n");
+  lines.forEach((text, index) => {
+    const seen = new Set<string>();
+    for (const rule of RULES) {
+      if (seen.has(rule.name) || !rule.pattern.test(text)) continue;
+      seen.add(rule.name);
+      violations.push({ line: index + 1, rule: rule.name, text: text.trim() });
+    }
+  });
+  violations.push(...findFullCornerMorphs(stripped, lines));
+  return violations.sort((a, b) => a.line - b.line);
+}
+
+/**
+ * Declaration blocks that animate border-radius while a corner is
+ * md.sys.shape.corner.full. Its 9999px is no length to morph from: a spatial
+ * spring's overshoot carries it far below zero, a square corner, before it
+ * snaps to the target (tokens.ts, fullCornerPx). A corner that morphs is
+ * fully rounded at half the element's height.
+ */
+function findFullCornerMorphs(stripped: string, lines: readonly string[]): Violation[] {
+  const found: Violation[] = [];
+  for (const block of stripped.matchAll(/\{([^{}]*)\}/g)) {
+    const body = block[1] ?? "";
+    const full = ANIMATES_CORNERS.test(body) ? FULL_CORNER.exec(body) : null;
+    if (!full) continue;
+    const line = stripped.slice(0, block.index + 1 + full.index).split("\n").length;
+    found.push({ line, rule: "full corner morph", text: (lines[line - 1] ?? "").trim() });
+  }
+  return found;
 }

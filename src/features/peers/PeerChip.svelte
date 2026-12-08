@@ -68,19 +68,22 @@
 
 <style>
   .chip {
+    --_size: var(--md-comp-icon-button-small-container-height);
     --state-layer-color: var(--md-sys-color-on-surface);
     display: inline-flex;
     align-items: center;
     justify-content: center;
     flex-shrink: 0;
     box-sizing: border-box;
-    inline-size: var(--md-comp-icon-button-small-container-height);
-    block-size: var(--md-comp-icon-button-small-container-height);
+    inline-size: var(--_size);
+    block-size: var(--_size);
     padding: 0;
     /* The ring of the open conversation; it is there, unseen, on every chip
        so that selecting one moves nothing. */
     border: var(--md-sys-measurement-space25) solid transparent;
-    border-radius: var(--md-sys-shape-corner-full);
+    /* Fully rounded as half its side, a length the corner can morph from
+       (never md.sys.shape.corner.full; see fullCornerPx in tokens.ts). */
+    border-radius: calc(var(--_size) / 2);
     background-color: transparent;
     cursor: pointer;
     -webkit-tap-highlight-color: transparent;

@@ -786,6 +786,7 @@
   --app-log-max-height: 320px;
   --app-code-scroll-fade: var(--md-sys-measurement-space600);
   --app-swatch-size: 40px;
+  --app-selection-mark-enter-scale: 0.833;
   --app-notice-max-width: 480px;
   --app-notice-text-max-width: 352px;
   --app-voice-bar-width: 3px;

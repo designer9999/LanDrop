@@ -155,7 +155,9 @@
 
 /* Springs, for a component's own state changes. Use with a transition
    property list: `transition-[border-radius,transform] spring-fast-spatial`.
-   Spatial: position, size, rotation, corner radius. Effects: colour, opacity. */
+   Spatial: position, size, rotation, corner radius. Effects: colour, opacity.
+   Spatial springs overshoot, so a corner that morphs is fully rounded at half
+   the element's height, never rounded-full (tokens.ts, fullCornerPx). */
 @utility spring-fast-spatial {
   transition-duration: var(--md-sys-motion-spring-fast-spatial-duration);
   transition-timing-function: var(--md-sys-motion-spring-fast-spatial);

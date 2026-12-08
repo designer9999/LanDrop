@@ -140,6 +140,22 @@ twice.
   for position, size and shape; effects springs, which never do, for colour and
   opacity. On the web each spring is the cubic-bezier curve and duration the reference
   gives for it.
+- **Shapes morph between real radii.** `md.sys.shape.corner.full` renders as 9999px,
+  a stand-in for corners that never animate. A spatial spring overshoots by a share
+  of the distance it travels (the fast spring by about 9%), so from 9999px to a 12px
+  corner the radius dips some 900px below zero, is drawn square, and snaps back; the
+  other way, the shape jumps in the first frame. An element whose corners morph is
+  fully rounded at half its height, computed from its size token
+  (`calc(var(--_height) / 2)`, as in `Button`, `IconButton`, `PeerAvatar`, the swatches),
+  and the overshoot is a pixel of bounce. The same goes for anything on a spatial
+  spring: keep the ends close enough that the overshoot cannot cross a bound (a size
+  below zero, a width that reflows its neighbours). Transitions name their properties;
+  `transition: all` and corner morphs from `full` fail the token-usage test (see
+  `fullCornerPx` in `tokens.ts`).
+- **Selection marks fade in.** A ring or check that marks a choice is always drawn and
+  hidden until chosen: it fades and grows from `--app-selection-mark-enter-scale` on the
+  fast effects spring, and a ring's corner follows its swatch's on the swatch's spring.
+  Deselecting reverses it.
 - **Transition pairs for enter and exit.** Something entering or leaving the screen
   uses an easing with its suggested duration: a modal layer enters on
   emphasized-decelerate (400 ms) and leaves on emphasized-accelerate (200 ms); a
