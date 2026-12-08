@@ -1,16 +1,18 @@
 <!--
   M3 menu surface (surfaceContainer, 4dp corners → expressive 16dp, level-2 elevation).
-  Rendered once; driven by `menu` in menu-state. Arrow keys move, Enter selects,
-  Escape / outside click / scroll / resize dismiss.
+  Rendered once; driven by `menu` in menu-state. Arrow keys and Tab move within
+  the menu, Enter selects, Escape / outside click / resize dismiss. A menu
+  taller than the window scrolls.
 -->
 <script lang="ts">
   import { tick } from "svelte";
   import Icon from "./Icon.svelte";
-  import { menu, type MenuEntry, type MenuItem } from "./menu-state.svelte";
+  import { menu, placeMenu, type MenuEntry, type MenuItem } from "./menu-state.svelte";
 
   let surface: HTMLDivElement | undefined = $state();
   let left = $state(0);
   let top = $state(0);
+  let origin = $state("top left");
 
   const request = $derived(menu.current);
 
@@ -23,16 +25,10 @@
     // Measure after render, then keep the surface fully inside the window.
     void tick().then(() => {
       if (!surface || !request) return;
-      const { width, height } = surface.getBoundingClientRect();
-      const margin = 8;
-      left = Math.min(
-        Math.max(margin, request.x - (request.returnFocus ? width : 0)),
-        window.innerWidth - width - margin,
-      );
-      top =
-        request.y + height + margin > window.innerHeight
-          ? Math.max(margin, request.y - height - (request.returnFocus ? 48 : 0))
-          : request.y;
+      // offsetWidth/Height: the layout size, not the entry animation's scaled box.
+      const size = { width: surface.offsetWidth, height: surface.offsetHeight };
+      const viewport = { width: window.innerWidth, height: window.innerHeight };
+      ({ left, top, origin } = placeMenu(request, size, viewport));
       surface.querySelector<HTMLElement>("[data-menu-item]:not([disabled])")?.focus();
     });
   });
@@ -50,20 +46,18 @@
       menu.close();
       return;
     }
-    if (
-      event.key !== "ArrowDown" &&
-      event.key !== "ArrowUp" &&
-      event.key !== "Home" &&
-      event.key !== "End"
-    )
-      return;
+    // Tab moves like the arrows: focus never leaves an open menu for the page
+    // behind it.
+    const forward = event.key === "ArrowDown" || (event.key === "Tab" && !event.shiftKey);
+    const backward = event.key === "ArrowUp" || (event.key === "Tab" && event.shiftKey);
+    if (!forward && !backward && event.key !== "Home" && event.key !== "End") return;
     event.preventDefault();
     const items = [...surface.querySelectorAll<HTMLElement>("[data-menu-item]:not([disabled])")];
     if (items.length === 0) return;
     const index = items.indexOf(document.activeElement as HTMLElement);
     let next = 0;
-    if (event.key === "ArrowDown") next = (index + 1) % items.length;
-    else if (event.key === "ArrowUp") next = (index - 1 + items.length) % items.length;
+    if (forward) next = (index + 1) % items.length;
+    else if (backward) next = index <= 0 ? items.length - 1 : index - 1;
     else if (event.key === "End") next = items.length - 1;
     items[next].focus();
   }
@@ -86,8 +80,10 @@
     class="menu"
     role="menu"
     tabindex="-1"
+    data-modal-layer
     style:left="{left}px"
     style:top="{top}px"
+    style:transform-origin={origin}
     oncontextmenu={(event) => event.preventDefault()}
   >
     {#each request.entries as entry, index (index)}
@@ -135,13 +131,15 @@
     z-index: 1000;
     min-width: 200px;
     max-width: 300px;
+    /* Never taller than the window (8px margin each side): scroll instead. */
+    max-height: calc(100vh - 16px);
+    overflow-y: auto;
     padding: 6px 0;
     border-radius: 16px;
     background: var(--md-sys-color-surface-container);
     color: var(--md-sys-color-on-surface);
     box-shadow: var(--shadow-level2);
     outline: none;
-    transform-origin: top left;
     animation: menu-in var(--md-spring-fast-spatial-dur) var(--md-spring-fast-spatial);
   }
   @keyframes menu-in {

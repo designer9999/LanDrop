@@ -3,7 +3,7 @@
   viewer and file preview. Offline conversations stay readable.
 -->
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onDestroy, onMount, tick } from "svelte";
   import Icon from "$lib/ui/Icon.svelte";
   import Dialog from "$lib/ui/Dialog.svelte";
   import ChatHeader from "./ChatHeader.svelte";
@@ -14,10 +14,9 @@
   import FilePreviewDialog from "../transfer/FilePreviewDialog.svelte";
   import { setChatContext } from "./chat-context";
   import { getAppState } from "$lib/state/app-state.svelte";
-  import type { DiscoveredDevice, MessageAttachment, MessageEntry } from "$lib/state/model";
+  import type { DiscoveredDevice, MessageAttachment } from "$lib/state/model";
   import type { ChatController } from "$lib/chat/chat-controller.svelte";
   import {
-    deleteHistoryFiles,
     getContentFileName,
     getFileInfo,
     isMobile,
@@ -29,7 +28,6 @@
     type FilePreview,
   } from "$lib/api/bridge";
   import { attachmentType } from "$lib/chat/attachments";
-  import { collectAttachmentPaths } from "$lib/utils/message-utils";
   import { fileNameFromPath } from "$lib/utils/file-utils";
 
   interface Props {
@@ -52,6 +50,8 @@
   let viewer = $state<{ items: MessageAttachment[]; index: number } | null>(null);
   let preview = $state<{ path: string; data: FilePreview | null; loading: boolean } | null>(null);
   let confirmDelete = $state(false);
+  let confirmClear = $state(false);
+  let highlightTimer: ReturnType<typeof setTimeout> | undefined;
 
   const filtered = $derived(!!app.messageSearch.trim() || app.starredOnly);
   const messages = $derived.by(() => {
@@ -120,17 +120,19 @@
       app.messageSearch = "";
       app.starredOnly = false;
     }
-    queueMicrotask(() => {
+    // Wait for the full list to render before looking for the row.
+    void tick().then(() => {
       if (list?.reveal(id)) {
         highlightId = id;
-        setTimeout(() => {
-          if (highlightId === id) highlightId = null;
-        }, 1600);
+        clearTimeout(highlightTimer);
+        highlightTimer = setTimeout(() => (highlightId = null), 1600);
       } else {
         onsnackbar("The original message is no longer in this conversation");
       }
     });
   }
+
+  onDestroy(() => clearTimeout(highlightTimer));
 
   async function addPaths(paths: string[]) {
     // This view belongs to one device; queue there even if the user switches away.
@@ -183,23 +185,15 @@
     await openFile(folder).catch(() => onsnackbar("Couldn't open the receive folder"));
   }
 
-  /** Remove app-owned copies only when no remaining message still shows them. */
-  function deleteUnreferencedFiles(removed: MessageEntry[]) {
-    // Local membership sets, discarded after filtering — never rendered.
-    const removedIds = new Set(removed.map((m) => m.id));
-    const kept = new Set(collectAttachmentPaths(app.messages.filter((m) => !removedIds.has(m.id))));
-    void deleteHistoryFiles(collectAttachmentPaths(removed).filter((path) => !kept.has(path)));
-  }
-
+  // App-owned copies of the removed messages' attachments are released by the
+  // app state itself, once no remaining message shows them.
   function clearChat() {
-    const removed = app.getPeerMessages(device.id).filter((m) => !m.starred);
-    deleteUnreferencedFiles(removed);
     app.clearMessages(device.id);
+    confirmClear = false;
     onsnackbar(`Cleared chat with ${device.alias}`);
   }
 
   function deleteConversation() {
-    deleteUnreferencedFiles(app.getPeerMessages(device.id));
     const alias = device.alias;
     app.forgetConversation(device.id);
     confirmDelete = false;
@@ -237,7 +231,7 @@
     {compact}
     onsettings={() => ondevicesettings(device.id)}
     onopenfolder={openReceiveFolder}
-    onclear={clearChat}
+    onclear={() => (confirmClear = true)}
     ondelete={() => (confirmDelete = true)}
   />
 
@@ -291,6 +285,20 @@
     {onsnackbar}
   />
 {/if}
+
+<Dialog
+  bind:open={confirmClear}
+  headline="Clear this chat?"
+  confirmLabel="Clear"
+  dismissLabel="Keep"
+  onconfirm={clearChat}
+  onclose={() => (confirmClear = false)}
+>
+  <p>
+    Messages with {device.alias} are removed from this device. Starred messages stay, and received files
+    stay in your receive folder.
+  </p>
+</Dialog>
 
 <Dialog
   bind:open={confirmDelete}

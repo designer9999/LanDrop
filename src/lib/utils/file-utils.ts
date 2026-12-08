@@ -1,14 +1,36 @@
+/**
+ * Media the webview may display, by file extension. These mirror the backend
+ * lists in src-tauri (commands/fs_info.rs: MEDIA_IMAGE_EXTS, MEDIA_VIDEO_EXTS and
+ * THUMBNAIL_EXTS) and must stay identical to them: the backend refuses every
+ * other extension for the asset scope and for thumbnails, so a type listed
+ * only here renders as a broken tile.
+ */
 export const IMAGE_EXTS = new Set([
   ".jpg",
   ".jpeg",
+  ".jpe",
+  ".jfif",
+  ".png",
+  ".apng",
+  ".gif",
+  ".webp",
+  ".bmp",
+  ".ico",
+  ".avif",
+]);
+export const VIDEO_EXTS = new Set([".mp4", ".m4v", ".webm", ".mov", ".ogv", ".mkv"]);
+/** Images the backend can decode into a cached thumbnail; the rest show at full size. */
+export const THUMBNAIL_EXTS = new Set([
+  ".jpg",
+  ".jpeg",
+  ".jpe",
+  ".jfif",
   ".png",
   ".gif",
   ".webp",
   ".bmp",
   ".ico",
-  ".svg",
 ]);
-export const VIDEO_EXTS = new Set([".mp4", ".webm", ".mov", ".avi", ".mkv", ".m4v", ".ogv"]);
 
 export function fileNameFromPath(path: string, fallback = ""): string {
   return path.split(/[\\/]/).filter(Boolean).pop() ?? fallback;
@@ -35,42 +57,36 @@ export function isVideo(nameOrExt: string): boolean {
   return VIDEO_EXTS.has(fileExtension(nameOrExt));
 }
 
-export function imageMimeFromName(nameOrExt: string): string {
-  switch (fileExtension(nameOrExt)) {
-    case ".png":
-      return "image/png";
-    case ".gif":
-      return "image/gif";
-    case ".webp":
-      return "image/webp";
-    case ".bmp":
-      return "image/bmp";
-    case ".ico":
-      return "image/x-icon";
-    case ".svg":
-      return "image/svg+xml";
-    default:
-      return "image/jpeg";
-  }
+export function canThumbnail(nameOrExt: string): boolean {
+  return THUMBNAIL_EXTS.has(fileExtension(nameOrExt));
 }
 
-export function videoMimeFromName(nameOrExt: string): string {
-  switch (fileExtension(nameOrExt)) {
-    case ".webm":
-      return "video/webm";
-    case ".mov":
-      return "video/quicktime";
-    case ".mkv":
-      return "video/x-matroska";
-    case ".avi":
-      return "video/x-msvideo";
-    case ".ogv":
-      return "video/ogg";
-    case ".m4v":
-      return "video/x-m4v";
-    default:
-      return "video/mp4";
-  }
+const MEDIA_MIME: Record<string, string> = {
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".jpe": "image/jpeg",
+  ".jfif": "image/jpeg",
+  ".png": "image/png",
+  ".apng": "image/apng",
+  ".gif": "image/gif",
+  ".webp": "image/webp",
+  ".bmp": "image/bmp",
+  ".ico": "image/x-icon",
+  ".avif": "image/avif",
+  ".mp4": "video/mp4",
+  ".m4v": "video/x-m4v",
+  ".webm": "video/webm",
+  ".mov": "video/quicktime",
+  ".ogv": "video/ogg",
+  ".mkv": "video/x-matroska",
+};
+
+/**
+ * MIME type for a displayable image or video. `kind` decides the fallback for a
+ * name without a known extension (Android content:// names often have none).
+ */
+export function mediaMimeFromName(nameOrExt: string, kind: "image" | "video" = "image"): string {
+  return MEDIA_MIME[fileExtension(nameOrExt)] ?? (kind === "video" ? "video/mp4" : "image/jpeg");
 }
 
 /**

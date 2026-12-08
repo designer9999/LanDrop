@@ -5,14 +5,41 @@
 
 let audioCtx: AudioContext | null = null;
 
-function getCtx(): AudioContext {
-  if (!audioCtx) audioCtx = new AudioContext();
+/** A chime that could not start within this time is dropped, not played late. */
+const MAX_START_DELAY_MS = 2000;
+
+function getCtx(): AudioContext | null {
+  try {
+    audioCtx ??= new AudioContext();
+  } catch {
+    // No audio output, or Web Audio unavailable: stay silent.
+    return null;
+  }
   return audioCtx;
 }
 
 /** Short two-tone chime — file/message received */
 export function playReceiveSound() {
   const ctx = getCtx();
+  if (!ctx) return;
+  if (ctx.state === "running") {
+    chime(ctx);
+    return;
+  }
+  // The webview suspends a context that is idle or in the background, and one
+  // created before the first click starts out suspended. resume() may not
+  // settle until the user next touches the window, so a chime that had to
+  // wait is dropped instead of sounding long after its message.
+  const askedAt = Date.now();
+  ctx
+    .resume()
+    .then(() => {
+      if (Date.now() - askedAt <= MAX_START_DELAY_MS) chime(ctx);
+    })
+    .catch(() => {});
+}
+
+function chime(ctx: AudioContext) {
   const now = ctx.currentTime;
 
   // Two ascending notes: E5 → G5

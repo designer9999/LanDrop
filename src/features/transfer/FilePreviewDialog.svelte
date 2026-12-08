@@ -2,10 +2,11 @@
   File content preview modal — syntax highlighting, line numbers, copy.
 -->
 <script lang="ts">
+  import { onDestroy } from "svelte";
   import Icon from "$lib/ui/Icon.svelte";
   import { showInExplorer, copyToClipboard } from "$lib/api/bridge";
   import type { FilePreview } from "$lib/api/bridge";
-  import hljs from "highlight.js/lib/common";
+  import { loadHighlighter } from "$lib/chat/rich-text";
   import { fileSizeStr } from "$lib/utils/file-utils";
 
   interface Props {
@@ -19,6 +20,7 @@
   let { preview, path, loading, onclose, onsnackbar }: Props = $props();
 
   let copied = $state(false);
+  let copiedTimer: ReturnType<typeof setTimeout> | undefined;
 
   // Map common extensions to highlight.js language names
   const EXT_MAP: Record<string, string> = {
@@ -71,15 +73,27 @@
   /**
    * Attachment that (re-)highlights the code block whenever the content or
    * language changes — the canonical replacement for a bind:this + $effect
-   * DOM dance, and it keeps the node out of component state.
+   * DOM dance, and it keeps the node out of component state. highlight.js is
+   * loaded on first use (shared with chat code blocks); until it arrives, and
+   * if it cannot be loaded, the plain text is shown.
    */
   function highlight(content: string, language: string) {
     return (node: HTMLElement) => {
+      let cancelled = false;
       node.textContent = content;
       node.className = language ? `language-${language}` : "";
-      // hljs refuses to re-highlight a node it has already processed.
-      node.removeAttribute("data-highlighted");
-      hljs.highlightElement(node);
+      loadHighlighter()
+        .then((hljs) => {
+          if (cancelled) return;
+          node.textContent = content;
+          // hljs refuses to re-highlight a node it has already processed.
+          node.removeAttribute("data-highlighted");
+          hljs.highlightElement(node);
+        })
+        .catch(() => {});
+      return () => {
+        cancelled = true;
+      };
     };
   }
 
@@ -88,10 +102,11 @@
     await copyToClipboard(preview.content);
     copied = true;
     onsnackbar?.("Copied to clipboard");
-    setTimeout(() => {
-      copied = false;
-    }, 1500);
+    clearTimeout(copiedTimer);
+    copiedTimer = setTimeout(() => (copied = false), 1500);
   }
+
+  onDestroy(() => clearTimeout(copiedTimer));
 
   function getLines(content: string): number[] {
     return Array.from({ length: content.split("\n").length }, (_, i) => i + 1);
@@ -100,7 +115,7 @@
 
 <!-- svelte-ignore a11y_click_events_have_key_events -->
 <!-- svelte-ignore a11y_no_static_element_interactions -->
-<div class="file-preview-overlay" onclick={onclose}>
+<div class="file-preview-overlay" data-modal-layer onclick={onclose}>
   <!-- svelte-ignore a11y_click_events_have_key_events -->
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div class="file-preview-modal" onclick={(e) => e.stopPropagation()}>
@@ -271,7 +286,7 @@
   .line-numbers span {
     display: block;
     padding: 0 12px 0 16px;
-    font-family: "Roboto Mono", "Cascadia Code", "Fira Code", monospace;
+    font-family: var(--font-mono);
     font-size: 12px;
     line-height: 1.6;
     color: var(--md-sys-color-outline);
@@ -280,7 +295,7 @@
   .code-block {
     margin: 0;
     padding: 16px;
-    font-family: "Roboto Mono", "Cascadia Code", "Fira Code", monospace;
+    font-family: var(--font-mono);
     font-size: 12px;
     line-height: 1.6;
     white-space: pre-wrap;

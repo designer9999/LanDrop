@@ -1,13 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { VideoLruCache } from "./video-cache";
+import { BlobUrlCache } from "./video-cache";
 
 function makeCache(budget: number) {
   const revoked: string[] = [];
-  const cache = new VideoLruCache(budget, (url) => revoked.push(url));
+  const cache = new BlobUrlCache(budget, (url) => revoked.push(url));
   return { cache, revoked };
 }
 
-describe("VideoLruCache", () => {
+describe("BlobUrlCache", () => {
   it("hands back an inserted url and counts references", () => {
     const { cache } = makeCache(1000);
     cache.insert("a", "blob:a", 10);

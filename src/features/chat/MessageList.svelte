@@ -4,12 +4,12 @@
   jump-to-latest button with the number of messages that arrived meanwhile.
 -->
 <script lang="ts">
-  import { tick } from "svelte";
+  import { onDestroy, onMount, tick, untrack } from "svelte";
   import Icon from "$lib/ui/Icon.svelte";
   import MessageBubble from "./MessageBubble.svelte";
   import { getAppState } from "$lib/state/app-state.svelte";
   import type { MessageEntry } from "$lib/state/model";
-  import { buildTimeline } from "$lib/chat/timeline";
+  import { buildTimeline, trackArrivals, type ArrivalState } from "$lib/chat/timeline";
 
   interface Props {
     messages: MessageEntry[];
@@ -24,17 +24,39 @@
   const app = getAppState();
   let scroller: HTMLDivElement | undefined = $state();
   let atBottom = $state(true);
-  let unseen = $state(0);
-  let lastCount = 0;
-  let lastPeer: string | null = null;
+  /**
+   * Ids the reader has had in front of them at the bottom of the list. Received
+   * messages outside it are what the jump button counts.
+   */
+  let seen = $state.raw<ReadonlySet<string>>(new Set());
+  const unseen = $derived(
+    atBottom || filtered
+      ? 0
+      : messages.filter((m) => m.direction === "received" && !seen.has(m.id)).length,
+  );
+
+  // Plain bookkeeping, never rendered.
+  let seenFor: readonly MessageEntry[] | null = null;
+  let arrivals: ArrivalState | null = null;
+  /** A reveal() owns the scroll position until its smooth scroll has settled. */
+  let revealing = false;
+  let revealTimer: ReturnType<typeof setTimeout> | undefined;
 
   const timeline = $derived(
     buildTimeline(messages, { unreadAfter: filtered ? undefined : app.unreadAfter }),
   );
   const byId = $derived(new Map(app.messages.map((m) => [m.id, m])));
 
+  /** Everything in the list has been shown (a filtered list is only part of it). */
+  function markSeen() {
+    if (filtered || seenFor === messages) return;
+    seenFor = messages;
+    seen = new Set(messages.map((m) => m.id));
+  }
+
   function scrollToBottom(smooth = false) {
     if (!scroller) return;
+    markSeen();
     scroller.scrollTo({ top: scroller.scrollHeight, behavior: smooth ? "smooth" : "auto" });
   }
 
@@ -42,43 +64,43 @@
     if (!scroller) return;
     const { scrollTop, scrollHeight, clientHeight } = scroller;
     atBottom = scrollHeight - scrollTop - clientHeight < 80;
-    if (atBottom) unseen = 0;
+    if (atBottom) markSeen();
   }
 
-  // Conversation switch: land on the unread divider, or the newest message.
-  $effect(() => {
-    const peer = app.activeDeviceId;
-    if (peer === lastPeer) return;
-    lastPeer = peer;
-    lastCount = messages.length;
-    unseen = 0;
-    void tick().then(() => {
-      const divider = scroller?.querySelector<HTMLElement>("[data-unread]");
-      if (divider && scroller) {
-        scroller.scrollTop = divider.offsetTop - 24;
-      } else {
-        scrollToBottom();
-      }
-      // Media heights settle after layout; keep the bottom pinned briefly.
-      requestAnimationFrame(() => !divider && scrollToBottom());
-    });
-  });
-
-  // New messages: follow when at the bottom (or when we sent one), else count them.
-  $effect(() => {
-    const count = messages.length;
-    if (filtered || count === lastCount) {
-      lastCount = count;
+  // A conversation was opened (the list is created anew for each one): land on
+  // the unread divider, or on the newest message.
+  onMount(() => {
+    markSeen();
+    const divider = scroller?.querySelector<HTMLElement>("[data-unread]");
+    if (divider && scroller) {
+      scroller.scrollTop = divider.offsetTop - 24;
+      // Not necessarily the bottom: let the pin follow where this landed.
+      handleScroll();
       return;
     }
-    const added = messages.slice(lastCount);
-    lastCount = count;
-    const sentByMe = added.some((m) => m.direction === "sent");
-    if (atBottom || sentByMe) {
-      void tick().then(() => scrollToBottom(true));
-    } else {
-      unseen += added.filter((m) => m.direction === "received").length;
-    }
+    scrollToBottom();
+    // Media heights settle after layout; keep the bottom pinned briefly.
+    const frame = requestAnimationFrame(() => scrollToBottom());
+    return () => cancelAnimationFrame(frame);
+  });
+
+  // New messages: follow when at the bottom (or when we sent one). Arrivals are
+  // told apart by id, so a deletion or a lifted filter is never taken for one.
+  $effect(() => {
+    const previous = arrivals;
+    const { state, added } = trackArrivals(previous, messages, filtered);
+    arrivals = state;
+    untrack(() => {
+      if (previous?.filtered && !filtered) {
+        // Search or the starred filter was closed: show the latest again. A
+        // reveal() that follows (a reply quote clicked in the filtered list)
+        // scrolls on from here.
+        atBottom = true;
+        scrollToBottom();
+      } else if (added.length > 0 && (atBottom || added.some((m) => m.direction === "sent"))) {
+        void tick().then(() => !revealing && scrollToBottom(true));
+      }
+    });
   });
 
   // Stay pinned to the bottom while images load or the composer grows
@@ -87,7 +109,7 @@
     if (!scroller) return;
     const content = scroller.firstElementChild;
     const observer = new ResizeObserver(() => {
-      if (atBottom && !filtered) scrollToBottom();
+      if (atBottom && !filtered && !revealing) scrollToBottom();
     });
     observer.observe(scroller);
     if (content) observer.observe(content);
@@ -96,9 +118,18 @@
 
   export function reveal(id: string) {
     const row = scroller?.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(id)}"]`);
-    row?.scrollIntoView({ block: "center", behavior: "smooth" });
-    return !!row;
+    if (!row) return false;
+    // Hold the bottom pin while the smooth scroll runs. Rows that take their
+    // real height on the way, or a list that just grew back from a filter,
+    // would otherwise pull the view down again.
+    revealing = true;
+    clearTimeout(revealTimer);
+    revealTimer = setTimeout(() => (revealing = false), 1000);
+    row.scrollIntoView({ block: "center", behavior: "smooth" });
+    return true;
   }
+
+  onDestroy(() => clearTimeout(revealTimer));
 </script>
 
 <div class="list-wrap">

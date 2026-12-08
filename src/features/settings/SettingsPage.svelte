@@ -9,6 +9,7 @@
   import Slider from "$lib/ui/Slider.svelte";
   import TextField from "$lib/ui/TextField.svelte";
   import { getAppState } from "$lib/state/app-state.svelte";
+  import { parseShortcut } from "$lib/state/model";
   import { getUpdaterState } from "$lib/state/updater-state.svelte";
   import {
     pickSaveFolder,
@@ -49,15 +50,14 @@
   let debugOpen = $state(false);
   let sortingOpen = $state(false);
   let debugEl: HTMLDivElement | undefined = $state();
-  $effect(() => {
-    if (updater.detailsRequested) {
-      aboutOpen = true;
-      updater.detailsRequested = false;
-      void tick().then(() =>
-        document.getElementById("app-update-panel")?.scrollIntoView({ block: "nearest" }),
-      );
-    }
-  });
+
+  /** Open the About section on the update panel (an update notification was clicked). */
+  export function showUpdateDetails() {
+    aboutOpen = true;
+    void tick().then(() =>
+      document.getElementById("app-update-panel")?.scrollIntoView({ block: "nearest" }),
+    );
+  }
   const androidApkUrl =
     "https://github.com/designer9999/LanDrop/releases/latest/download/landrop-android-arm64-release.apk";
   const androidReleaseUrl = "https://github.com/designer9999/LanDrop/releases/latest";
@@ -66,6 +66,8 @@
   let deviceAlias = $state("");
   let deviceId = $state("");
   let aliasEditing = $state(false);
+  /** Text in the rename field; the shown name changes only when it is saved. */
+  let aliasDraft = $state("");
   let platform = $state<PlatformInfo | null>(null);
   let firewall = $state<FirewallStatus | null>(null);
   let firewallBusy = $state(false);
@@ -104,8 +106,13 @@
     }
   }
 
+  function startRenaming() {
+    aliasDraft = deviceAlias;
+    aliasEditing = true;
+  }
+
   async function saveAlias() {
-    const trimmed = deviceAlias.trim();
+    const trimmed = aliasDraft.trim();
     if (!trimmed) return;
     try {
       const applied = await setDeviceAlias(trimmed);
@@ -187,21 +194,60 @@
     }
   }
 
-  let opacityTimer: ReturnType<typeof setTimeout>;
+  let opacityTimer: ReturnType<typeof setTimeout> | undefined;
   function onOpacityChange(val: number) {
     theme.micaOpacity = val;
     clearTimeout(opacityTimer);
-    opacityTimer = setTimeout(() => theme.persist(), 500);
+    opacityTimer = setTimeout(() => {
+      opacityTimer = undefined;
+      theme.persist();
+    }, 500);
   }
-  $effect(() => () => clearTimeout(opacityTimer));
+  // Leaving the page inside the debounce must not lose the last change.
+  $effect(() => () => {
+    if (opacityTimer === undefined) return;
+    clearTimeout(opacityTimer);
+    theme.persist();
+  });
 
   $effect(() => {
     if (debugOpen && app.logs.length && debugEl) {
-      requestAnimationFrame(() => {
+      const frame = requestAnimationFrame(() => {
         if (debugEl) debugEl.scrollTop = debugEl.scrollHeight;
       });
+      return () => cancelAnimationFrame(frame);
     }
   });
+
+  // The shortcut is registered system-wide, so the field is only applied when
+  // it is committed (Enter, or leaving the field) — never while it is typed,
+  // or every prefix of "CTRL+SHIFT+L" would be a global hotkey for a moment.
+  // Writable $derived: follows the saved shortcut, holds the text being typed.
+  let hotkeyDraft = $derived(app.hotkeys.quickSend);
+  /** The text that was last refused, so its reason shows only while that text stands. */
+  let hotkeyRefused = $state<{ text: string; reason: string } | null>(null);
+  const hotkeyProblem = $derived(
+    (hotkeyRefused?.text === hotkeyDraft ? hotkeyRefused.reason : "") || app.hotkeyError,
+  );
+
+  function commitHotkey() {
+    // Leaving the field as it was is not a change to check.
+    if (hotkeyDraft === app.hotkeys.quickSend) return;
+    const checked = parseShortcut(hotkeyDraft);
+    if (!checked.ok) {
+      hotkeyRefused = { text: hotkeyDraft, reason: checked.reason };
+      return;
+    }
+    hotkeyRefused = null;
+    hotkeyDraft = checked.shortcut;
+    if (checked.shortcut !== app.hotkeys.quickSend) {
+      app.updateHotkeys({ quickSend: checked.shortcut });
+    }
+  }
+
+  function discardHotkeyDraft() {
+    hotkeyDraft = app.hotkeys.quickSend;
+  }
 </script>
 
 <div class="flex flex-col gap-4">
@@ -233,7 +279,7 @@
               <div class="flex items-center gap-2">
                 <input
                   class="flex-1 bg-transparent border-b border-primary outline-none text-sm text-on-surface py-1"
-                  bind:value={deviceAlias}
+                  bind:value={aliasDraft}
                   onkeydown={(e) => {
                     if (e.key === "Enter") saveAlias();
                     if (e.key === "Escape") aliasEditing = false;
@@ -251,7 +297,7 @@
               <button
                 class="flex items-center gap-1 text-sm text-on-surface font-medium cursor-pointer
                        bg-transparent border-none p-0 hover:text-primary"
-                onclick={() => (aliasEditing = true)}
+                onclick={startRenaming}
                 title="Click to rename"
               >
                 {deviceAlias || "Loading..."}
@@ -563,11 +609,17 @@
           <div style="--tf-bg: var(--md-sys-color-surface-container-low)">
             <TextField
               label="Quick send shortcut"
-              value={app.hotkeys.quickSend}
+              value={hotkeyDraft}
               placeholder="e.g. F3"
+              error={!!hotkeyProblem}
+              supportingText={hotkeyProblem}
               oninput={(e) => {
-                const val = (e.target as HTMLInputElement).value.toUpperCase();
-                app.updateHotkeys({ quickSend: val });
+                hotkeyDraft = (e.target as HTMLInputElement).value.toUpperCase();
+              }}
+              onblur={commitHotkey}
+              onkeydown={(e) => {
+                if (e.key === "Enter") commitHotkey();
+                else if (e.key === "Escape") discardHotkeyDraft();
               }}
             />
           </div>
@@ -952,7 +1004,7 @@
     outline: none;
     color: var(--md-sys-color-on-surface);
     font-size: 14px;
-    font-family: "Roboto Mono", monospace;
+    font-family: var(--font-mono);
     font-weight: 600;
     text-transform: uppercase;
   }
@@ -1042,7 +1094,7 @@
   .sorting-preview-path {
     font-size: 12px;
     color: var(--md-sys-color-on-surface);
-    font-family: "Roboto Mono", monospace;
+    font-family: var(--font-mono);
     word-break: break-all;
   }
   .sorting-preview-note {
@@ -1075,7 +1127,7 @@
     display: flex;
     gap: 6px;
     padding: 2px 8px;
-    font-family: "Roboto Mono", monospace;
+    font-family: var(--font-mono);
     font-size: 10px;
     line-height: 1.5;
     align-items: baseline;

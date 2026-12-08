@@ -2,9 +2,7 @@
   Shared file/folder card — used by chat bubbles and the composer tray.
 
   Owns the card chrome (name, size, badge, hover state); callers supply an
-  optional leading icon, extra body content (e.g. a folder preview strip) and
-  a corner action button. Give a hover-revealed action the `file-card-action`
-  class to have it fade in with the card.
+  optional leading icon and a corner action button.
 -->
 <script lang="ts">
   import type { Snippet } from "svelte";
@@ -20,20 +18,9 @@
     title?: string;
     onclick?: (e: MouseEvent) => void;
     action?: Snippet;
-    children?: Snippet;
   }
 
-  let {
-    name,
-    size,
-    badge,
-    icon,
-    compact = false,
-    title,
-    onclick,
-    action,
-    children,
-  }: Props = $props();
+  let { name, size, badge, icon, compact = false, title, onclick, action }: Props = $props();
 </script>
 
 <!-- svelte-ignore a11y_click_events_have_key_events -->
@@ -47,7 +34,6 @@
     <span class="file-card-size">{size}</span>
   {/if}
   <span class="file-card-badge">{badge}</span>
-  {@render children?.()}
   {@render action?.()}
 </div>
 
@@ -98,10 +84,5 @@
     width: fit-content;
     background: color-mix(in srgb, var(--md-sys-color-on-surface) 8%, transparent);
     color: var(--md-sys-color-on-surface-variant);
-  }
-
-  /* Action buttons come from the caller's scope — reveal on card hover. */
-  .file-card:hover :global(.file-card-action) {
-    opacity: 1;
   }
 </style>

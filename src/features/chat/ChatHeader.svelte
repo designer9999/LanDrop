@@ -23,14 +23,11 @@
   let { device, compact = false, onsettings, onopenfolder, onclear, ondelete }: Props = $props();
 
   const app = getAppState();
-  let searching = $state(false);
+  // The header is created anew for every conversation, with search closed
+  // (setActiveDevice clears the query). Coming back from Settings keeps the
+  // query, so the field is shown again and the filter stays visible.
+  let searching = $state(app.messageSearch !== "");
   let searchField: HTMLInputElement | undefined = $state();
-
-  $effect(() => {
-    // A conversation switch closes search (setActiveDevice clears the query).
-    void app.activeDeviceId;
-    searching = false;
-  });
 
   function openSearch() {
     searching = true;
@@ -56,7 +53,10 @@
 <svelte:window
   onkeydown={(event) => {
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "f") {
+      // Always ours: the webview's own find bar must not open.
       event.preventDefault();
+      // A dialog, viewer, drawer or menu is on top: leave focus with it.
+      if (document.querySelector("[data-modal-layer]")) return;
       openSearch();
     }
   }}

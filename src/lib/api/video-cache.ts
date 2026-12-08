@@ -1,24 +1,26 @@
 /**
- * Byte-budgeted, reference-counted LRU for video object URLs.
+ * Byte-budgeted, reference-counted LRU for media object URLs.
  *
- * Desktop video previews currently hold the entire file in memory as a Blob,
- * so this budget is what bounds app memory on media-heavy chats. A mounted
- * <video> holds one reference per acquire(); release() drops it. Entries with
- * zero references are evicted least-recently-used once the byte budget is
- * exceeded — only then is the injected revoke callback actually invoked.
+ * Media on disk streams through the asset protocol and never comes here. Only
+ * Android content:// URIs do: the asset protocol cannot read them, so each one
+ * is copied whole into a Blob, and this budget is what bounds that memory.
+ * Every tile or viewer showing a URL holds one reference per acquire() or
+ * insert(); release() drops it. Entries with no references are evicted
+ * least-recently-used once the byte budget is exceeded — only then is the
+ * injected revoke callback invoked.
  *
  * Pure data structure (revocation is injected) so it is unit-testable.
  */
 
-interface VideoCacheEntry {
+interface BlobCacheEntry {
   url: string;
   bytes: number;
   refs: number;
 }
 
-export class VideoLruCache {
+export class BlobUrlCache {
   /** path -> entry; Map insertion order doubles as the LRU order. */
-  private entries = new Map<string, VideoCacheEntry>();
+  private entries = new Map<string, BlobCacheEntry>();
   private urlToPath = new Map<string, string>();
   private totalBytes = 0;
 
@@ -95,5 +97,8 @@ export class VideoLruCache {
   }
 }
 
-/** 512 MB — a handful of typical phone-camera videos. */
-export const VIDEO_CACHE_BUDGET_BYTES = 512 * 1024 * 1024;
+/**
+ * 128 MiB of released Blobs are kept for reuse (a few dozen full-size photos).
+ * A Blob that is still on screen is never revoked, whatever its size.
+ */
+export const BLOB_CACHE_BUDGET_BYTES = 128 * 1024 * 1024;

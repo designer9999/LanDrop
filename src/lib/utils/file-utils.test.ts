@@ -1,16 +1,19 @@
 import { describe, expect, it } from "vitest";
 import {
+  IMAGE_EXTS,
+  THUMBNAIL_EXTS,
+  VIDEO_EXTS,
+  canThumbnail,
   fileExtension,
   fileExtensionLabel,
   fileNameFromPath,
   fileSizeStr,
   getReceivedFolderPath,
-  imageMimeFromName,
   isImage,
   isVideo,
   joinReceivePath,
   limitHistoryItems,
-  videoMimeFromName,
+  mediaMimeFromName,
 } from "./file-utils";
 
 describe("fileNameFromPath", () => {
@@ -68,13 +71,60 @@ describe("media type detection", () => {
     expect(isVideo("a.png")).toBe(false);
   });
 
-  it("maps mime types with sensible defaults", () => {
-    expect(imageMimeFromName("a.png")).toBe("image/png");
-    expect(imageMimeFromName("a.svg")).toBe("image/svg+xml");
-    expect(imageMimeFromName("a.unknown")).toBe("image/jpeg");
-    expect(videoMimeFromName("a.webm")).toBe("video/webm");
-    expect(videoMimeFromName("a.mov")).toBe("video/quicktime");
-    expect(videoMimeFromName("a.unknown")).toBe("video/mp4");
+  // The backend refuses anything outside its own lists (fs_info.rs: MEDIA_IMAGE_EXTS,
+  // MEDIA_VIDEO_EXTS, THUMBNAIL_EXTS), so a type listed only here renders as a broken tile.
+  it("lists exactly the media types the backend serves", () => {
+    expect([...IMAGE_EXTS].sort()).toEqual(
+      [
+        ".jpg",
+        ".jpeg",
+        ".jpe",
+        ".jfif",
+        ".png",
+        ".apng",
+        ".gif",
+        ".webp",
+        ".bmp",
+        ".ico",
+        ".avif",
+      ].sort(),
+    );
+    expect([...VIDEO_EXTS].sort()).toEqual(
+      [".mp4", ".m4v", ".webm", ".mov", ".ogv", ".mkv"].sort(),
+    );
+    expect([...THUMBNAIL_EXTS].sort()).toEqual(
+      [".jpg", ".jpeg", ".jpe", ".jfif", ".png", ".gif", ".webp", ".bmp", ".ico"].sort(),
+    );
+  });
+
+  it("treats formats the backend will not serve as plain files", () => {
+    expect(isImage("logo.svg")).toBe(false);
+    expect(isVideo("clip.avi")).toBe(false);
+    expect(isImage("photo.avif")).toBe(true);
+    expect(isImage("photo.JFIF")).toBe(true);
+  });
+
+  it("knows which images the backend can thumbnail", () => {
+    expect(canThumbnail("C:\\dl\\photo.JPG")).toBe(true);
+    expect(canThumbnail("photo.avif")).toBe(false);
+    expect(canThumbnail("sticker.apng")).toBe(false);
+    expect(canThumbnail("clip.mp4")).toBe(false);
+  });
+
+  it("maps a media name to the MIME type of its own kind", () => {
+    expect(mediaMimeFromName("a.png")).toBe("image/png");
+    expect(mediaMimeFromName("a.avif")).toBe("image/avif");
+    expect(mediaMimeFromName("a.jfif")).toBe("image/jpeg");
+    expect(mediaMimeFromName("clip.webm")).toBe("video/webm");
+    expect(mediaMimeFromName("clip.MOV")).toBe("video/quicktime");
+    expect(mediaMimeFromName("VID_1.mp4")).toBe("video/mp4");
+    expect(mediaMimeFromName("clip.mkv")).toBe("video/x-matroska");
+  });
+
+  it("falls back to the stated kind when the name has no known extension", () => {
+    expect(mediaMimeFromName("content-1234", "video")).toBe("video/mp4");
+    expect(mediaMimeFromName("content-1234", "image")).toBe("image/jpeg");
+    expect(mediaMimeFromName("content-1234")).toBe("image/jpeg");
   });
 });
 

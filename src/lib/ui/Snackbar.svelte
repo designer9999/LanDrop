@@ -1,24 +1,29 @@
 <!--
   Compact inline notification — text bar at bottom, not a floating popup.
-  Auto-dismiss 3s. Slides in from below.
+  Dismisses itself 4 s after the latest message. Slides in from below.
 -->
 <script lang="ts">
   interface Props {
     message?: string;
     visible?: boolean;
+    /** Changes with every message shown, so a repeat of the same text counts as new. */
+    seq?: number;
     ondismiss?: () => void;
   }
 
-  let { message = "", visible = $bindable(false), ondismiss }: Props = $props();
+  let { message = "", visible = $bindable(false), seq = 0, ondismiss }: Props = $props();
 
   $effect(() => {
-    if (visible) {
-      const timer = setTimeout(() => {
-        visible = false;
-        ondismiss?.();
-      }, 4000);
-      return () => clearTimeout(timer);
-    }
+    if (!visible) return;
+    // Each message gets its full time: a second one must not inherit what is
+    // left of the first one's timer.
+    void message;
+    void seq;
+    const timer = setTimeout(() => {
+      visible = false;
+      ondismiss?.();
+    }, 4000);
+    return () => clearTimeout(timer);
   });
 </script>
 
@@ -34,7 +39,8 @@
     bottom: 40px;
     left: 50%;
     transform: translateX(-50%);
-    z-index: 50;
+    /* Above every layer that can raise one: drawer 201, media viewer 900, menu 1000. */
+    z-index: 1100;
     display: flex;
     align-items: center;
     gap: 6px;

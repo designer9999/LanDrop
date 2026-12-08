@@ -1,5 +1,6 @@
 <!--
-  Device settings dialog — view device info, change color, set per-device save folder, forget device
+  Device settings dialog — view device info, change color, set per-device save folder, forget device.
+  Mounted once per opening (see App.svelte), so its fields start from the device's saved settings.
 -->
 <script lang="ts">
   import Dialog from "$lib/ui/Dialog.svelte";
@@ -12,11 +13,12 @@
 
   interface Props {
     open: boolean;
-    device: DiscoveredDevice | null;
+    device: DiscoveredDevice;
     onclose: () => void;
+    onsnackbar?: (message: string) => void;
   }
 
-  let { open = $bindable(false), device, onclose }: Props = $props();
+  let { open = $bindable(false), device, onclose, onsnackbar }: Props = $props();
 
   const app = getAppState();
 
@@ -41,171 +43,161 @@
     return AVATAR_ICONS[nextIndex] ?? undefined;
   }
 
-  let color = $state(0);
-  let avatarIcon = $state<string | undefined>(undefined);
-  let outFolder = $state("");
+  // Writable $derived: each starts from the device's saved setting and holds
+  // the edit made here until Save.
+  let color = $derived(device.color);
+  let avatarIcon = $derived(device.avatarIcon);
+  let outFolder = $derived(device.outFolder ?? "");
   let showDelete = $state(false);
 
-  $effect(() => {
-    if (open && device) {
-      color = device.color;
-      avatarIcon = device.avatarIcon;
-      outFolder = device.outFolder ?? "";
-      showDelete = false;
-    }
-  });
-
   function handleSave() {
-    if (!device) return;
-    app.updateDeviceSettings(device.id, {
+    const { id, alias, outFolder: previousFolder } = device;
+    app.updateDeviceSettings(id, {
       color,
       avatarIcon,
       outFolder: outFolder || undefined,
     });
-    // Rust owns receive folders — write through at the moment of action.
-    setPeerOutFolder(device.id, outFolder).catch(() => {});
+    // Rust owns receive folders — write through at the moment of action, and
+    // put the display copy back if the write did not go through.
+    setPeerOutFolder(id, outFolder).catch((error) => {
+      app.updateDeviceSettings(id, { outFolder: previousFolder });
+      app.addLog("error", `Could not save the folder for ${alias}: ${error}`);
+      onsnackbar?.(`Couldn't save the folder for ${alias}`);
+    });
     open = false;
     onclose();
   }
 
   function handleForget() {
-    if (!device) return;
-    app.removeDevice(device.id);
+    app.forgetDevice(device.id);
     open = false;
     onclose();
   }
 </script>
 
 <Dialog bind:open headline="Device Settings" confirmLabel="Save" onconfirm={handleSave} {onclose}>
-  {#if device}
-    <div class="flex flex-col gap-4">
-      <!-- Device info -->
-      <div class="device-info">
-        <button
-          class="avatar-edit"
-          onclick={() => (avatarIcon = nextAvatarIcon(avatarIcon))}
-          title="Change avatar icon"
-        >
-          <PeerAvatar name={device.alias} {color} icon={avatarIcon} size="lg" />
-        </button>
-        <div class="device-details">
-          <div class="device-name">{device.alias}</div>
-          <div class="device-meta">
-            <span class="device-type">
-              <Icon
-                name={device.deviceType === "mobile" ? "phone_android" : "computer"}
-                size={14}
-              />
-              {device.deviceType === "mobile" ? "Mobile" : "Desktop"}
-            </span>
-            <span class="device-ip">{device.ip}</span>
-          </div>
-          <div class="device-status" class:online={device.online}>
-            <span class="status-indicator"></span>
-            {peerRouteDescription(device)}
-          </div>
+  <div class="flex flex-col gap-4">
+    <!-- Device info -->
+    <div class="device-info">
+      <button
+        class="avatar-edit"
+        onclick={() => (avatarIcon = nextAvatarIcon(avatarIcon))}
+        title="Change avatar icon"
+      >
+        <PeerAvatar name={device.alias} {color} icon={avatarIcon} size="lg" />
+      </button>
+      <div class="device-details">
+        <div class="device-name">{device.alias}</div>
+        <div class="device-meta">
+          <span class="device-type">
+            <Icon name={device.deviceType === "mobile" ? "phone_android" : "computer"} size={14} />
+            {device.deviceType === "mobile" ? "Mobile" : "Desktop"}
+          </span>
+          <span class="device-ip">{device.ip}</span>
+        </div>
+        <div class="device-status" class:online={device.online}>
+          <span class="status-indicator"></span>
+          {peerRouteDescription(device)}
         </div>
       </div>
+    </div>
 
-      <!-- Avatar icon picker -->
-      <div>
-        <div class="text-xs text-on-surface-variant mb-2">Avatar icon</div>
-        <div class="avatar-grid">
+    <!-- Avatar icon picker -->
+    <div>
+      <div class="text-xs text-on-surface-variant mb-2">Avatar icon</div>
+      <div class="avatar-grid">
+        <button
+          class="avatar-option"
+          class:avatar-option-active={!avatarIcon}
+          aria-label="Use first letter"
+          title="First letter"
+          onclick={() => (avatarIcon = undefined)}
+        >
+          <span class="avatar-letter">D</span>
+        </button>
+        {#each AVATAR_ICONS as iconName (iconName)}
           <button
             class="avatar-option"
-            class:avatar-option-active={!avatarIcon}
-            aria-label="Use first letter"
-            title="First letter"
-            onclick={() => (avatarIcon = undefined)}
+            class:avatar-option-active={avatarIcon === iconName}
+            aria-label="Use {iconName} icon"
+            title={iconName.replaceAll("_", " ")}
+            onclick={() => (avatarIcon = iconName)}
           >
-            <span class="avatar-letter">D</span>
+            <Icon name={iconName} size={19} />
           </button>
-          {#each AVATAR_ICONS as iconName (iconName)}
-            <button
-              class="avatar-option"
-              class:avatar-option-active={avatarIcon === iconName}
-              aria-label="Use {iconName} icon"
-              title={iconName.replaceAll("_", " ")}
-              onclick={() => (avatarIcon = iconName)}
-            >
-              <Icon name={iconName} size={19} />
-            </button>
-          {/each}
-        </div>
+        {/each}
       </div>
+    </div>
 
-      <!-- Save folder -->
-      <div>
-        <div class="text-xs text-on-surface-variant mb-2">
-          Save folder for this device (optional)
-        </div>
-        {#if outFolder}
-          <div
-            class="flex items-center gap-2 h-10 px-3 bg-surface-container-lowest border border-outline-variant rounded-xs"
-          >
-            <span class="text-tertiary"><Icon name="folder" size={16} /></span>
-            <span class="flex-1 text-xs text-on-surface font-mono truncate">{outFolder}</span>
-            <button
-              class="w-7 h-7 inline-flex items-center justify-center rounded-full
+    <!-- Save folder -->
+    <div>
+      <div class="text-xs text-on-surface-variant mb-2">Save folder for this device (optional)</div>
+      {#if outFolder}
+        <div
+          class="flex items-center gap-2 h-10 px-3 bg-surface-container-lowest border border-outline-variant rounded-xs"
+        >
+          <span class="text-tertiary"><Icon name="folder" size={16} /></span>
+          <span class="flex-1 text-xs text-on-surface font-mono truncate">{outFolder}</span>
+          <button
+            class="w-7 h-7 inline-flex items-center justify-center rounded-full
                      text-on-surface-variant hover:text-error cursor-pointer bg-transparent border-none"
-              onclick={() => (outFolder = "")}
-            >
-              <Icon name="close" size={16} />
-            </button>
-          </div>
-        {:else}
-          <Button
-            variant="outlined"
-            full
-            onclick={async () => {
-              const f = await pickSaveFolder();
-              if (f) outFolder = f;
-            }}
+            onclick={() => (outFolder = "")}
           >
-            <Icon name="create_new_folder" size={18} />
-            Choose folder
-          </Button>
-        {/if}
-      </div>
+            <Icon name="close" size={16} />
+          </button>
+        </div>
+      {:else}
+        <Button
+          variant="outlined"
+          full
+          onclick={async () => {
+            const f = await pickSaveFolder();
+            if (f) outFolder = f;
+          }}
+        >
+          <Icon name="create_new_folder" size={18} />
+          Choose folder
+        </Button>
+      {/if}
+    </div>
 
-      <!-- Color picker -->
-      <div>
-        <div class="text-xs text-on-surface-variant mb-2">Color</div>
-        <div class="flex gap-2">
-          {#each PEER_COLORS as bg, i (bg)}
-            <button
-              class="w-7 h-7 rounded-full cursor-pointer border-2 shrink-0"
-              aria-label="Color {i + 1}"
-              style="
+    <!-- Color picker -->
+    <div>
+      <div class="text-xs text-on-surface-variant mb-2">Color</div>
+      <div class="flex gap-2">
+        {#each PEER_COLORS as bg, i (bg)}
+          <button
+            class="w-7 h-7 rounded-full cursor-pointer border-2 shrink-0"
+            aria-label="Color {i + 1}"
+            style="
                 background-color: {bg};
                 border-color: {i === color ? 'var(--md-sys-color-on-surface)' : 'transparent'};
                 transition: border-color var(--md-spring-fast-effects-dur) var(--md-spring-fast-effects);
               "
-              onclick={() => (color = i)}
-            ></button>
-          {/each}
-        </div>
-      </div>
-
-      <!-- Forget device -->
-      <div class="pt-2 border-t border-outline-variant">
-        {#if !showDelete}
-          <button
-            class="text-sm text-error cursor-pointer bg-transparent border-none px-0"
-            onclick={() => (showDelete = true)}
-          >
-            Forget this device
-          </button>
-        {:else}
-          <div class="flex items-center gap-2">
-            <span class="text-sm text-error">Remove from device list?</span>
-            <Button variant="error" onclick={handleForget}>Remove</Button>
-            <Button variant="outlined" onclick={() => (showDelete = false)}>No</Button>
-          </div>
-        {/if}
+            onclick={() => (color = i)}
+          ></button>
+        {/each}
       </div>
     </div>
-  {/if}
+
+    <!-- Forget device -->
+    <div class="pt-2 border-t border-outline-variant">
+      {#if !showDelete}
+        <button
+          class="text-sm text-error cursor-pointer bg-transparent border-none px-0"
+          onclick={() => (showDelete = true)}
+        >
+          Forget this device
+        </button>
+      {:else}
+        <div class="flex items-center gap-2">
+          <span class="text-sm text-error">Forget it and delete its messages here?</span>
+          <Button variant="error" onclick={handleForget}>Forget</Button>
+          <Button variant="outlined" onclick={() => (showDelete = false)}>No</Button>
+        </div>
+      {/if}
+    </div>
+  </div>
 </Dialog>
 
 <style>
@@ -257,7 +249,7 @@
     gap: 3px;
   }
   .device-ip {
-    font-family: "Roboto Mono", monospace;
+    font-family: var(--font-mono);
     font-size: 11px;
     opacity: 0.7;
   }

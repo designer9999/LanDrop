@@ -195,6 +195,49 @@ describe("peer chat events", () => {
   });
 });
 
+describe("tombstones", () => {
+  const tombstone: MessageEntry = {
+    id: "m1",
+    peerId: "alice",
+    direction: "received",
+    timestamp: T0,
+    text: "",
+    deleted: true,
+  };
+
+  it("ignores text that arrives after the message was deleted", () => {
+    const start = [tombstone];
+    expect(applyIncomingText(start, { peerId: "alice", text: "late", id: "m1" }, T1)).toBe(start);
+  });
+
+  it("does not attach late files to a deleted message", () => {
+    const start = [tombstone];
+    const next = applyIncomingFiles(
+      start,
+      { peerId: "alice", id: "m1", attachments: [{ name: "a", path: "/a", type: "file" }] },
+      T1,
+    );
+    expect(next).toBe(start);
+  });
+
+  it("does not show a deleted message as receiving", () => {
+    const start = [tombstone];
+    expect(beginIncomingTransfer(start, "alice", "m1", T1)).toBe(start);
+    expect(failIncomingTransfer(start, "alice", "m1")).toBe(start);
+  });
+
+  it("ignores edits, repeated deletes and reactions aimed at a deleted message", () => {
+    const start = [tombstone];
+    expect(applyChatEvent(start, "alice", { kind: "edit", id: "m1", text: "x" }, T1)).toBe(start);
+    expect(applyChatEvent(start, "alice", { kind: "delete", id: "m1" }, T1)).toBe(start);
+    expect(applyChatEvent(start, "alice", { kind: "react", id: "m1", emoji: "👍" }, T1)).toBe(
+      start,
+    );
+    const mine = [{ ...tombstone, direction: "sent" as const }];
+    expect(applyChatEvent(mine, "alice", { kind: "react", id: "m1", emoji: "👍" }, T1)).toBe(mine);
+  });
+});
+
 describe("own message actions", () => {
   it("edits only our own, non-deleted messages", () => {
     expect(editOwnMessage([sent("m1")], "m1", "new", T1)[0]).toMatchObject({

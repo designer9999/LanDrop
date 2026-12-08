@@ -38,7 +38,6 @@ export class UpdaterState {
   errorPhase = $state<"check" | "install" | "restart" | null>(null);
   downloadedBytes = $state(0);
   totalBytes = $state<number | null>(null);
-  detailsRequested = $state(false);
   hasChecked = $state(false);
 
   private resource: UpdateResource | null = null;
@@ -72,10 +71,6 @@ export class UpdaterState {
     return this.totalBytes && this.totalBytes > 0
       ? Math.min(100, Math.round((this.downloadedBytes / this.totalBytes) * 100))
       : null;
-  }
-
-  openDetails() {
-    this.detailsRequested = true;
   }
 
   /** Checking only retrieves release metadata; it never installs or restarts. */

@@ -3,6 +3,7 @@
   Online first by recent activity; offline history under "Earlier".
 -->
 <script lang="ts">
+  import { onDestroy } from "svelte";
   import Icon from "$lib/ui/Icon.svelte";
   import PeerAvatar from "../peers/PeerAvatar.svelte";
   import { getAppState, type Conversation } from "$lib/state/app-state.svelte";
@@ -20,6 +21,7 @@
 
   const app = getAppState();
   let refreshing = $state(false);
+  let refreshTimer: ReturnType<typeof setTimeout> | undefined;
 
   const online = $derived(app.conversations.filter((c) => c.device.online));
   const earlier = $derived(app.conversations.filter((c) => !c.device.online));
@@ -33,9 +35,12 @@
     } catch (error) {
       onsnackbar(`Couldn't rescan: ${error}`);
     } finally {
-      setTimeout(() => (refreshing = false), 900);
+      // Let the icon finish a turn even when the scan returns at once.
+      refreshTimer = setTimeout(() => (refreshing = false), 900);
     }
   }
+
+  onDestroy(() => clearTimeout(refreshTimer));
 
   function preview(conversation: Conversation): string {
     const { last } = conversation;

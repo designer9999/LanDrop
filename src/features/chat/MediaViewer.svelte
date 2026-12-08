@@ -11,6 +11,7 @@
     getMediaUrl,
     isMobile,
     openFile,
+    releaseMediaUrl,
     showInExplorer,
   } from "$lib/api/bridge";
   import type { MessageAttachment } from "$lib/state/model";
@@ -40,22 +41,34 @@
     const current = item;
     if (!current) return;
     let cancelled = false;
+    // An Android content:// file is a counted Blob: hand the URL back when
+    // the viewer moves to another item or closes.
+    let held: string | null = null;
     src = null;
     failed = false;
     resetZoom();
-    void getMediaUrl(current.path).then((url) => {
-      if (cancelled) return;
+    void getMediaUrl(current.path, { name: current.name, kind: mediaKind(current) }).then((url) => {
+      if (cancelled) {
+        releaseMediaUrl(url);
+        return;
+      }
+      held = url;
       src = url;
       failed = !url;
     });
     return () => {
       cancelled = true;
+      releaseMediaUrl(held);
     };
   });
 
   $effect(() => {
     root?.focus();
   });
+
+  function mediaKind(attachment: MessageAttachment): "image" | "video" {
+    return attachment.type === "video" ? "video" : "image";
+  }
 
   function resetZoom() {
     scale = 1;
@@ -145,6 +158,7 @@
   class="viewer"
   role="dialog"
   aria-modal="true"
+  data-modal-layer
   aria-label={item?.name ?? "Media"}
   tabindex="-1"
   onkeydown={handleKeydown}

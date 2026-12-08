@@ -3,14 +3,9 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open } from "@tauri-apps/plugin-dialog";
-import { writeText } from "@tauri-apps/plugin-clipboard-manager";
-import {
-  fileNameFromPath,
-  imageMimeFromName,
-  isImage,
-  videoMimeFromName,
-} from "$lib/utils/file-utils";
-import { VideoLruCache, VIDEO_CACHE_BUDGET_BYTES } from "./video-cache";
+import { writeImage, writeText } from "@tauri-apps/plugin-clipboard-manager";
+import { canThumbnail, mediaMimeFromName } from "$lib/utils/file-utils";
+import { BlobUrlCache, BLOB_CACHE_BUDGET_BYTES } from "./video-cache";
 
 export interface StatusResponse {
   ok: boolean;
@@ -236,42 +231,17 @@ export async function openChatLink(url: string): Promise<void> {
   return invoke("open_chat_link", { url });
 }
 
+/**
+ * Save a received attachment to the device's shared storage (Android only).
+ * Android owns scoped-storage export: the file is never materialized in JS and
+ * no broad storage access is requested.
+ */
 export async function downloadFile(path: string): Promise<string> {
-  if (isMobile()) {
-    // Android owns scoped-storage export. Never materialize the entire file in
-    // JS or ask for broad storage access just to save a received attachment.
-    const result = await invoke<{ savedPath: string }>("plugin:file-helper|saveToDownloads", {
-      path,
-    });
-    if (!result.savedPath) throw new Error("Android did not return a saved destination");
-    return result.savedPath;
-  }
-  // Legacy non-mobile caller path; Android always uses native export above.
-  const { readFile, writeFile, mkdir, exists } = await import("@tauri-apps/plugin-fs");
-  const name = fileNameFromPath(path, "file");
-
-  // Copy to /storage/emulated/0/Pictures/LanDrop/ for images, Downloads/ for others
-  const targetDir = isImage(name)
-    ? "/storage/emulated/0/Pictures/LanDrop"
-    : "/storage/emulated/0/Download";
-
-  try {
-    const dirExists = await exists(targetDir);
-    if (!dirExists) await mkdir(targetDir, { recursive: true });
-  } catch {
-    /* dir might already exist */
-  }
-
-  const targetPath = `${targetDir}/${name}`;
-  const data = await readFile(path);
-  await writeFile(targetPath, data);
-  // Tell Android to scan the file so it appears in Gallery / Files app
-  try {
-    await invoke("plugin:file-helper|saveToDownloads", { path: targetPath });
-  } catch {
-    /* scan is best-effort */
-  }
-  return targetPath;
+  const result = await invoke<{ savedPath: string }>("plugin:file-helper|saveToDownloads", {
+    path,
+  });
+  if (!result.savedPath) throw new Error("Android did not return a saved destination");
+  return result.savedPath;
 }
 
 export async function deleteHistoryFiles(paths: string[]): Promise<void> {
@@ -299,14 +269,24 @@ export function isMobile(): boolean {
   return /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
 }
 
-// ── Media (asset protocol) ──
+// ── Media ──
 // Filesystem media is served straight from disk by the asset protocol once
 // Rust has added that exact file to the scope; video gets HTTP range requests
 // instead of being copied whole into a Blob. Android content:// URIs, which
-// the asset protocol cannot read, keep the byte-copy path below.
+// the asset protocol cannot read, are copied into Blob URLs held by a
+// reference-counted, byte-budgeted cache. Hand every URL from getMediaUrl or
+// getThumbnail back to releaseMediaUrl once its tile or viewer is done with it.
+
+/** What a caller knows about a media file, for typing a content:// copy. */
+export interface MediaHint {
+  /** Display name; content:// URIs rarely carry an extension themselves. */
+  name?: string;
+  kind?: "image" | "video";
+}
 
 const allowedMedia = new Map<string, Promise<boolean>>();
 let pendingAllow: { paths: string[]; resolve: (allowed: Set<string>) => void } | null = null;
+let batchPromise: Promise<Set<string>> | null = null;
 
 /** Batch scope requests made in the same tick into one IPC call. */
 function requestMediaScope(path: string): Promise<boolean> {
@@ -333,20 +313,66 @@ function requestMediaScope(path: string): Promise<boolean> {
   });
   return result;
 }
-let batchPromise: Promise<Set<string>> | null = null;
 
-/** Full-resolution URL for an image or video on disk (null if not displayable). */
-export async function getMediaUrl(path: string): Promise<string | null> {
+const contentBlobs = new BlobUrlCache(BLOB_CACHE_BUDGET_BYTES, (url) => {
+  try {
+    URL.revokeObjectURL(url);
+  } catch {
+    /* ignore */
+  }
+});
+const pendingContentReads = new Map<string, Promise<string | null>>();
+
+/** Blob URL for an Android content:// URI; the caller holds one cache reference. */
+async function contentMediaUrl(uri: string, hint: MediaHint): Promise<string | null> {
+  const cached = contentBlobs.acquire(uri);
+  if (cached) return cached;
+
+  const pending = pendingContentReads.get(uri);
+  if (pending) {
+    // Share the read in flight, then take our own reference. If the first
+    // consumer already released it and it was evicted, read it again.
+    const url = await pending;
+    return url ? (contentBlobs.acquire(uri) ?? contentMediaUrl(uri, hint)) : null;
+  }
+
+  const read = (async () => {
+    try {
+      // The fs plugin is the only reader that understands content:// URIs.
+      const { readFile } = await import("@tauri-apps/plugin-fs");
+      const data = await readFile(uri);
+      const blob = new Blob([data], { type: mediaMimeFromName(hint.name || uri, hint.kind) });
+      const url = URL.createObjectURL(blob);
+      contentBlobs.insert(uri, url, blob.size);
+      return url;
+    } catch {
+      return null;
+    } finally {
+      pendingContentReads.delete(uri);
+    }
+  })();
+  pendingContentReads.set(uri, read);
+  return read;
+}
+
+/** Full-resolution URL for an image or video (null if not displayable). */
+export async function getMediaUrl(path: string, hint: MediaHint = {}): Promise<string | null> {
   if (!path) return null;
-  if (path.startsWith("content://")) return mobileImageSrc(path);
+  if (path.startsWith("content://")) return contentMediaUrl(path, hint);
   return (await requestMediaScope(path)) ? convertFileSrc(path) : null;
 }
 
 const thumbnailUrls = new Map<string, Promise<string | null>>();
 
 /** Small cached JPEG for lists and bubbles; generated once by Rust, reused after. */
-export function getThumbnail(path: string, maxPx = 320): Promise<string | null> {
-  if (path.startsWith("content://")) return mobileImageSrc(path);
+export function getThumbnail(
+  path: string,
+  maxPx = 320,
+  hint: MediaHint = {},
+): Promise<string | null> {
+  if (path.startsWith("content://")) return contentMediaUrl(path, hint);
+  // Formats the backend cannot decode (AVIF, APNG) are shown as they are.
+  if (!canThumbnail(path)) return getMediaUrl(path, hint);
   const key = `${maxPx}|${path}`;
   const cached = thumbnailUrls.get(key);
   if (cached) return cached;
@@ -360,107 +386,13 @@ export function getThumbnail(path: string, maxPx = 320): Promise<string | null> 
   return load;
 }
 
-/** Forget cached thumbnail URLs for a path (after the file was deleted or replaced). */
-export function forgetMedia(path: string) {
-  allowedMedia.delete(path);
-  for (const key of thumbnailUrls.keys()) {
-    if (key.endsWith(`|${path}`)) thumbnailUrls.delete(key);
-  }
-}
-
-/** Byte-budgeted, refcounted store of video blob URLs (each is the whole file). */
-const videoCache = new VideoLruCache(VIDEO_CACHE_BUDGET_BYTES, (url) => {
-  try {
-    URL.revokeObjectURL(url);
-  } catch {
-    /* ignore */
-  }
-});
-const pendingVideoLoads = new Map<string, Promise<string | null>>();
-
-function toBlobPart(data: Uint8Array): ArrayBuffer {
-  const buffer = new ArrayBuffer(data.byteLength);
-  new Uint8Array(buffer).set(data);
-  return buffer;
-}
-
 /**
- * Get a playable video source URL. Filesystem videos stream through the asset
- * protocol; only Android content:// URIs are copied into a refcounted Blob —
- * pass every returned URL back to revokeBlobUrl() when the consumer unmounts.
+ * Give back a URL from getMediaUrl or getThumbnail. A content:// Blob drops one
+ * cache reference and is revoked once nothing shows it and the cache is over
+ * its byte budget; asset-protocol URLs need no cleanup, so this is a no-op.
  */
-export async function getVideoSrc(path: string): Promise<string | null> {
-  if (!path.startsWith("content://")) return getMediaUrl(path);
-
-  const cached = videoCache.acquire(path);
-  if (cached) return cached;
-
-  const pending = pendingVideoLoads.get(path);
-  if (pending) {
-    // Piggyback on the in-flight read, then take our own reference.
-    return pending.then(() => videoCache.acquire(path));
-  }
-
-  const load = (async () => {
-    try {
-      const data = await readFileBytes(path);
-      const blob = new Blob([toBlobPart(data)], { type: videoMimeFromName(path) });
-      const url = URL.createObjectURL(blob);
-      videoCache.insert(path, url, blob.size);
-      return url;
-    } catch {
-      return null;
-    } finally {
-      pendingVideoLoads.delete(path);
-    }
-  })();
-  pendingVideoLoads.set(path, load);
-  return load;
-}
-
-async function readFileBytes(path: string): Promise<Uint8Array> {
-  // Desktop has no fs-plugin grants (see capabilities/default.json) — the
-  // scoped plugin read could never cover arbitrary receive folders anyway, so
-  // desktop uses the Rust command outright. Android keeps the plugin path
-  // because it is the only reader that understands content:// URIs.
-  if (isMobile()) {
-    try {
-      const { readFile } = await import("@tauri-apps/plugin-fs");
-      return await readFile(path);
-    } catch {
-      /* fall through to the Rust command */
-    }
-  }
-  const data = await invoke<ArrayBuffer | number[]>("read_file_bytes", { path });
-  return data instanceof ArrayBuffer ? new Uint8Array(data) : new Uint8Array(data);
-}
-
-async function mobileImageSrc(path: string): Promise<string | null> {
-  try {
-    const { readFile } = await import("@tauri-apps/plugin-fs");
-    const data = await readFile(path);
-    const blob = new Blob([toBlobPart(data)], { type: imageMimeFromName(path) });
-    return URL.createObjectURL(blob);
-  } catch {
-    return null;
-  }
-}
-
-/**
- * Release a blob URL obtained from this module. Video URLs drop one cache
- * reference (revoked for real once unreferenced and over the byte budget);
- * any other blob URL is revoked immediately. Safe on non-blob URLs (no-op).
- */
-export function revokeBlobUrl(url: string): void {
-  if (!url) return;
-  if (videoCache.release(url)) return;
-  if (url.startsWith("blob:")) {
-    try {
-      URL.revokeObjectURL(url);
-    } catch {
-      /* ignore */
-    }
-  }
+export function releaseMediaUrl(url: string | null | undefined): void {
+  if (url) contentBlobs.release(url);
 }
 
 export async function pickFiles(): Promise<string[] | null> {
@@ -496,16 +428,19 @@ export async function saveClipboardImage(data: Blob | Uint8Array, mime: string):
 
 /** Put an image file on the system clipboard as a bitmap. */
 export async function copyImageToClipboard(path: string): Promise<void> {
-  const { writeImage } = await import("@tauri-apps/plugin-clipboard-manager");
-  const url = await getMediaUrl(path);
+  const url = await getMediaUrl(path, { kind: "image" });
   if (!url) throw new Error("Image is not available");
-  // The clipboard plugin decodes PNG only; let the webview decode JPEG/WebP/GIF.
-  const bitmap = await createImageBitmap(await (await fetch(url)).blob());
-  const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
-  canvas.getContext("2d")!.drawImage(bitmap, 0, 0);
-  bitmap.close();
-  const png = await canvas.convertToBlob({ type: "image/png" });
-  await writeImage(new Uint8Array(await png.arrayBuffer()));
+  try {
+    // The clipboard plugin decodes PNG only; let the webview decode JPEG/WebP/GIF.
+    const bitmap = await createImageBitmap(await (await fetch(url)).blob());
+    const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+    canvas.getContext("2d")!.drawImage(bitmap, 0, 0);
+    bitmap.close();
+    const png = await canvas.convertToBlob({ type: "image/png" });
+    await writeImage(new Uint8Array(await png.arrayBuffer()));
+  } finally {
+    releaseMediaUrl(url);
+  }
 }
 
 export async function getClipboardFiles(): Promise<string[]> {
@@ -701,10 +636,10 @@ async function prepareSendPaths(paths: string[]): Promise<PreparedSendPath[]> {
   return resolved;
 }
 
-// Global shortcuts (desktop only — lazy import to avoid errors on mobile)
-export async function registerShortcut(shortcut: string, cb: () => void): Promise<void> {
-  if (isMobile()) return;
+// Global shortcut (desktop only — the plugin is imported lazily so mobile never loads it)
+async function registerShortcut(shortcut: string, cb: () => void): Promise<void> {
   const { register, unregister, isRegistered } = await import("@tauri-apps/plugin-global-shortcut");
+  // A reloaded page finds its old registration still held by the backend.
   const already = await isRegistered(shortcut);
   if (already) await unregister(shortcut);
   await register(shortcut, (event) => {
@@ -712,9 +647,37 @@ export async function registerShortcut(shortcut: string, cb: () => void): Promis
   });
 }
 
-export async function unregisterShortcut(shortcut: string): Promise<void> {
-  if (isMobile()) return;
+async function unregisterShortcut(shortcut: string): Promise<void> {
   const { unregister, isRegistered } = await import("@tauri-apps/plugin-global-shortcut");
   const already = await isRegistered(shortcut);
   if (already) await unregister(shortcut);
+}
+
+let activeShortcut: string | null = null;
+let shortcutChanges: Promise<void> = Promise.resolve();
+
+/**
+ * Make `shortcut` the app's one global shortcut, or release it with null.
+ * Changes apply strictly in the order they were asked for, and the previous
+ * shortcut is released before the next one is taken. Rejects when the system
+ * refuses the new shortcut (unparseable, or taken by another app); nothing is
+ * registered then. `cb` is bound when the shortcut is registered.
+ */
+export function setGlobalShortcut(shortcut: string | null, cb: () => void): Promise<void> {
+  const change = shortcutChanges.then(async () => {
+    if (isMobile() || shortcut === activeShortcut) return;
+    if (activeShortcut) {
+      const previous = activeShortcut;
+      activeShortcut = null;
+      // Best effort: a registration that survives this is replaced the next
+      // time the same shortcut is set (registerShortcut releases it first).
+      await unregisterShortcut(previous).catch(() => {});
+    }
+    if (!shortcut) return;
+    await registerShortcut(shortcut, cb);
+    activeShortcut = shortcut;
+  });
+  // A refused shortcut must not block the changes queued after it.
+  shortcutChanges = change.catch(() => {});
+  return change;
 }

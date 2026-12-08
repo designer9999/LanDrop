@@ -3,11 +3,11 @@
   M3 Expressive dark theme — elevated design
 -->
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, tick } from "svelte";
   import { getThemeState } from "$lib/theme/theme-store.svelte";
   import { applyThemeToDOM } from "$lib/theme/apply-theme";
   import { getAppState } from "$lib/state/app-state.svelte";
-  import type { MessageAttachment } from "$lib/state/model";
+  import type { DiscoveredDevice, MessageAttachment, PersistedAppState } from "$lib/state/model";
   import { ChatController } from "$lib/chat/chat-controller.svelte";
   import {
     getStatus,
@@ -27,8 +27,8 @@
     windowShow,
     setMica,
     getReceiveFolderSettings,
-    registerShortcut,
-    unregisterShortcut,
+    setGlobalShortcut,
+    deleteHistoryFiles,
     getFileInfo,
     getExplorerSelection,
     getClipboardFiles,
@@ -58,6 +58,10 @@
   const theme = getThemeState();
   const app = getAppState();
   const updater = getUpdaterState();
+  const mobile = isMobile();
+
+  // App-owned copies of sent media go when the last message showing them does.
+  app.onFilesUnreferenced = (paths) => void deleteHistoryFiles(paths);
 
   function openNotificationConversation(peerId: string) {
     if (openNotificationPeer(app, peerId) === "missing") {
@@ -70,7 +74,8 @@
     void windowShow();
     if (target.kind === "updates") {
       app.activeView = "settings";
-      updater.openDetails();
+      // The settings page mounts with the view change; ask it once it exists.
+      void tick().then(() => settingsPage?.showUpdateDetails());
       void updater.check();
       return;
     }
@@ -79,15 +84,18 @@
 
   let snackbarMsg = $state("");
   let snackbarVisible = $state(false);
+  /** Counts messages, so a repeated text still restarts the snackbar's timer. */
+  let snackbarSeq = $state(0);
   let appVersion = $state("1.0.0");
+  let settingsPage: SettingsPage | undefined = $state();
 
   let deviceDialogOpen = $state(false);
-  let editingDevice = $state<import("$lib/state/app-state.svelte").DiscoveredDevice | null>(null);
+  let editingDevice = $state<DiscoveredDevice | null>(null);
+  /**
+   * True once the saved state has been read (or found absent). It stays false
+   * when the read failed: autosave must never replace a file it could not read.
+   */
   let persistedStateReady = $state(false);
-  // Read-only display snapshot of Rust receive_folders.json, taken once at
-  // startup; Rust remains the single owner (UI writes go through
-  // set_peer_out_folder / set_default_out_folder at the moment of action).
-  let startupPeerFolders: Record<string, string> = {};
 
   // Adaptive layout: a conversation list pane beside the chat on wide windows,
   // a drawer on narrow ones.
@@ -103,12 +111,13 @@
 
   function showSnackbar(msg: string) {
     snackbarMsg = msg;
+    snackbarSeq += 1;
     snackbarVisible = true;
   }
 
   function openDeviceSettings(id: string) {
     editingDevice = app.devices.find((d) => d.id === id) ?? null;
-    deviceDialogOpen = true;
+    deviceDialogOpen = editingDevice !== null;
   }
 
   function getConfiguredOutFolder(peerId: string): string {
@@ -161,12 +170,13 @@
   }
 
   $effect(() => {
-    applyThemeToDOM(theme.tokens);
+    applyThemeToDOM(theme.tokens, theme.isDark);
   });
 
   let persistedStateSaveTimer: ReturnType<typeof setTimeout>;
   updater.prepareToExit = async () => {
     clearTimeout(persistedStateSaveTimer);
+    if (!persistedStateReady) return;
     await savePersistedAppState(app.exportPersistedState());
   };
   let previousPersistedState = "";
@@ -201,11 +211,23 @@
     }
 
     void (async () => {
-      const persistedState = await loadPersistedAppState().catch(() => null);
+      let persistedState: PersistedAppState | null = null;
+      let stateReadable = true;
+      try {
+        persistedState = await loadPersistedAppState();
+      } catch (error) {
+        // A failed read is not "no history": saving now would replace the file.
+        stateReadable = false;
+        app.addLog(
+          "error",
+          `Saved history could not be read: ${error}. Nothing is saved in this session, so app-state.json stays as it is.`,
+        );
+        showSnackbar("Couldn't read saved history — nothing will be saved this session");
+      }
       if (disposed) return;
       if (persistedState) {
         app.hydratePersistedState(persistedState);
-      } else {
+      } else if (stateReadable) {
         const legacyState = app.loadLegacyPersistedState();
         if (legacyState) {
           app.hydratePersistedState(legacyState);
@@ -214,7 +236,7 @@
         }
       }
       previousPersistedState = JSON.stringify(app.exportPersistedState());
-      persistedStateReady = true;
+      persistedStateReady = stateReadable;
 
       try {
         const unlisten = await onNotificationActivation(handleNotificationActivation);
@@ -232,23 +254,20 @@
       app.localIp = status.local_ip ?? "unknown";
       if (status.app_version) appVersion = status.app_version;
 
-      // Hydrate the receive-folder display state from Rust — the single owner.
+      // Hydrate the receive-folder display state from Rust — the single owner
+      // (UI writes go through set_peer_out_folder / set_default_out_folder at
+      // the moment of action, and the display copy follows each write).
       try {
         const savedFolders = await getReceiveFolderSettings();
         if (disposed) return;
-        startupPeerFolders = savedFolders.peer_folders ?? {};
 
         const savedDefaultFolder = savedFolders.default_out_folder?.trim() ?? "";
         app.updateReceiveOption("outFolder", savedDefaultFolder || undefined);
         app.updateReceiveOption("sortByDate", savedFolders.sort_by_date ?? false);
-
-        for (const [peerId, folder] of Object.entries(startupPeerFolders)) {
-          const existingDevice = app.devices.find((device) => device.id === peerId);
-          if (existingDevice && (existingDevice.outFolder ?? "") !== folder) {
-            app.updateDeviceSettings(peerId, { outFolder: folder || undefined });
-          }
-        }
-      } catch {}
+        app.setPeerFolders(savedFolders.peer_folders ?? {});
+      } catch (error) {
+        app.addLog("warn", `Could not read the receive folder settings: ${error}`);
+      }
 
       // Restore mica if enabled
       if (theme.mica) {
@@ -272,13 +291,6 @@
         }),
         onLanPeerDiscovered((peer) => {
           app.upsertDevice(peer);
-          const savedOutFolder = startupPeerFolders[peer.id];
-          if (
-            savedOutFolder &&
-            app.devices.find((device) => device.id === peer.id)?.outFolder !== savedOutFolder
-          ) {
-            app.updateDeviceSettings(peer.id, { outFolder: savedOutFolder });
-          }
           app.addLog("success", `Device discovered: ${peer.alias} (${peer.ip})`);
         }),
         onLanPeerLost((peerId) => {
@@ -314,9 +326,6 @@
       await repairStoredMessagePaths().catch((error) => {
         app.addLog("warn", `Could not repair stored message paths: ${error}`);
       });
-      if (disposed) return;
-
-      await setupHotkeys();
     })().catch((error) => {
       if (disposed) return;
       cleanupListeners();
@@ -389,31 +398,26 @@
     await windowShow();
   }
 
-  async function setupHotkeys() {
-    if (!app.hotkeys.enabled) return;
-    try {
-      await registerShortcut(app.hotkeys.quickSend, quickSendHandler);
-    } catch (e) {
-      app.addLog("warn", `Hotkey registration failed: ${e}`);
-    }
-  }
-
-  let _prevHotkeyKey = "";
+  // The bridge applies changes one at a time and releases the previous
+  // shortcut first; the settings field only commits a complete, checked value.
   $effect(() => {
     const { quickSend, enabled } = app.hotkeys;
-    const key = `${enabled}:${quickSend}`;
-    if (key === _prevHotkeyKey) return;
-    // Unregister old shortcut if it was different
-    if (_prevHotkeyKey) {
-      const oldShortcut = _prevHotkeyKey.split(":").slice(1).join(":");
-      unregisterShortcut(oldShortcut).catch(() => {});
-    }
-    _prevHotkeyKey = key;
-    if (enabled) {
-      registerShortcut(quickSend, quickSendHandler).catch(() => {});
-    } else {
-      unregisterShortcut(quickSend).catch(() => {});
-    }
+    const shortcut = enabled && quickSend ? quickSend : null;
+    const stillCurrent = () =>
+      app.hotkeys.enabled === enabled && app.hotkeys.quickSend === quickSend;
+    setGlobalShortcut(shortcut, quickSendHandler).then(
+      () => {
+        if (stillCurrent()) app.hotkeyError = "";
+      },
+      (error) => {
+        app.addLog("warn", `Hotkey registration failed for ${shortcut}: ${error}`);
+        if (!stillCurrent()) return;
+        app.hotkeyError = `${shortcut} could not be registered: ${error}`;
+        // At startup the log and the settings page carry it; interrupt only
+        // someone who is changing the shortcut right now.
+        if (app.activeView === "settings") showSnackbar(`Couldn't register ${shortcut}`);
+      },
+    );
   });
 
   const legacy = $derived(controller.legacyTransfer);
@@ -429,7 +433,8 @@
   });
 
   function handleTitlebarMouseDown(e: MouseEvent) {
-    if (e.button !== 0) return;
+    // There is no window to drag or maximize on a phone.
+    if (mobile || e.button !== 0) return;
     const target = e.target as HTMLElement;
     if (target.closest("button, input, a, [role='button'], .peer-chip, .no-drag")) return;
     if (e.detail === 2) {
@@ -485,21 +490,23 @@
       {/if}
     </div>
 
-    <div class="titlebar-controls">
-      <IconButton title="Minimize" onclick={windowMinimize}>
-        <Icon name="remove" size={20} />
-      </IconButton>
-      <IconButton title="Close" onclick={windowClose}>
-        <Icon name="close" size={20} />
-      </IconButton>
-    </div>
+    {#if !mobile}
+      <div class="titlebar-controls">
+        <IconButton title="Minimize" onclick={windowMinimize}>
+          <Icon name="remove" size={20} />
+        </IconButton>
+        <IconButton title="Close" onclick={windowClose}>
+          <Icon name="close" size={20} />
+        </IconButton>
+      </div>
+    {/if}
   </div>
 
   <main class="content-area">
     {#if app.activeView === "settings"}
       <div class="settings-scroll">
         <div class="settings-column">
-          <SettingsPage {appVersion} onsnackbar={showSnackbar} />
+          <SettingsPage bind:this={settingsPage} {appVersion} onsnackbar={showSnackbar} />
         </div>
       </div>
     {:else}
@@ -557,23 +564,27 @@
 {#if drawerOpen && !expanded && app.activeView !== "settings"}
   <!-- svelte-ignore a11y_click_events_have_key_events -->
   <!-- svelte-ignore a11y_no_static_element_interactions -->
-  <div class="scrim" onclick={() => (drawerOpen = false)}></div>
+  <div class="scrim" data-modal-layer onclick={() => (drawerOpen = false)}></div>
   <aside class="drawer" aria-label="Conversations">
     <ConversationList onselect={() => (drawerOpen = false)} onsnackbar={showSnackbar} />
   </aside>
 {/if}
 
-<DeviceSettingsDialog
-  bind:open={deviceDialogOpen}
-  device={editingDevice}
-  onclose={() => {
-    deviceDialogOpen = false;
-    editingDevice = null;
-  }}
-/>
+<!-- Mounted per opening, so each one starts from the device's saved settings. -->
+{#if editingDevice}
+  <DeviceSettingsDialog
+    bind:open={deviceDialogOpen}
+    device={editingDevice}
+    onsnackbar={showSnackbar}
+    onclose={() => {
+      deviceDialogOpen = false;
+      editingDevice = null;
+    }}
+  />
+{/if}
 
 <ContextMenu />
-<Snackbar message={snackbarMsg} bind:visible={snackbarVisible} />
+<Snackbar message={snackbarMsg} seq={snackbarSeq} bind:visible={snackbarVisible} />
 
 <style>
   .app-shell {

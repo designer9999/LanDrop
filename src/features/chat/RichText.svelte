@@ -3,8 +3,9 @@
   Tokens become elements — message text is never parsed as HTML.
 -->
 <script lang="ts">
+  import { onDestroy } from "svelte";
   import Icon from "$lib/ui/Icon.svelte";
-  import { tokenizeMessage } from "$lib/chat/rich-text";
+  import { loadHighlighter, tokenizeMessage } from "$lib/chat/rich-text";
   import { copyToClipboard, openChatLink } from "$lib/api/bridge";
 
   interface Props {
@@ -16,20 +17,26 @@
 
   const tokens = $derived(tokenizeMessage(text));
   let copiedBlock = $state<number | null>(null);
+  let copiedTimer: ReturnType<typeof setTimeout> | undefined;
 
-  /** Highlight lazily: highlight.js loads only when a message contains a code block. */
-  /** Highlight `code` into the node. Re-runs with the new text when a message is edited. */
+  /**
+   * Highlight `code` into the node; re-runs with the new text when a message is
+   * edited. highlight.js loads only once a message contains a code block, and
+   * the plain text stays if it cannot be loaded.
+   */
   function highlight(lang: string, code: string) {
     return (node: HTMLElement) => {
       let cancelled = false;
       node.textContent = code;
-      void import("highlight.js/lib/common").then(({ default: hljs }) => {
-        if (cancelled) return;
-        node.textContent = code;
-        node.removeAttribute("data-highlighted");
-        if (lang && hljs.getLanguage(lang)) node.classList.add(`language-${lang}`);
-        hljs.highlightElement(node);
-      });
+      loadHighlighter()
+        .then((hljs) => {
+          if (cancelled) return;
+          node.textContent = code;
+          node.removeAttribute("data-highlighted");
+          if (lang && hljs.getLanguage(lang)) node.classList.add(`language-${lang}`);
+          hljs.highlightElement(node);
+        })
+        .catch(() => {});
       return () => {
         cancelled = true;
       };
@@ -39,10 +46,11 @@
   async function copyBlock(index: number, value: string) {
     await copyToClipboard(value);
     copiedBlock = index;
-    setTimeout(() => {
-      if (copiedBlock === index) copiedBlock = null;
-    }, 1400);
+    clearTimeout(copiedTimer);
+    copiedTimer = setTimeout(() => (copiedBlock = null), 1400);
   }
+
+  onDestroy(() => clearTimeout(copiedTimer));
 
   async function open(event: MouseEvent, href: string) {
     event.preventDefault();

@@ -51,6 +51,9 @@ export function buildTimeline(
 ): TimelineItem[] {
   const items: TimelineItem[] = [];
   const now = options.now ?? new Date();
+  // A day can come up more than once when the clock went backwards between
+  // messages; later separators get a numbered key so every key stays unique.
+  const separatorsPerDay = new Map<string, number>();
   let lastDay = "";
   let unreadPlaced = !options.unreadAfter;
   const unreadTotal = options.unreadAfter
@@ -63,7 +66,13 @@ export function buildTimeline(
     const valid = Number.isFinite(at.getTime());
     const key = valid ? dayKey(at) : "";
     if (valid && key !== lastDay) {
-      items.push({ kind: "date", key: `date-${key}`, label: dateLabel(at, now) });
+      const earlier = separatorsPerDay.get(key) ?? 0;
+      separatorsPerDay.set(key, earlier + 1);
+      items.push({
+        kind: "date",
+        key: earlier ? `date-${key}-${earlier}` : `date-${key}`,
+        label: dateLabel(at, now),
+      });
       lastDay = key;
     }
     if (
@@ -85,6 +94,29 @@ export function buildTimeline(
   });
 
   return items;
+}
+
+/** What a message list contained the last time it was looked at. */
+export interface ArrivalState {
+  ids: ReadonlySet<string>;
+  filtered: boolean;
+}
+
+/**
+ * Messages that arrived since `previous`: those whose id was not in the list
+ * before. By identity, not by length: a deletion, or the step from a filtered
+ * list back to the full one, changes the count without anything arriving. A
+ * filtered list reports nothing, and neither does the first look after the
+ * filter is lifted.
+ */
+export function trackArrivals(
+  previous: ArrivalState | null,
+  messages: readonly MessageEntry[],
+  filtered: boolean,
+): { state: ArrivalState; added: MessageEntry[] } {
+  const state: ArrivalState = { ids: new Set(messages.map((m) => m.id)), filtered };
+  if (!previous || previous.filtered || filtered) return { state, added: [] };
+  return { state, added: messages.filter((m) => !previous.ids.has(m.id)) };
 }
 
 export function formatTime(timestamp: string): string {

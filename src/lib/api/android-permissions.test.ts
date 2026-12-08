@@ -29,6 +29,20 @@ describe("Android file-helper permission contract", () => {
     }
   });
 
+  it("limits the fs plugin to reading the content URIs returned by the system picker", () => {
+    const mobile = JSON.parse(read("capabilities/mobile.json"));
+    const identifier = (p: string | { identifier: string }) =>
+      typeof p === "string" ? p : p.identifier;
+    expect(
+      mobile.permissions.filter((p: string | { identifier: string }) =>
+        identifier(p).startsWith("fs:"),
+      ),
+    ).toEqual([
+      "fs:allow-read-file",
+      { identifier: "fs:scope", allow: [{ path: "content://**" }] },
+    ]);
+  });
+
   it("uses exact native command names without a wildcard or default grant", () => {
     const permissions = read("permissions/file-helper/attachments.toml");
     const rules = [

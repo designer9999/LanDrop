@@ -45,7 +45,8 @@
       canScrollRight = false;
       return;
     }
-    requestAnimationFrame(checkScroll);
+    const frame = requestAnimationFrame(checkScroll);
+    return () => cancelAnimationFrame(frame);
   });
 
   let refreshing = $state(false);

@@ -46,6 +46,9 @@
     startExit();
   }
   function handleConfirm() {
+    // Once the dialog is closing, its answer is "no": Enter or a click during
+    // the exit animation must not confirm after all.
+    if (exiting) return;
     onconfirm?.();
   }
 
@@ -56,6 +59,7 @@
     exitTimer = setTimeout(finishExit, 400);
   }
 
+  /** Runs once per dismissal, from the animation's end or the fallback timer. */
   function finishExit() {
     clearTimeout(exitTimer);
     if (!exiting) return;
@@ -69,8 +73,6 @@
       finishExit();
     }
   }
-
-  $effect(() => () => clearTimeout(exitTimer));
 
   const FOCUSABLE_SELECTOR =
     'input:not([disabled]), textarea:not([disabled]), select:not([disabled]), button:not([disabled]), [tabindex]:not([tabindex="-1"])';
@@ -109,6 +111,11 @@
         focusable?.focus();
       });
       return () => {
+        // Closed, by its own exit or by the owner: an exit still in flight
+        // ends here, so its timer cannot fire onclose later or close a
+        // dialog that has been opened again.
+        clearTimeout(exitTimer);
+        exiting = false;
         if (previousFocus?.isConnected) previousFocus.focus();
       };
     }
@@ -117,7 +124,11 @@
 
 {#if open}
   <!-- svelte-ignore a11y_no_static_element_interactions -->
-  <div class="fixed inset-0 z-50 flex items-center justify-center" onkeydown={handleKeydown}>
+  <div
+    class="fixed inset-0 z-50 flex items-center justify-center"
+    data-modal-layer
+    onkeydown={handleKeydown}
+  >
     <div
       class="absolute inset-0 bg-scrim/32"
       class:dialog-scrim-enter={!exiting}
@@ -135,6 +146,7 @@
       class:dialog-enter={!exiting}
       class:dialog-exit={exiting}
       onanimationend={handleExitEnd}
+      inert={exiting}
       style="border-radius: 28px; --tf-bg: var(--color-surface-container-high);"
       role="dialog"
       aria-modal="true"

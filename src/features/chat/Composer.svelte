@@ -10,7 +10,7 @@
   import MediaThumb from "./MediaThumb.svelte";
   import { getAppState } from "$lib/state/app-state.svelte";
   import { getClipboardFiles, getFileInfo, isMobile, saveClipboardImage } from "$lib/api/bridge";
-  import { attachmentType } from "$lib/chat/attachments";
+  import { attachmentType, planPaste } from "$lib/chat/attachments";
   import { messagePreview } from "$lib/chat/message-reducers";
   import { fileExtensionLabel, fileNameFromPath, fileSizeStr } from "$lib/utils/file-utils";
   import { menu } from "$lib/ui/menu-state.svelte";
@@ -36,8 +36,9 @@
   const editing = $derived(app.editingMessage);
   const replying = $derived(app.replyingTo);
   const hasContent = $derived(!!app.sendTextContent.trim() || app.hasFiles);
+  // An edit is applied on this device first, so it can be saved while the peer is offline.
   const canSend = $derived(
-    online && pasting === 0 && (editing ? !!app.sendTextContent.trim() : hasContent),
+    editing ? !!app.sendTextContent.trim() : online && pasting === 0 && hasContent,
   );
   const media = $derived(
     app.files.filter((f) => {
@@ -61,6 +62,25 @@
     void replyId;
     void editId;
     if (!mobile) queueMicrotask(() => field?.focus());
+  });
+
+  // `field-sizing: content` grows the field with its text. Engines without it
+  // (older WebKit and Android WebViews) get the same result measured here.
+  const autoGrow = typeof CSS === "undefined" || !CSS.supports("field-sizing", "content");
+
+  $effect(() => {
+    if (!autoGrow || !field) return;
+    const element = field;
+    const fit = () => {
+      element.style.height = "auto";
+      element.style.height = `${element.scrollHeight}px`;
+    };
+    // Re-measure for every change of text (typing, sending, another draft)
+    // and whenever the window width changes how the text wraps.
+    void app.sendTextContent;
+    fit();
+    window.addEventListener("resize", fit);
+    return () => window.removeEventListener("resize", fit);
   });
 
   function send() {
@@ -99,41 +119,39 @@
     const data = event.clipboardData;
     if (!data || editing) return;
 
-    // Image/video bytes (screenshots, "Copy image" in browsers, phone keyboards).
-    const blobs = [...data.items]
+    // Image/video bytes: screenshots, "Copy image" in browsers, phone keyboards
+    // — and the webview's own copies of files copied in Explorer / Finder.
+    const byteItems = [...data.items]
       .filter((item) => item.kind === "file" && /^(image|video)\//.test(item.type))
       .map((item) => item.getAsFile())
       .filter((file): file is File => !!file);
 
-    if (blobs.length > 0) {
+    // The default paste can only be stopped before the first await.
+    if (byteItems.length > 0 || (!mobile && ![...data.types].includes("text/plain"))) {
       event.preventDefault();
-      const target = app.activeDeviceId;
-      pasting += blobs.length;
-      for (const blob of blobs) {
+    }
+
+    const target = app.activeDeviceId;
+    pasting += byteItems.length;
+    try {
+      // Copied files arrive as paths. With a file list the paste is that list:
+      // every file is attached under its own name, media and documents alike.
+      const paths = mobile ? [] : await getClipboardFiles().catch(() => [] as string[]);
+      const plan = planPaste(byteItems, paths);
+      if (plan.paths.length > 0) await onaddpaths(plan.paths);
+      for (const blob of plan.blobs) {
         try {
           const path = await saveClipboardImage(blob, blob.type);
           app.addFileTo(target, path, await getFileInfo(path));
         } catch (error) {
           chat.notify(`Couldn't paste: ${error instanceof Error ? error.message : error}`);
-        } finally {
-          pasting -= 1;
         }
       }
-      return;
-    }
-
-    // Files copied in Explorer / Finder arrive as paths, not bytes.
-    if (!mobile && ![...data.types].includes("text/plain")) {
-      event.preventDefault();
-    }
-    try {
-      const paths = await getClipboardFiles();
-      if (paths.length > 0) {
-        event.preventDefault();
-        await onaddpaths(paths);
+      if (plan.rejected > 0) {
+        chat.notify("That can't be pasted here — attach the file instead");
       }
-    } catch {
-      // Plain text: the browser's default paste already happened.
+    } finally {
+      pasting -= byteItems.length;
     }
   }
 
@@ -149,7 +167,7 @@
   }
 </script>
 
-<div class="composer" class:composer-offline={!online}>
+<div class="composer">
   {#if editing || replying}
     <div class="banner">
       <Icon name={editing ? "edit" : "reply"} size={20} />
@@ -238,12 +256,12 @@
         bind:value={app.sendTextContent}
         class="field"
         rows="1"
-        placeholder={online
-          ? editing
-            ? "Edit your message"
-            : `Message ${peerAlias}`
-          : `${peerAlias} is offline`}
-        disabled={!online && !app.sendTextContent}
+        placeholder={editing
+          ? "Edit your message"
+          : online
+            ? `Message ${peerAlias}`
+            : `${peerAlias} is offline`}
+        disabled={!online && !editing && !app.sendTextContent}
         onkeydown={handleKeydown}
         onpaste={handlePaste}
         aria-label="Message"

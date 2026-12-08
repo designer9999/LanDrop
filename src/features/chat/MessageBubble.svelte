@@ -4,6 +4,7 @@
   right-click or long-press opens the full menu.
 -->
 <script lang="ts">
+  import { onDestroy } from "svelte";
   import Icon from "$lib/ui/Icon.svelte";
   import FileCard from "../transfer/FileCard.svelte";
   import MediaThumb from "./MediaThumb.svelte";
@@ -80,7 +81,11 @@
 
   let bubbleEl: HTMLDivElement | undefined = $state();
   let pressTimer: ReturnType<typeof setTimeout> | undefined;
+  let pressStart = { x: 0, y: 0 };
+  /** A finger never rests perfectly still; only real movement cancels a long-press. */
+  const PRESS_SLOP_PX = 10;
 
+  /** Context menu at a point; focus goes back to the bubble when it closes. */
   function openMenu(x: number, y: number) {
     menu.open(x, y, messageMenuEntries(message, app, chat), bubbleEl);
   }
@@ -94,15 +99,23 @@
   function handlePointerDown(event: PointerEvent) {
     if (event.pointerType !== "touch") return;
     clearTimeout(pressTimer);
+    pressStart = { x: event.clientX, y: event.clientY };
     pressTimer = setTimeout(() => {
       navigator.vibrate?.(10);
-      openMenu(event.clientX, event.clientY);
+      openMenu(pressStart.x, pressStart.y);
     }, 450);
   }
 
   function cancelPress() {
     clearTimeout(pressTimer);
   }
+
+  function handlePointerMove(event: PointerEvent) {
+    const moved = Math.hypot(event.clientX - pressStart.x, event.clientY - pressStart.y);
+    if (moved > PRESS_SLOP_PX) cancelPress();
+  }
+
+  onDestroy(cancelPress);
 
   function handleKeydown(event: KeyboardEvent) {
     if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
@@ -138,7 +151,7 @@
       onpointerdown={handlePointerDown}
       onpointerup={cancelPress}
       onpointercancel={cancelPress}
-      onpointermove={cancelPress}
+      onpointermove={handlePointerMove}
       onkeydown={handleKeydown}
     >
       {#if message.deleted}
@@ -286,21 +299,14 @@
       <button
         title="React"
         aria-label="React"
-        onclick={(event) => {
-          const rect = event.currentTarget.getBoundingClientRect();
-          menu.open(
-            rect.left,
-            rect.bottom + 4,
-            [
-              {
-                reactions: QUICK_REACTIONS,
-                selected: message.reactions?.mine,
-                onreact: (emoji) => void chat.controller.react(message.id, emoji),
-              },
-            ],
-            event.currentTarget,
-          );
-        }}
+        onclick={(event) =>
+          menu.openAt(event.currentTarget, [
+            {
+              reactions: QUICK_REACTIONS,
+              selected: message.reactions?.mine,
+              onreact: (emoji) => void chat.controller.react(message.id, emoji),
+            },
+          ])}
       >
         <Icon name="add_reaction" size={18} />
       </button>

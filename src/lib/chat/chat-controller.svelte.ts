@@ -20,6 +20,7 @@ import {
 import type { AppState } from "$lib/state/app-state.svelte";
 import { PEER_COLORS, type DiscoveredDevice, type MessageEntry } from "$lib/state/model";
 import { sendNativeNotification } from "$lib/utils/native-notifications";
+import { collectAttachmentPaths } from "$lib/utils/message-utils";
 import { playReceiveSound } from "$lib/utils/notification-sound";
 import { attachmentsFromReceived, attachmentsFromSelection } from "./attachments";
 import { messagePreview } from "./message-reducers";
@@ -68,17 +69,20 @@ export class ChatController {
       this.deps.notify("Wait for the app update to finish before sending.");
       return;
     }
-    if (!device.online) {
-      this.deps.notify(`${device.alias} is offline`);
-      return;
-    }
 
     const draft = app.draft;
     if (draft.editingId) {
+      // An edit is applied here first, so it also works while the peer is
+      // offline; sendEvent then says that it stayed on this device.
       const text = draft.text.trim();
       const editingId = draft.editingId;
       app.stopEditing();
       if (text) await this.editMessage(editingId, text);
+      return;
+    }
+
+    if (!device.online) {
+      this.deps.notify(`${device.alias} is offline`);
       return;
     }
 
@@ -128,20 +132,20 @@ export class ChatController {
     };
     app.activeSends += 1;
     const outcomes: SendOutcome[] = [];
+    // Android sends from a private copy and keeps a durable one for history.
+    let durable: PreparedSendPath[] = [];
     try {
       if (message.text) {
         outcomes.push(await lanSendText(device.id, message.text, options));
       }
       if (message.sendPaths?.length) {
-        let prepared: PreparedSendPath[] = [];
         outcomes.push(
           await lanSendFiles(device.id, message.sendPaths, options, (files) => {
-            prepared = files;
+            durable = files.filter((file) => file.historyPath !== file.originalPath);
           }),
         );
-        // Android sends from a private copy; history points at the durable one.
-        const moved = prepared.filter((file) => file.historyPath !== file.originalPath);
-        for (const file of moved) {
+        // Sent: history now points at the durable copy.
+        for (const file of durable) {
           app.updateAttachmentPath(message.id, file.originalPath, file.historyPath);
         }
       }
@@ -163,7 +167,22 @@ export class ChatController {
       app.activeSends = Math.max(0, app.activeSends - 1);
       app.progress.delete(message.id);
       this.#rateSamples.delete(message.id);
+      this.discardUnusedCopies(durable);
     }
+  }
+
+  /**
+   * A durable copy that no message ended up showing — the send failed, the
+   * message was deleted meanwhile, or a forward already shows the original's
+   * copy — would otherwise stay on disk for good.
+   */
+  private discardUnusedCopies(copies: readonly PreparedSendPath[]) {
+    if (copies.length === 0) return;
+    // Local membership set, discarded after filtering — never rendered.
+    // eslint-disable-next-line svelte/prefer-svelte-reactivity
+    const shown = new Set(collectAttachmentPaths(this.app.messages));
+    const unused = copies.map((file) => file.historyPath).filter((path) => !shown.has(path));
+    if (unused.length > 0) this.app.onFilesUnreferenced?.(unused);
   }
 
   async cancel(messageId: string): Promise<void> {
@@ -339,7 +358,10 @@ export class ChatController {
     const { peer_id, ...payload } = event;
     const before = this.app.getMessage(payload.id);
     this.app.receiveChatEvent(peer_id, payload);
-    if (payload.kind === "react" && payload.emoji && before?.direction === "sent") {
+    // The reducer only accepts a reaction inside that peer's own conversation
+    // and never on a tombstone; announce nothing it turned down.
+    const accepted = this.app.getMessage(payload.id) !== before;
+    if (accepted && payload.kind === "react" && payload.emoji && before?.direction === "sent") {
       const alias = this.app.devices.find((d) => d.id === peer_id)?.alias ?? "Someone";
       const preview = messagePreview(before);
       if (!document.hasFocus() && this.app.notificationsEnabled) {
@@ -349,6 +371,26 @@ export class ChatController {
         }).catch(() => {});
       }
     }
+  }
+
+  /**
+   * Progress only counts for the message whose transfer is still running: our
+   * own message while it is sending, or that peer's message while it is being
+   * received. An event delivered after the transfer ended — or naming a
+   * message in someone else's conversation — would otherwise leave a progress
+   * bar that nothing ever removes.
+   */
+  private inFlight(progress: TransferProgress, id: string): boolean {
+    const message = this.app.getMessage(id);
+    if (!message) return false;
+    if (progress.direction === "send") {
+      return message.direction === "sent" && message.status === "sending";
+    }
+    return (
+      message.direction === "received" &&
+      message.status === "receiving" &&
+      (!progress.peer_id || message.peerId === progress.peer_id)
+    );
   }
 
   handleProgress(progress: TransferProgress) {
@@ -395,7 +437,7 @@ export class ChatController {
       }
     }
 
-    if (progress.phase === "done" || progress.phase === "error") {
+    if (progress.phase === "done" || progress.phase === "error" || !this.inFlight(progress, id)) {
       app.progress.delete(id);
       this.#rateSamples.delete(id);
       return;

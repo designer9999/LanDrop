@@ -114,6 +114,8 @@ export function applyIncomingFiles(
     const index = findReceived(messages, incoming.peerId, id);
     if (index >= 0) {
       const existing = messages[index];
+      // Deleted while its files were still arriving: the tombstone stays empty.
+      if (existing.deleted) return messages as MessageEntry[];
       const next: MessageEntry = {
         ...existing,
         attachments: mergeAttachments(existing.attachments ?? [], incoming.attachments),
@@ -152,6 +154,7 @@ export function beginIncomingTransfer(
 ): MessageEntry[] {
   const index = findReceived(messages, peerId, id);
   if (index >= 0) {
+    if (messages[index].deleted) return messages as MessageEntry[];
     return replaceAt(messages, index, { ...messages[index], status: "receiving" });
   }
   if (!idIsFree(messages, id)) return messages as MessageEntry[];
@@ -184,6 +187,7 @@ export function failIncomingTransfer(
 /**
  * Apply a peer's edit/delete/reaction. Edits and deletions only affect messages
  * that peer sent us; reactions may target any message in the conversation.
+ * Nothing is ever merged onto a tombstone.
  */
 export function applyChatEvent(
   messages: readonly MessageEntry[],
@@ -195,6 +199,7 @@ export function applyChatEvent(
     const index = messages.findIndex((m) => m.id === event.id && m.peerId === peerId);
     if (index < 0) return messages as MessageEntry[];
     const existing = messages[index];
+    if (existing.deleted) return messages as MessageEntry[];
     const reactions = { ...existing.reactions };
     if (event.emoji) reactions.theirs = event.emoji.slice(0, 16);
     else delete reactions.theirs;

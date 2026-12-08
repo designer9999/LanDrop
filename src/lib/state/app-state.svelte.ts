@@ -25,6 +25,7 @@ import {
   sanitizeLastRead,
   sanitizeMessages,
 } from "$lib/persistence/sanitize";
+import { collectAttachmentPaths } from "$lib/utils/message-utils";
 import { DEFAULT_HOTKEYS, PEER_COLORS, PERSISTED_STATE_VERSION } from "./model";
 import type {
   DiscoveredDevice,
@@ -132,6 +133,22 @@ export class AppState {
   popOnReceive = $state<boolean>(false);
   receiveOptions = $state<ReceiveOptions>({});
   hotkeys = $state<HotkeySettings>({ ...DEFAULT_HOTKEYS });
+  /** Why the quick-send shortcut is not registered right now ("" when it is, or is off). */
+  hotkeyError = $state("");
+
+  /**
+   * Display copy of the per-device receive folders. Rust owns them
+   * (receive_folders.json); this mirrors what was last read or set so a device
+   * that is discovered again shows the current folder, not a stale one.
+   */
+  private peerFolders: Record<string, string> = {};
+
+  /**
+   * Called with attachment paths that no message shows any more, so app-owned
+   * history copies can be deleted. The backend only ever deletes files inside
+   * its own media-history folder.
+   */
+  onFilesUnreferenced: ((paths: string[]) => void) | null = null;
 
   // Derived
   get activeDevice(): DiscoveredDevice | null {
@@ -144,11 +161,6 @@ export class AppState {
 
   get transferActive(): boolean {
     return this.activeSends > 0;
-  }
-
-  get effectiveOutFolder(): string {
-    const device = this.activeDevice;
-    return device?.outFolder ?? this.receiveOptions.outFolder ?? "";
   }
 
   get onlineDevices(): DiscoveredDevice[] {
@@ -291,9 +303,10 @@ export class AppState {
       tailscaleIp: peer.tailscale_ip ?? undefined,
       caps: Array.isArray(peer.caps) ? peer.caps : undefined,
     };
+    const outFolder = this.peerFolders[peer.id] || undefined;
     const existing = this.devices.find((d) => d.id === peer.id);
     if (existing) {
-      // Update existing — preserve user settings (color, outFolder)
+      // Update existing — preserve user settings (color, avatar)
       this.devices = this.devices.map((d) =>
         d.id === peer.id
           ? {
@@ -303,6 +316,7 @@ export class AppState {
               deviceType: peer.device_type,
               ip: peer.ip,
               online: true,
+              outFolder,
             }
           : d,
       );
@@ -318,6 +332,7 @@ export class AppState {
           ip: peer.ip,
           online: true,
           color,
+          outFolder,
           ...routes,
         },
       ];
@@ -332,10 +347,6 @@ export class AppState {
   /** Called when mDNS reports a device left. Its conversation stays open, read-only. */
   markDeviceOffline(id: string) {
     this.devices = this.devices.map((d) => (d.id === id ? { ...d, online: false } : d));
-  }
-
-  markAllDevicesOffline() {
-    this.devices = this.devices.map((device) => ({ ...device, online: false }));
   }
 
   /** Open a conversation. Offline devices open read-only so their history is reachable. */
@@ -377,10 +388,25 @@ export class AppState {
     id: string,
     updates: Partial<Pick<DiscoveredDevice, "color" | "avatarIcon" | "outFolder">>,
   ) {
+    if ("outFolder" in updates) this.rememberPeerFolder(id, updates.outFolder);
     this.devices = this.devices.map((d) => (d.id === id ? { ...d, ...updates } : d));
   }
 
-  removeDevice(id: string) {
+  private rememberPeerFolder(id: string, folder: string | undefined) {
+    const { [id]: _previous, ...rest } = this.peerFolders;
+    this.peerFolders = folder ? { ...rest, [id]: folder } : rest;
+  }
+
+  /** Take the per-device folders Rust has saved and show them on the listed devices. */
+  setPeerFolders(folders: Record<string, string>) {
+    this.peerFolders = { ...folders };
+    this.devices = this.devices.map((device) => {
+      const outFolder = folders[device.id] || undefined;
+      return device.outFolder === outFolder ? device : { ...device, outFolder };
+    });
+  }
+
+  private removeDevice(id: string) {
     this.devices = this.devices.filter((d) => d.id !== id);
     const { [id]: _removed, ...drafts } = this.drafts;
     this.drafts = drafts;
@@ -389,13 +415,26 @@ export class AppState {
     }
   }
 
-  /** Forget a conversation: its messages, draft and read marker (device stays if online). */
-  forgetConversation(id: string) {
-    this.messages = this.messages.filter((m) => m.peerId !== id);
+  private forgetHistory(id: string) {
+    this.commit(this.messages.filter((m) => m.peerId !== id));
     const { [id]: _read, ...lastReadAt } = this.lastReadAt;
     this.lastReadAt = lastReadAt;
+  }
+
+  /** Forget a conversation: its messages and read marker, and the device itself once offline. */
+  forgetConversation(id: string) {
+    this.forgetHistory(id);
     const device = this.devices.find((d) => d.id === id);
     if (device && !device.online) this.removeDevice(id);
+  }
+
+  /**
+   * Forget a device: the device, its messages, draft and read marker. Nothing
+   * is left for a restart to rebuild a placeholder conversation from.
+   */
+  forgetDevice(id: string) {
+    this.forgetHistory(id);
+    this.removeDevice(id);
   }
 
   // ── Files ──
@@ -438,10 +477,6 @@ export class AppState {
     };
   }
 
-  clearFiles() {
-    this.files = [];
-  }
-
   // ── Logs ──
 
   addLog(level: LogEntry["level"], text: string) {
@@ -469,7 +504,7 @@ export class AppState {
       timestamp: this.now(),
     };
     if (!attachments) delete message.attachments;
-    this.messages = [...this.messages, message];
+    this.commit([...this.messages, message]);
     this._pruneMessages();
     return message;
   }
@@ -478,18 +513,32 @@ export class AppState {
     return this.messages.find((m) => m.id === id);
   }
 
-  /** Replace one message in place (no-op if it no longer exists). */
-  patchMessage(id: string, patch: Partial<MessageEntry>) {
-    const index = this.messages.findIndex((m) => m.id === id);
-    if (index < 0) return;
-    const next = this.messages.slice();
-    next[index] = { ...next[index], ...patch };
+  /**
+   * Replace the message list. Every change goes through here, so attachment
+   * files that just lost their last reference — a message deleted, turned into
+   * a tombstone, pruned, cleared or forgotten — are reported in one place.
+   */
+  private commit(next: MessageEntry[]) {
+    const previous = this.messages;
+    if (next === previous) return;
     this.messages = next;
+    if (!this.onFilesUnreferenced) return;
+    // Local membership sets, discarded after filtering — never rendered.
+    // eslint-disable-next-line svelte/prefer-svelte-reactivity
+    const current = new Set(next);
+    const changed = previous.filter((m) => m.attachments?.length && !current.has(m));
+    if (changed.length === 0) return;
+    // eslint-disable-next-line svelte/prefer-svelte-reactivity
+    const shown = new Set(collectAttachmentPaths(next));
+    // A failed send must still find the files it would retry from.
+    for (const message of next) for (const path of message.sendPaths ?? []) shown.add(path);
+    const orphaned = collectAttachmentPaths(changed).filter((path) => !shown.has(path));
+    if (orphaned.length > 0) this.onFilesUnreferenced(orphaned);
   }
 
   private apply(next: MessageEntry[]) {
     if (next === this.messages) return;
-    this.messages = next;
+    this.commit(next);
     this._pruneMessages();
   }
 
@@ -557,14 +606,12 @@ export class AppState {
   }
 
   toggleStar(messageId: string) {
-    this.messages = this.messages.map((m) =>
-      m.id === messageId ? { ...m, starred: !m.starred } : m,
-    );
+    this.commit(this.messages.map((m) => (m.id === messageId ? { ...m, starred: !m.starred } : m)));
   }
 
   updateAttachmentPath(messageId: string, oldPath: string, newPath: string) {
     let changed = false;
-    this.messages = this.messages.map((m) => {
+    const next = this.messages.map((m) => {
       if (m.id !== messageId || !m.attachments?.length) return m;
 
       const attachments = m.attachments.map((attachment) => {
@@ -588,25 +635,12 @@ export class AppState {
 
       return changed ? { ...m, attachments } : m;
     });
+    if (changed) this.commit(next);
   }
 
+  /** Remove a conversation's messages, keeping the starred ones. */
   clearMessages(peerId: string) {
-    this.messages = this.messages.filter((m) => m.peerId !== peerId || m.starred);
-  }
-
-  deleteAllMessages(peerId: string) {
-    this.messages = this.messages.filter((m) => m.peerId !== peerId);
-  }
-
-  deleteOldMessages(peerId: string, daysOld: number): MessageEntry[] {
-    const cutoff = new SvelteDate(Date.now() - daysOld * 86400000).toISOString();
-    const deletedMessages = this.messages.filter(
-      (m) => m.peerId === peerId && !m.starred && m.timestamp < cutoff,
-    );
-    this.messages = this.messages.filter(
-      (m) => m.peerId !== peerId || m.starred || m.timestamp >= cutoff,
-    );
-    return deletedMessages;
+    this.commit(this.messages.filter((m) => m.peerId !== peerId || m.starred));
   }
 
   private _pruneMessages() {
@@ -615,8 +649,8 @@ export class AppState {
     const unstarred = this.messages.filter((m) => !m.starred);
     const keep = Math.max(0, MAX_MESSAGES - starred.length);
     const recentUnstarred = keep > 0 ? unstarred.slice(-keep) : [];
-    this.messages = [...recentUnstarred, ...starred].sort((a, b) =>
-      a.timestamp.localeCompare(b.timestamp),
+    this.commit(
+      [...recentUnstarred, ...starred].sort((a, b) => a.timestamp.localeCompare(b.timestamp)),
     );
   }
 

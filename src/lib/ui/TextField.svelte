@@ -23,6 +23,7 @@
     mono?: boolean;
     oninput?: (e: Event) => void;
     onkeydown?: (e: KeyboardEvent) => void;
+    onblur?: (e: FocusEvent) => void;
   }
 
   let {
@@ -40,6 +41,7 @@
     mono = false,
     oninput,
     onkeydown,
+    onblur,
   }: Props = $props();
 
   let focused = $state(false);
@@ -95,7 +97,10 @@
         {disabled}
         bind:value
         onfocus={() => (focused = true)}
-        onblur={() => (focused = false)}
+        onblur={(e) => {
+          focused = false;
+          onblur?.(e);
+        }}
         {oninput}
         {onkeydown}></textarea>
     {:else}
@@ -118,7 +123,10 @@
           {disabled}
           bind:value
           onfocus={() => (focused = true)}
-          onblur={() => (focused = false)}
+          onblur={(e) => {
+            focused = false;
+            onblur?.(e);
+          }}
           {oninput}
           {onkeydown}
         />

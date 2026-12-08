@@ -1,11 +1,14 @@
 <!--
   Image or video tile. Loads only once scrolled near the viewport; images use
   the cached Rust thumbnail, videos show their first frame through the asset
-  protocol (range requests — the file is never copied into memory).
+  protocol (range requests — the file is never copied into memory). The one
+  exception is an Android content:// file, which the bridge copies into a
+  shared, counted Blob.
 -->
 <script lang="ts">
+  import { onDestroy } from "svelte";
   import Icon from "$lib/ui/Icon.svelte";
-  import { getMediaUrl, getThumbnail } from "$lib/api/bridge";
+  import { getMediaUrl, getThumbnail, releaseMediaUrl } from "$lib/api/bridge";
   import type { MessageAttachment } from "$lib/state/model";
   import { formatDuration } from "$lib/utils/video-utils";
 
@@ -45,15 +48,30 @@
     return () => observer.disconnect();
   });
 
+  // The URL this tile holds. An Android content:// file is a Blob counted by
+  // its users, so each URL taken is handed back: when another replaces it
+  // (the tile keeps showing the old one until then) and when the tile goes.
+  let held: string | null = null;
+
+  function hold(url: string | null) {
+    releaseMediaUrl(held);
+    held = url;
+  }
+
   $effect(() => {
     if (!visible) return;
     const path = attachment.path;
+    const hint = { name: attachment.name, kind: isVideo ? "video" : "image" } as const;
     let cancelled = false;
     failed = false;
     loaded = false;
-    const load = isVideo ? getMediaUrl(path) : getThumbnail(path, large ? 640 : 320);
+    const load = isVideo ? getMediaUrl(path, hint) : getThumbnail(path, large ? 640 : 320, hint);
     void load.then((url) => {
-      if (cancelled) return;
+      if (cancelled) {
+        releaseMediaUrl(url);
+        return;
+      }
+      hold(url);
       src = url;
       failed = !url;
     });
@@ -61,6 +79,8 @@
       cancelled = true;
     };
   });
+
+  onDestroy(() => hold(null));
 </script>
 
 <button

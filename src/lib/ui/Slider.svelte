@@ -71,6 +71,9 @@
     window.removeEventListener("pointercancel", onPointerUp);
   }
 
+  // A slider removed in the middle of a drag must not leave its listeners on the window.
+  $effect(() => onPointerUp);
+
   function onKeydown(e: KeyboardEvent) {
     let newVal: number;
     if (e.key === "ArrowRight" || e.key === "ArrowUp") {

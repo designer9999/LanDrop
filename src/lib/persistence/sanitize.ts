@@ -3,7 +3,7 @@
  * Everything here validates untrusted JSON (Tauri Store snapshots, legacy
  * localStorage) into the typed model.
  */
-import { fileNameFromPath } from "$lib/utils/file-utils";
+import { fileNameFromPath, isImage, isVideo } from "$lib/utils/file-utils";
 import { PEER_COLORS } from "$lib/state/model";
 import type {
   DiscoveredDevice,
@@ -74,6 +74,10 @@ export function sanitizeAttachment(raw: unknown, depth = 0): MessageAttachment |
 
   if (rawChildren.length > 0) type = "folder";
   if (!name && !path) return null;
+  // Media kinds follow the current extension lists: LanDrop 2.0 also typed .svg
+  // and .avi as media, which the backend never serves (they showed a broken tile).
+  if (type === "image" && !isImage(name) && !isImage(path)) type = "file";
+  if (type === "video" && !isVideo(name) && !isVideo(path)) type = "file";
 
   const attachment: MessageAttachment = {
     name,

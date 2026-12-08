@@ -59,6 +59,25 @@ describe("sanitizeAttachment", () => {
     expect(result?.children?.[0].children).toBeUndefined();
   });
 
+  it("shows media the backend no longer serves as a plain file", () => {
+    // LanDrop 2.0 typed .svg and .avi as media; the backend refuses both.
+    expect(
+      sanitizeAttachment({ name: "logo.svg", path: "/dl/logo.svg", type: "image" })?.type,
+    ).toBe("file");
+    expect(
+      sanitizeAttachment({ name: "clip.avi", path: "/dl/clip.avi", type: "video" })?.type,
+    ).toBe("file");
+  });
+
+  it("keeps media whose name or path carries a served extension", () => {
+    expect(sanitizeAttachment({ name: "IMG_1", path: "/dl/IMG_1.jpg", type: "image" })?.type).toBe(
+      "image",
+    );
+    expect(
+      sanitizeAttachment({ name: "clip.mp4", path: "content://media/7", type: "video" })?.type,
+    ).toBe("video");
+  });
+
   it("rejects non-records and fully empty entries", () => {
     expect(sanitizeAttachment(null)).toBeNull();
     expect(sanitizeAttachment("nope")).toBeNull();
