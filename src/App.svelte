@@ -10,7 +10,7 @@
   import { onMount, tick } from "svelte";
   import { windowSizeClass } from "$lib/design/tokens";
   import { getThemeState } from "$lib/theme/theme-store.svelte";
-  import { applyThemeToDOM } from "$lib/theme/apply-theme";
+  import { applyThemeToDOM, applyTransparencyToDOM } from "$lib/theme/apply-theme";
   import type { NotificationTarget } from "$lib/platform/types";
   import { windowShow } from "$lib/platform/window";
   import type { DiscoveredDevice } from "$lib/state/model";
@@ -83,6 +83,11 @@
 
   $effect(() => {
     applyThemeToDOM(theme.tokens, theme.isDark);
+  });
+  // While the window is translucent, the backdrop follows the opacity slider
+  // as it moves (turning translucency on and off is applyMica's job).
+  $effect(() => {
+    if (theme.mica) applyTransparencyToDOM(true, theme.micaOpacity);
   });
   useAutosave(autosave, history);
   useQuickSendHotkey(app, notify);
