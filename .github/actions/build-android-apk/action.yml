@@ -33,10 +33,11 @@ runs:
         NDK_HOME: ${{ inputs.ndk-path }}
       # The Gradle project applies files that the build above generates, so
       # these tasks cannot run before it. The Rust library is already built.
+      # AGP 9 only creates unit-test tasks for the debug build type.
       run: |
         bash src-tauri/gen/android/gradlew --no-daemon \
           -p src-tauri/gen/android \
-          :app:lintArm64Release :app:testArm64ReleaseUnitTest -x :app:rustBuildArm64Release
+          :app:lintArm64Release :app:testArm64DebugUnitTest -x :app:rustBuildArm64Release
 
     - name: Verify packaged Android ELF 16 KB alignment
       shell: bash

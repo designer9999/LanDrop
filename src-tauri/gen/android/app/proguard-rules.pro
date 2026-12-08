@@ -1,21 +1,21 @@
-# Add project specific ProGuard rules here.
-# You can control the set of applied configuration files using the
-# proguardFiles setting in build.gradle.
-#
-# For more details, see
-#   http://developer.android.com/guide/developing/tools/proguard.html
+# Project specific R8 rules. The Tauri and wry rules are generated next to this file
+# (proguard-tauri.pro, proguard-wry.pro) and shipped by the Tauri Android library.
 
-# If your project uses WebView with JS, uncomment the following
-# and specify the fully qualified class name to the JavaScript interface
-# class:
-#-keepclassmembers class fqcn.of.javascript.interface.for.webview {
-#   public *;
-#}
+# Keep source file names and line numbers so a release stack trace can be decoded with
+# the mapping file R8 writes to app/build/outputs/mapping/<variant>/mapping.txt.
+-keepattributes SourceFile,LineNumberTable
 
-# Uncomment this to preserve the line number information for
-# debugging stack traces.
-#-keepattributes SourceFile,LineNumberTable
+# Tauri finds the plugin by class name through JNI and its commands through reflection.
+-keep @app.tauri.annotation.TauriPlugin class io.github.designer9999.landrop.** {
+    public <init>(android.app.Activity);
+    @app.tauri.annotation.Command <methods>;
+    @app.tauri.annotation.ActivityCallback <methods>;
+    @app.tauri.annotation.PermissionCallback <methods>;
+}
 
-# If you keep the line number information, uncomment this to
-# hide the original source file name.
-#-renamesourcefileattribute SourceFile
+# Jackson fills command arguments by field name through reflection. Tauri's own rule only
+# covers public classes; these are Kotlin `internal`, which merely happens to compile to
+# JVM-public, so they are kept explicitly, with their members and names.
+-keep @app.tauri.annotation.InvokeArg class io.github.designer9999.landrop.** {
+    *;
+}

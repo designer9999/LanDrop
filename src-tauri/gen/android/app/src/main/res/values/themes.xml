@@ -1,6 +1,10 @@
-<resources xmlns:tools="http://schemas.android.com/tools">
-    <!-- Base application theme. -->
+<resources>
+    <!-- The dark default surface the page paints before any theme is stored (public/boot-theme.js).
+         It is what the launch window shows; MainActivity then switches to the colour of the theme
+         chosen in the app, which does not follow the device's light/dark setting. -->
+    <color name="landrop_launch_surface">#141218</color>
+
     <style name="Theme.landrop" parent="Theme.MaterialComponents.DayNight.NoActionBar">
-        <!-- Customize your theme here. -->
+        <item name="android:windowBackground">@color/landrop_launch_surface</item>
     </style>
 </resources>

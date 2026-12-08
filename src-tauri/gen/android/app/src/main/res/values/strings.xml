@@ -1,4 +1,9 @@
 <resources>
     <string name="app_name">LanDrop</string>
     <string name="main_activity_title">LanDrop</string>
+    <string name="listening_channel_name">LanDrop background</string>
+    <string name="listening_channel_description">Keeps LanDrop available for local network receives</string>
+    <string name="listening_notification_title">LanDrop is listening</string>
+    <string name="listening_notification_text">Ready to receive files and messages on your LAN</string>
+    <string name="listening_notification_stop">Stop</string>
 </resources>
