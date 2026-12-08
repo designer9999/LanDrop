@@ -33,10 +33,10 @@ fn is_windows_reserved_name(component: &str) -> bool {
     let stem = component.split('.').next().unwrap_or("").trim_end();
     let upper = stem.to_ascii_uppercase();
     matches!(upper.as_str(), "CON" | "PRN" | "AUX" | "NUL")
-        || ((upper.starts_with("COM") || upper.starts_with("LPT"))
-            && upper.len() == 4
-            && upper.as_bytes()[3].is_ascii_digit()
-            && upper.as_bytes()[3] != b'0')
+        || matches!(
+            upper.as_bytes(),
+            [b'C', b'O', b'M', digit] | [b'L', b'P', b'T', digit] if matches!(digit, b'1'..=b'9')
+        )
 }
 
 pub(crate) fn sanitize_file_name(name: &str) -> String {
@@ -56,11 +56,13 @@ pub(crate) fn sanitize_file_name(name: &str) -> String {
 pub(crate) fn sanitize_relative_path(name: &str) -> String {
     let mut normalized = name.replace('\\', "/");
     // Strip a Windows drive prefix only when it really is one: two ASCII bytes,
-    // so slicing at 2 is always a char boundary. Remote names such as
-    // "🎉:party.png" must not reach a byte slice inside a multi-byte character.
-    let bytes = normalized.as_bytes();
-    if bytes.len() > 1 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
-        normalized = normalized[2..].to_string();
+    // so byte 2 is always a char boundary. Remote names such as "🎉:party.png"
+    // do not match, and `get` could not split a multi-byte character anyway.
+    if let [drive, b':', ..] = normalized.as_bytes()
+        && drive.is_ascii_alphabetic()
+        && let Some(rest) = normalized.get(2..)
+    {
+        normalized = rest.to_string();
     }
 
     let parts = normalized
@@ -114,7 +116,10 @@ pub(crate) fn write_atomic(path: &std::path::Path, contents: &[u8]) -> std::io::
         std::fs::rename(&staging, path)
     })();
     if result.is_err() {
-        let _ = std::fs::remove_file(&staging);
+        crate::logging::debug_on_err(
+            std::fs::remove_file(&staging),
+            "remove the staging file of a failed atomic write",
+        );
     }
     result
 }

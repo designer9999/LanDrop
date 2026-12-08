@@ -1,7 +1,22 @@
+// Tests index fixtures and discard results freely. The same code is linted in
+// full when it is built without `cfg(test)`.
+#![cfg_attr(
+    test,
+    allow(
+        clippy::indexing_slicing,
+        clippy::string_slice,
+        clippy::let_underscore_must_use
+    )
+)]
+
 mod commands;
+mod error;
+mod events;
 mod lan;
+mod logging;
 mod notifications;
 mod path_utils;
+mod settings;
 
 use tauri::Manager;
 
@@ -11,6 +26,17 @@ use std::sync::atomic::{AtomicBool, Ordering};
 /// When true, the app is actually quitting — don't intercept CloseRequested.
 #[cfg(desktop)]
 static QUITTING: AtomicBool = AtomicBool::new(false);
+
+/// Bring the main window to the front: show it, restore it, focus it.
+pub(crate) fn focus_main_window(app: &tauri::AppHandle) {
+    let Some(window) = app.get_webview_window("main") else {
+        return;
+    };
+    logging::debug_on_err(window.show(), "show the main window");
+    #[cfg(desktop)]
+    logging::debug_on_err(window.unminimize(), "restore the main window");
+    logging::debug_on_err(window.set_focus(), "focus the main window");
+}
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 #[expect(
@@ -39,6 +65,8 @@ pub fn run() {
         }
     }
 
+    logging::init();
+
     let mut builder = tauri::Builder::default().manage(notifications::NotificationState::default());
 
     // Single instance — desktop only and must be first plugin. If app is already
@@ -47,11 +75,7 @@ pub fn run() {
     {
         builder = builder.plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
             notifications::handle_launch_args(app, args);
-            if let Some(win) = app.get_webview_window("main") {
-                let _ = win.show();
-                let _ = win.unminimize();
-                let _ = win.set_focus();
-            }
+            focus_main_window(app);
         }));
     }
 
@@ -108,7 +132,7 @@ pub fn run() {
             let handle = app.handle().clone();
             let data_dir = app.path().app_data_dir().expect("app data dir");
             let identity = lan::identity::DeviceIdentity::load_or_create(&data_dir);
-            app.manage(lan::LanState::new(handle, identity, data_dir));
+            app.manage(lan::LanService::new(handle, identity, data_dir));
 
             // Cache maintenance. Files staged for a send cannot outlive the
             // process that staged them, so the send cache is emptied before
@@ -130,13 +154,16 @@ pub fn run() {
             #[cfg(target_os = "android")]
             {
                 use tauri_plugin_notification::{Channel, Importance, NotificationExt, Visibility};
-                let _ = app.notification().create_channel(
-                    Channel::builder("landrop-incoming-v2", "LanDrop incoming")
-                        .description("Incoming LanDrop files and messages")
-                        .importance(Importance::High)
-                        .visibility(Visibility::Private)
-                        .vibration(true)
-                        .build(),
+                logging::warn_on_err(
+                    app.notification().create_channel(
+                        Channel::builder("landrop-incoming-v2", "LanDrop incoming")
+                            .description("Incoming LanDrop files and messages")
+                            .importance(Importance::High)
+                            .visibility(Visibility::Private)
+                            .vibration(true)
+                            .build(),
+                    ),
+                    "create the Android notification channel",
                 );
             }
 
@@ -164,28 +191,25 @@ pub fn run() {
                     .tooltip("LanDrop")
                     .menu(&menu)
                     .on_menu_event(|app, event| match event.id().as_ref() {
-                        "show" => {
-                            if let Some(win) = app.get_webview_window("main") {
-                                let _ = win.show();
-                                let _ = win.unminimize();
-                                let _ = win.set_focus();
-                            }
-                        }
+                        "show" => focus_main_window(app),
                         "quit" => {
                             QUITTING.store(true, Ordering::SeqCst);
                             if let Some(tray) = app.tray_by_id("main-tray") {
-                                let _ = tray.set_visible(false);
+                                logging::debug_on_err(
+                                    tray.set_visible(false),
+                                    "hide the tray icon",
+                                );
                             }
                             if let Some(win) = app.get_webview_window("main") {
-                                let _ = win.hide();
+                                logging::debug_on_err(win.hide(), "hide the main window");
                             }
                             // Receives in flight are cancelled first and get a
                             // bounded moment to delete their part files; the
                             // senders see their connections close. Then exit.
                             let app = app.clone();
                             tauri::async_runtime::spawn(async move {
-                                if let Some(state) = app.try_state::<lan::LanState>() {
-                                    state.service.shutdown(lan::QUIT_CLEANUP_GRACE).await;
+                                if let Some(service) = app.try_state::<lan::LanService>() {
+                                    service.shutdown(lan::QUIT_CLEANUP_GRACE).await;
                                 }
                                 app.exit(0);
                             });
@@ -193,12 +217,8 @@ pub fn run() {
                         _ => {}
                     })
                     .on_tray_icon_event(|tray, event| {
-                        if let tauri::tray::TrayIconEvent::DoubleClick { .. } = event
-                            && let Some(win) = tray.app_handle().get_webview_window("main")
-                        {
-                            let _ = win.show();
-                            let _ = win.unminimize();
-                            let _ = win.set_focus();
+                        if let tauri::tray::TrayIconEvent::DoubleClick { .. } = event {
+                            focus_main_window(tray.app_handle());
                         }
                     })
                     .build(app)?;
@@ -212,7 +232,7 @@ pub fn run() {
                             }
                             api.prevent_close();
                             if let Some(w) = _tray.app_handle().get_webview_window("main") {
-                                let _ = w.hide();
+                                logging::debug_on_err(w.hide(), "hide the main window");
                             }
                         }
                     });

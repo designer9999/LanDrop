@@ -1,13 +1,16 @@
 //! Bounded app-presence probes over the installed Tailscale connection.
 //! Windows inventories OS routes through notifications, never CLI or LocalAPI.
-#[cfg(any(not(target_os = "windows"), test))]
+#[cfg(any(
+    not(any(target_os = "windows", target_os = "android", target_os = "ios")),
+    test
+))]
 use serde::Deserialize;
 use std::collections::{HashMap, HashSet};
 use std::net::Ipv4Addr;
 use std::time::{Duration, Instant};
 
-pub const DISCOVERY_COOLDOWN: Duration = Duration::from_secs(30);
-pub const PROBE_CONCURRENCY: usize = 4;
+pub(crate) const DISCOVERY_COOLDOWN: Duration = Duration::from_secs(30);
+pub(crate) const PROBE_CONCURRENCY: usize = 4;
 const SWEEP_BUDGET: usize = 16;
 /// Eligible candidates are real tailnet devices only (service nodes are excluded
 /// before scheduling), so a short cap lets a colleague who comes online appear
@@ -15,7 +18,7 @@ const SWEEP_BUDGET: usize = 16;
 const MAX_BACKOFF: Duration = Duration::from_secs(2 * 60);
 
 #[derive(Default)]
-pub struct ProbeSchedule {
+pub(crate) struct ProbeSchedule {
     attempts: HashMap<Ipv4Addr, Attempt>,
     priority: HashSet<Ipv4Addr>,
 }
@@ -29,7 +32,7 @@ struct Attempt {
 impl ProbeSchedule {
     /// A valid inbound app discovery request is a hint, not proof that its
     /// listener is reachable. Retry it once per reservation window at most.
-    pub fn request_probe(&mut self, ip: Ipv4Addr, now: Instant) -> bool {
+    pub(crate) fn request_probe(&mut self, ip: Ipv4Addr, now: Instant) -> bool {
         if let Some(attempt) = self.attempts.get_mut(&ip) {
             if now.saturating_duration_since(attempt.last) < DISCOVERY_COOLDOWN {
                 return false;
@@ -45,7 +48,7 @@ impl ProbeSchedule {
     /// Continue a bounded backlog promptly, but never spin on an empty sweep.
     /// A modest in-memory wakeup also notices peers lost by the route monitor;
     /// this does not query the OS or Tailscale service.
-    pub fn retry_delay(
+    pub(crate) fn retry_delay(
         &self,
         eligible: &HashSet<Ipv4Addr>,
         confirmed: &HashSet<Ipv4Addr>,
@@ -67,7 +70,7 @@ impl ProbeSchedule {
     /// Oldest attempts first: a large tailnet cannot starve later addresses.
     /// Confirmed live peers are maintained separately by the route monitor.
     #[cfg(any(not(target_os = "windows"), test))]
-    pub fn select(
+    pub(crate) fn select(
         &mut self,
         eligible: &HashSet<Ipv4Addr>,
         confirmed: &HashSet<Ipv4Addr>,
@@ -78,7 +81,7 @@ impl ProbeSchedule {
 
     /// Admission can separately cap unresolved service-node candidates without
     /// allowing them to starve known colleague addresses later in the queue.
-    pub fn select_admitted(
+    pub(crate) fn select_admitted(
         &mut self,
         eligible: &HashSet<Ipv4Addr>,
         confirmed: &HashSet<Ipv4Addr>,
@@ -123,7 +126,7 @@ impl ProbeSchedule {
         candidates
     }
 
-    pub fn record(&mut self, ip: Ipv4Addr, success: bool, now: Instant) {
+    pub(crate) fn record(&mut self, ip: Ipv4Addr, success: bool, now: Instant) {
         let Some(attempt) = self.attempts.get_mut(&ip) else {
             return;
         };
@@ -139,7 +142,12 @@ impl ProbeSchedule {
     }
 }
 
-#[cfg(any(not(target_os = "windows"), test))]
+// `tailscale status --json`, read only where the CLI inventory below runs:
+// desktop systems other than Windows. Phones have no CLI.
+#[cfg(any(
+    not(any(target_os = "windows", target_os = "android", target_os = "ios")),
+    test
+))]
 #[derive(Deserialize)]
 #[serde(rename_all = "PascalCase")]
 struct Status {
@@ -148,7 +156,10 @@ struct Status {
     peer: Option<HashMap<String, Peer>>,
 }
 
-#[cfg(any(not(target_os = "windows"), test))]
+#[cfg(any(
+    not(any(target_os = "windows", target_os = "android", target_os = "ios")),
+    test
+))]
 #[derive(Deserialize)]
 #[serde(rename_all = "PascalCase")]
 struct Peer {
@@ -164,7 +175,10 @@ struct Peer {
     location: Option<serde_json::Value>,
 }
 
-#[cfg(any(not(target_os = "windows"), test))]
+#[cfg(any(
+    not(any(target_os = "windows", target_os = "android", target_os = "ios")),
+    test
+))]
 impl Peer {
     fn is_service_node(&self) -> bool {
         let dns = self.dns_name.trim_end_matches('.').to_ascii_lowercase();
@@ -174,13 +188,16 @@ impl Peer {
     }
 }
 
-pub fn is_tailscale_ipv4(ip: Ipv4Addr) -> bool {
+pub(crate) fn is_tailscale_ipv4(ip: Ipv4Addr) -> bool {
     let [a, b, _, _] = ip.octets();
     a == 100 && (64..=127).contains(&b)
 }
 
-#[cfg(any(not(target_os = "windows"), test))]
-pub fn parse_status(bytes: &[u8]) -> Result<HashSet<Ipv4Addr>, String> {
+#[cfg(any(
+    not(any(target_os = "windows", target_os = "android", target_os = "ios")),
+    test
+))]
+pub(crate) fn parse_status(bytes: &[u8]) -> Result<HashSet<Ipv4Addr>, String> {
     let status: Status = serde_json::from_slice(bytes)
         .map_err(|_| "Tailscale returned an unsupported status response".to_string())?;
     if status.backend_state != "Running" {
@@ -199,7 +216,7 @@ pub fn parse_status(bytes: &[u8]) -> Result<HashSet<Ipv4Addr>, String> {
 
 /// Own the inventory worker for this discovery lifetime. Windows deliberately
 /// has no `online_peers` CLI entry point to accidentally call.
-pub async fn run_inventory(
+pub(crate) async fn run_inventory(
     cancel: tokio_util::sync::CancellationToken,
     tx: tokio::sync::watch::Sender<Result<HashSet<Ipv4Addr>, String>>,
 ) {
@@ -230,7 +247,7 @@ pub async fn run_inventory(
 }
 
 #[cfg(not(any(target_os = "windows", target_os = "android", target_os = "ios")))]
-pub async fn online_peers() -> Result<HashSet<Ipv4Addr>, String> {
+pub(crate) async fn online_peers() -> Result<HashSet<Ipv4Addr>, String> {
     use std::path::PathBuf;
     use std::process::Stdio;
     use std::time::Duration;
@@ -296,7 +313,7 @@ pub async fn online_peers() -> Result<HashSet<Ipv4Addr>, String> {
 }
 
 #[cfg(any(target_os = "android", target_os = "ios"))]
-pub async fn online_peers() -> Result<HashSet<Ipv4Addr>, String> {
+pub(crate) async fn online_peers() -> Result<HashSet<Ipv4Addr>, String> {
     if local_tunnel_ipv4().is_none() {
         return Err("Tailscale is not connected on this device".into());
     }
@@ -314,7 +331,7 @@ fn is_tunnel_interface(name: &str) -> bool {
 
 /// This device's Tailscale IPv4 address, if its tunnel interface is up.
 #[cfg(not(target_os = "windows"))]
-pub fn local_tunnel_ipv4() -> Option<Ipv4Addr> {
+pub(crate) fn local_tunnel_ipv4() -> Option<Ipv4Addr> {
     tunnel_ipv4_from(local_ip_address::list_afinet_netifas().unwrap_or_default())
 }
 
@@ -331,7 +348,11 @@ fn tunnel_ipv4_from(interfaces: Vec<(String, std::net::IpAddr)>) -> Option<Ipv4A
 /// authenticated tailnet nodes allowed by the tailnet policy. A carrier-CGNAT
 /// neighbour cannot reach the tunnel address.
 #[cfg(any(not(target_os = "windows"), test))]
-pub fn arrived_over_tunnel(local: Ipv4Addr, remote: Ipv4Addr, tunnel: Option<Ipv4Addr>) -> bool {
+pub(crate) fn arrived_over_tunnel(
+    local: Ipv4Addr,
+    remote: Ipv4Addr,
+    tunnel: Option<Ipv4Addr>,
+) -> bool {
     tunnel == Some(local) && is_tailscale_ipv4(remote) && remote != local
 }
 
@@ -341,7 +362,7 @@ pub fn arrived_over_tunnel(local: Ipv4Addr, remote: Ipv4Addr, tunnel: Option<Ipv
 /// the LanDrop identity probe before it becomes visible.
 #[cfg(any(target_os = "android", target_os = "ios", test))]
 #[cfg_attr(not(any(target_os = "android", target_os = "ios")), allow(dead_code))]
-pub mod mobile {
+pub(crate) mod mobile {
     use super::*;
     use std::path::PathBuf;
     use std::sync::{Mutex, OnceLock};
@@ -351,18 +372,18 @@ pub mod mobile {
     const FORGET_AFTER_SECS: u64 = 90 * 24 * 60 * 60;
 
     #[derive(Default, serde::Serialize, serde::Deserialize)]
-    pub struct Remembered {
+    pub(crate) struct Remembered {
         /// Tailscale IPv4 → last time a LanDrop identity answered there (unix s).
         peers: HashMap<Ipv4Addr, u64>,
     }
 
     impl Remembered {
-        pub fn ips(&self) -> HashSet<Ipv4Addr> {
+        pub(crate) fn ips(&self) -> HashSet<Ipv4Addr> {
             self.peers.keys().copied().collect()
         }
 
         /// Returns true when the address was not known before.
-        pub fn remember(&mut self, ip: Ipv4Addr, now: u64) -> bool {
+        pub(crate) fn remember(&mut self, ip: Ipv4Addr, now: u64) -> bool {
             if !is_tailscale_ipv4(ip) {
                 return false;
             }
@@ -399,7 +420,7 @@ pub mod mobile {
         })
     }
 
-    pub fn wakeup() -> &'static tokio::sync::Notify {
+    pub(crate) fn wakeup() -> &'static tokio::sync::Notify {
         static WAKE: OnceLock<tokio::sync::Notify> = OnceLock::new();
         WAKE.get_or_init(tokio::sync::Notify::new)
     }
@@ -411,7 +432,7 @@ pub mod mobile {
     }
 
     /// Load remembered peers from the app data directory (once per launch).
-    pub fn init(data_dir: &std::path::Path) {
+    pub(crate) fn init(data_dir: &std::path::Path) {
         let path = data_dir.join("tailnet_peers.json");
         let remembered = std::fs::read(&path)
             .ok()
@@ -425,12 +446,16 @@ pub mod mobile {
 
     /// Record a tailnet address that reached or answered this device. New
     /// addresses wake discovery so the reciprocal identity check runs promptly.
-    pub fn remember(ip: Ipv4Addr) {
+    pub(crate) fn remember(ip: Ipv4Addr) {
         let Ok(mut store) = store().lock() else {
             return;
         };
         let new = store.remembered.remember(ip, now());
         if let (Some(path), Ok(json)) = (&store.path, serde_json::to_vec(&store.remembered)) {
+            #[expect(
+                clippy::let_underscore_must_use,
+                reason = "the list is rewritten in full at the next change"
+            )]
             let _ = crate::path_utils::write_atomic(path, &json);
         }
         drop(store);
@@ -439,7 +464,7 @@ pub mod mobile {
         }
     }
 
-    pub fn candidates() -> HashSet<Ipv4Addr> {
+    pub(crate) fn candidates() -> HashSet<Ipv4Addr> {
         store()
             .lock()
             .map(|store| store.remembered.ips())

@@ -1,4 +1,3 @@
-use serde::Serialize;
 use std::path::Path;
 use std::time::Duration;
 use uuid::Uuid;
@@ -13,7 +12,7 @@ const ID_READ_ATTEMPTS: u32 = 5;
 /// Maximum alias length in bytes. The alias is broadcast as one mDNS TXT
 /// string (`alias=<value>`), and a single DNS TXT string caps at 255 bytes;
 /// 63 keeps the whole record comfortably small (RFC 6763 recommends short keys).
-pub const MAX_ALIAS_BYTES: usize = 63;
+pub(crate) const MAX_ALIAS_BYTES: usize = 63;
 
 /// Trim, strip control characters, and cap the alias at MAX_ALIAS_BYTES
 /// (on a char boundary) so mDNS registration can never fail on TXT size.
@@ -28,23 +27,28 @@ pub(crate) fn sanitize_alias(raw: &str) -> String {
     result.trim_end().to_string()
 }
 
-pub fn normalize_uuid(id: &str) -> Option<String> {
+pub(crate) fn normalize_uuid(id: &str) -> Option<String> {
     uuid::Uuid::parse_str(id.trim())
         .ok()
         .map(|uuid| uuid.to_string())
 }
 
-#[derive(Clone, Serialize)]
-pub struct DeviceIdentity {
+/// The first eight characters of a device id, for log lines and fallback
+/// names. An id shorter than that (never a UUID) is returned whole.
+pub(crate) fn short_id(id: &str) -> &str {
+    id.get(..8).unwrap_or(id)
+}
+
+#[derive(Clone)]
+pub(crate) struct DeviceIdentity {
     /// Parsed at load time; `id_bytes` is therefore infallible and two devices
     /// can never silently collide on an all-zero fallback identity.
-    pub id: Uuid,
-    pub alias: String,
-    pub device_type: String,
+    pub(crate) id: Uuid,
+    pub(crate) alias: String,
+    pub(crate) device_type: String,
     /// False when `device_id.txt` could not be read or written and this id
     /// exists only for the current session.
-    #[serde(skip)]
-    pub persisted: bool,
+    pub(crate) persisted: bool,
 }
 
 /// Outcome of loading the device id for this session.
@@ -83,8 +87,10 @@ fn create_device_id(id_file: &Path) -> LoadedId {
     let persisted = match crate::path_utils::write_atomic(id_file, id.to_string().as_bytes()) {
         Ok(()) => true,
         Err(error) => {
-            eprintln!(
-                "[identity] Could not save the device id; it lasts this session only: {error}"
+            tracing::error!(
+                %error,
+                path = %id_file.display(),
+                "could not save the device id; it lasts this session only"
             );
             false
         }
@@ -109,10 +115,11 @@ fn load_device_id(
             return create_device_id(id_file);
         }
         Err(error) => {
-            eprintln!(
-                "[identity] {} exists but cannot be read ({error}); using a temporary device id \
-                 for this session and leaving the file untouched",
-                id_file.display()
+            tracing::error!(
+                %error,
+                path = %id_file.display(),
+                "the device id file exists but cannot be read; using a temporary device id \
+                 for this session and leaving the file untouched"
             );
             return LoadedId {
                 id: Uuid::new_v4(),
@@ -126,7 +133,11 @@ fn load_device_id(
     if let Ok(id) = Uuid::parse_str(stored) {
         let canonical = id.to_string();
         if canonical != text {
-            let _ = crate::path_utils::write_atomic(id_file, canonical.as_bytes());
+            // The id is valid either way; only its spelling on disk differs.
+            crate::logging::debug_on_err(
+                crate::path_utils::write_atomic(id_file, canonical.as_bytes()),
+                "rewrite the device id file in canonical form",
+            );
         }
         return LoadedId {
             id,
@@ -140,20 +151,21 @@ fn load_device_id(
         .unwrap_or("device_id.txt");
     let backup = id_file.with_file_name(format!("{file_name}.invalid-{now_unix_secs}"));
     if let Err(error) = std::fs::rename(id_file, &backup) {
-        eprintln!(
-            "[identity] {} is not a valid device id and could not be set aside ({error}); \
-             using a temporary device id for this session",
-            id_file.display()
+        tracing::error!(
+            %error,
+            path = %id_file.display(),
+            "the device id file is not a valid device id and could not be set aside; \
+             using a temporary device id for this session"
         );
         return LoadedId {
             id: Uuid::new_v4(),
             persisted: false,
         };
     }
-    eprintln!(
-        "[identity] {} was not a valid device id; kept as {} and replaced",
-        id_file.display(),
-        backup.display()
+    tracing::warn!(
+        path = %id_file.display(),
+        backup = %backup.display(),
+        "the device id file was not a valid device id; it was kept as a backup and replaced"
     );
     create_device_id(id_file)
 }
@@ -184,26 +196,33 @@ fn load_alias(alias_file: &Path, read: FileReader<'_>, retry_delay: Duration) ->
         }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
         Err(error) => {
-            eprintln!(
-                "[identity] {} cannot be read ({error}); using the host name this session",
-                alias_file.display()
+            tracing::warn!(
+                %error,
+                path = %alias_file.display(),
+                "the device alias file cannot be read; using the host name this session"
             );
             return default_alias();
         }
     }
     let name = default_alias();
-    let _ = crate::path_utils::write_atomic(alias_file, name.as_bytes());
+    crate::logging::warn_on_err(
+        crate::path_utils::write_atomic(alias_file, name.as_bytes()),
+        "save the default device alias",
+    );
     name
 }
 
 impl DeviceIdentity {
     /// Load existing identity or create a new one on first launch.
-    pub fn load_or_create(data_dir: &Path) -> Self {
+    pub(crate) fn load_or_create(data_dir: &Path) -> Self {
         let id_file = data_dir.join("device_id.txt");
         let alias_file = data_dir.join("device_alias.txt");
 
         // Ensure data dir exists
-        let _ = std::fs::create_dir_all(data_dir);
+        crate::logging::warn_on_err(
+            std::fs::create_dir_all(data_dir),
+            "create the app data directory",
+        );
 
         let now_unix_secs = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -228,14 +247,16 @@ impl DeviceIdentity {
     }
 
     /// Return the 16 raw UUID bytes for the TCP handshake.
-    pub fn id_bytes(&self) -> [u8; 16] {
+    pub(crate) fn id_bytes(&self) -> [u8; 16] {
         *self.id.as_bytes()
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{MAX_ALIAS_BYTES, load_alias, load_device_id, normalize_uuid, sanitize_alias};
+    use super::{
+        MAX_ALIAS_BYTES, load_alias, load_device_id, normalize_uuid, sanitize_alias, short_id,
+    };
     use std::io::ErrorKind;
     use std::path::{Path, PathBuf};
     use std::time::Duration;
@@ -408,6 +429,15 @@ mod tests {
         let capped = sanitize_alias(&emoji);
         assert!(capped.len() <= MAX_ALIAS_BYTES);
         assert!(capped.ends_with('x'));
+    }
+
+    #[test]
+    fn short_ids_never_split_a_character_or_run_past_the_end() {
+        assert_eq!(short_id("550e8400-e29b-41d4-a716-446655440000"), "550e8400");
+        assert_eq!(short_id("abc"), "abc");
+        assert_eq!(short_id(""), "");
+        // Byte 8 falls inside a character: the whole id, not a panic.
+        assert_eq!(short_id("1234567é-rest"), "1234567é-rest");
     }
 
     #[test]

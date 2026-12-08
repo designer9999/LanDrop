@@ -1,20 +1,18 @@
-pub mod discovery;
-pub mod identity;
-pub mod protocol;
-pub mod tailscale;
-pub mod transfer;
+pub(crate) mod discovery;
+pub(crate) mod identity;
+pub(crate) mod protocol;
+pub(crate) mod tailscale;
+pub(crate) mod transfer;
 #[cfg(target_os = "windows")]
-pub mod windows_tailnet;
+pub(crate) mod windows_tailnet;
 
-use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
-use std::fs;
 use std::net::{Ipv4Addr, SocketAddrV4};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
-use tauri::{AppHandle, Emitter};
+use tauri::AppHandle;
 use tokio::sync::{Mutex, watch};
 use tokio::task::{JoinHandle, JoinSet};
 use tokio_util::sync::CancellationToken;
@@ -24,6 +22,10 @@ use identity::DeviceIdentity;
 use identity::normalize_uuid;
 use protocol::{CAP_ACK, CAP_CHAT, ChatEvent, TCP_PORT};
 use transfer::{ProgressSink, SendStatus, UnitMeta};
+
+use crate::error::AppError;
+use crate::events::{self, LogLevel, TransferProgress};
+use crate::settings::{ReceiveSettings, ReceiveSettingsStore};
 
 /// How long a peer that a full /24 sweep did not find is not swept for again.
 /// A sweep takes about 11 s (253 hosts, 16 at a time, 700 ms each). The
@@ -41,7 +43,7 @@ const RESOLVE_PEER_DEADLINE: Duration = Duration::from_secs(20);
 const CHAT_EVENT_DEADLINE: Duration = Duration::from_secs(30);
 /// How long Quit waits for cancelled receives to delete their part files.
 #[cfg(desktop)]
-pub const QUIT_CLEANUP_GRACE: Duration = Duration::from_secs(2);
+pub(crate) const QUIT_CLEANUP_GRACE: Duration = Duration::from_secs(2);
 
 /// Peers that a recent /24 sweep did not find.
 #[derive(Default)]
@@ -127,7 +129,7 @@ fn send_route_candidates(
 
 /// Every folder a receive may have written a part file into: the platform
 /// default, the configured default and the per-peer folders.
-fn receive_roots(settings: &PersistedFolderSettings, data_dir: &Path) -> Vec<PathBuf> {
+fn receive_roots(settings: &ReceiveSettings, data_dir: &Path) -> Vec<PathBuf> {
     let mut roots = vec![transfer::default_receive_root(data_dir)];
     roots.extend(
         std::iter::once(&settings.default_out_folder)
@@ -138,50 +140,14 @@ fn receive_roots(settings: &PersistedFolderSettings, data_dir: &Path) -> Vec<Pat
     roots
 }
 
-fn peer_uuid_bytes(peer_id: &str) -> Result<[u8; 16], String> {
+fn peer_uuid_bytes(peer_id: &str) -> Result<[u8; 16], AppError> {
     uuid::Uuid::parse_str(peer_id.trim())
         .map(|uuid| *uuid.as_bytes())
-        .map_err(|_| format!("Invalid peer ID: {peer_id}"))
+        .map_err(|_| AppError::invalid_input(format!("Invalid peer ID: {peer_id}")))
 }
 
-#[derive(Default, Serialize, Deserialize)]
-struct PersistedFolderSettings {
-    default_out_folder: String,
-    peer_folders: HashMap<String, String>,
-    sort_by_date: bool,
-}
-
-fn folder_settings_path(data_dir: &Path) -> PathBuf {
-    data_dir.join("receive_folders.json")
-}
-
-fn load_folder_settings(data_dir: &Path) -> PersistedFolderSettings {
-    let settings_path = folder_settings_path(data_dir);
-    fs::read_to_string(settings_path)
-        .ok()
-        .and_then(|raw| serde_json::from_str::<PersistedFolderSettings>(&raw).ok())
-        .unwrap_or_default()
-}
-
-fn save_folder_settings(
-    data_dir: &Path,
-    default_out_folder: &str,
-    peer_folders: &HashMap<String, String>,
-    sort_by_date: bool,
-) {
-    let _ = fs::create_dir_all(data_dir);
-    let settings_path = folder_settings_path(data_dir);
-    let payload = PersistedFolderSettings {
-        default_out_folder: default_out_folder.to_string(),
-        peer_folders: peer_folders.clone(),
-        sort_by_date,
-    };
-
-    if let Ok(json) = serde_json::to_string_pretty(&payload)
-        && let Err(error) = crate::path_utils::write_atomic(&settings_path, json.as_bytes())
-    {
-        eprintln!("Failed to save receive folder settings: {error}");
-    }
+fn invalid_peer_uuid() -> AppError {
+    AppError::invalid_input("Invalid peer UUID")
 }
 
 /// Cancellation tokens for in-flight sends, keyed by frontend message id. The
@@ -247,7 +213,7 @@ impl Drop for TransferRegistration<'_> {
 /// staged for a send that has not started (`awaiting`), or used by a send in
 /// flight. Keys are canonical directory paths.
 #[derive(Default)]
-pub struct StagedSends {
+pub(crate) struct StagedSends {
     state: std::sync::Mutex<StagedState>,
 }
 
@@ -265,13 +231,13 @@ impl StagedSends {
     }
 
     /// A file was staged in `dir` for a send that has not started yet.
-    pub fn mark_staged(&self, dir: PathBuf) {
+    pub(crate) fn mark_staged(&self, dir: PathBuf) {
         self.lock().awaiting.insert(dir);
     }
 
     /// A send that reads from `dirs` starts; they stay protected until the
     /// returned guard is dropped.
-    pub fn begin_send(&self, dirs: Vec<PathBuf>) -> StagedSendGuard<'_> {
+    pub(crate) fn begin_send(&self, dirs: Vec<PathBuf>) -> StagedSendGuard<'_> {
         let mut state = self.lock();
         for dir in &dirs {
             state.awaiting.remove(dir);
@@ -283,22 +249,22 @@ impl StagedSends {
         }
     }
 
-    pub fn is_in_flight(&self, dir: &Path) -> bool {
+    pub(crate) fn is_in_flight(&self, dir: &Path) -> bool {
         self.lock().in_flight.contains_key(dir)
     }
 
-    pub fn is_awaiting(&self, dir: &Path) -> bool {
+    pub(crate) fn is_awaiting(&self, dir: &Path) -> bool {
         self.lock().awaiting.contains(dir)
     }
 
     /// `dir` was deleted; drop any note that a send is still to come.
-    pub fn forget(&self, dir: &Path) {
+    pub(crate) fn forget(&self, dir: &Path) {
         self.lock().awaiting.remove(dir);
     }
 }
 
 /// Releases a send's staging directories when the send ends, however it ends.
-pub struct StagedSendGuard<'a> {
+pub(crate) struct StagedSendGuard<'a> {
     registry: &'a StagedSends,
     dirs: Vec<PathBuf>,
 }
@@ -323,19 +289,15 @@ struct DiscoveryRun {
     join: JoinHandle<()>,
 }
 
-pub struct LanService {
-    pub handle: AppHandle,
+pub(crate) struct LanService {
+    handle: AppHandle,
     run: Mutex<Option<DiscoveryRun>>,
     identity: DeviceIdentity,
     data_dir: PathBuf,
     /// All discovered peers on the LAN, keyed by device UUID
     discovered_peers: Arc<Mutex<HashMap<String, DiscoveredPeer>>>,
-    /// Per-peer output folder overrides, keyed by device UUID
-    peer_folders: Arc<Mutex<HashMap<String, String>>>,
-    /// Global default output folder
-    default_out_folder: Arc<Mutex<String>>,
-    /// Whether incoming files should be placed into a date-based subfolder
-    sort_by_date: Arc<Mutex<bool>>,
+    /// Where received files go; shared with every inbound session
+    settings: ReceiveSettingsStore,
     /// Current alias; discovery watches this and re-registers mDNS on change
     alias_tx: watch::Sender<String>,
     /// In-flight sends that `lan_cancel_transfer` can cancel
@@ -355,9 +317,9 @@ pub struct LanService {
 }
 
 impl LanService {
-    pub fn new(handle: AppHandle, identity: DeviceIdentity, data_dir: PathBuf) -> Self {
+    pub(crate) fn new(handle: AppHandle, identity: DeviceIdentity, data_dir: PathBuf) -> Self {
         let alias = identity.alias.clone();
-        let folder_settings = load_folder_settings(&data_dir);
+        let folder_settings = ReceiveSettings::load(&data_dir);
         #[cfg(any(target_os = "android", target_os = "ios"))]
         tailscale::mobile::init(&data_dir);
         // Part files left behind by a crash, a kill or a power loss. Whatever
@@ -367,18 +329,17 @@ impl LanService {
         tauri::async_runtime::spawn_blocking(move || {
             let removed = transfer::sweep_stale_part_files(&roots, started);
             if removed > 0 {
-                eprintln!("[LAN info] Removed {removed} stale partial receive file(s)");
+                tracing::info!(removed, "removed stale partial receive files");
             }
         });
+        let settings = ReceiveSettingsStore::new(&data_dir, folder_settings);
         Self {
             handle,
             run: Mutex::new(None),
             identity,
             data_dir,
             discovered_peers: Arc::new(Mutex::new(HashMap::new())),
-            peer_folders: Arc::new(Mutex::new(folder_settings.peer_folders)),
-            default_out_folder: Arc::new(Mutex::new(folder_settings.default_out_folder)),
-            sort_by_date: Arc::new(Mutex::new(folder_settings.sort_by_date)),
+            settings,
             alias_tx: watch::Sender::new(alias),
             transfers: TransferRegistry::default(),
             staged_sends: StagedSends::default(),
@@ -391,7 +352,7 @@ impl LanService {
     }
 
     /// True while the transfer listener is bound and accepting.
-    pub fn is_listening(&self) -> bool {
+    pub(crate) fn is_listening(&self) -> bool {
         self.listening.load(Ordering::Relaxed)
     }
 
@@ -401,16 +362,25 @@ impl LanService {
     /// Only the desktop tray has a Quit; a phone's process is simply stopped,
     /// and the startup sweep removes what it leaves behind.
     #[cfg(desktop)]
-    pub async fn shutdown(&self, grace: Duration) {
+    pub(crate) async fn shutdown(&self, grace: Duration) {
         self.shutdown.cancel();
-        let _ = tokio::time::timeout(grace, self.sessions.wait_idle()).await;
+        if tokio::time::timeout(grace, self.sessions.wait_idle())
+            .await
+            .is_err()
+        {
+            // Whatever they leave behind, the next startup sweep removes.
+            tracing::warn!(
+                ?grace,
+                "inbound sessions were still ending when the quit grace ran out"
+            );
+        }
     }
 
-    pub fn staged_sends(&self) -> &StagedSends {
+    pub(crate) fn staged_sends(&self) -> &StagedSends {
         &self.staged_sends
     }
 
-    pub async fn start(&self) -> Result<(), String> {
+    pub(crate) async fn start(&self) -> Result<(), AppError> {
         let mut run = self.run.lock().await;
         if let Some(active) = run.as_ref()
             && !active.cancel.is_cancelled()
@@ -423,13 +393,13 @@ impl LanService {
         // race a zombie daemon (no fixed sleep needed).
         if let Some(previous) = run.take() {
             previous.cancel.cancel();
-            let _ = previous.join.await;
+            crate::logging::warn_on_err(previous.join.await, "wait for the previous discovery run");
         }
 
         if !self.identity.persisted && !self.identity_warned.swap(true, Ordering::Relaxed) {
-            discovery::emit_log(
+            events::lan_log(
                 &self.handle,
-                "warn",
+                LogLevel::Warn,
                 "The device identity file could not be read or saved; this session uses a \
                  temporary device id",
             );
@@ -442,7 +412,7 @@ impl LanService {
             SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, TCP_PORT),
             discovery::BIND_ATTEMPTS,
             discovery::BIND_RETRY_DELAY,
-            |level, text| discovery::emit_log(&log_handle, level, text),
+            |level, text| events::lan_log(&log_handle, level, text),
         )
         .await?;
         self.listening.store(true, Ordering::Relaxed);
@@ -457,11 +427,7 @@ impl LanService {
         let handle = self.handle.clone();
         let identity = self.identity.clone();
         let discovered = self.discovered_peers.clone();
-        let receive_routing = discovery::ReceiveRoutingState {
-            peer_folders: self.peer_folders.clone(),
-            default_out_folder: self.default_out_folder.clone(),
-            sort_by_date: self.sort_by_date.clone(),
-        };
+        let settings = self.settings.clone();
         let alias_rx = self.alias_tx.subscribe();
         let task_cancel = cancel.clone();
 
@@ -471,7 +437,7 @@ impl LanService {
                 task_cancel,
                 identity,
                 discovered,
-                receive_routing,
+                settings,
                 alias_rx,
                 inbound,
             )
@@ -482,28 +448,26 @@ impl LanService {
         Ok(())
     }
 
-    pub async fn stop(&self) {
+    pub(crate) async fn stop(&self) {
         let mut run = self.run.lock().await;
         if let Some(active) = run.take() {
             active.cancel.cancel();
-            let _ = active.join.await;
+            crate::logging::warn_on_err(active.join.await, "wait for the discovery run to stop");
         }
         let mut peers = self.discovered_peers.lock().await;
         for id in peers.keys() {
-            let _ = self
-                .handle
-                .emit("lan_peer_lost", serde_json::json!({"id": id}));
+            events::peer_lost(&self.handle, id);
         }
         peers.clear();
     }
 
-    pub async fn send_text(
+    pub(crate) async fn send_text(
         &self,
         peer_id: &str,
         peer_ip_hint: Option<&str>,
         text: &str,
         meta: UnitMeta,
-    ) -> Result<SendStatus, String> {
+    ) -> Result<SendStatus, AppError> {
         // Before any connection: an over-long text fails here with a message
         // the user can act on, not mid-send as a framing error.
         transfer::ensure_sendable_text(text, &meta)?;
@@ -517,13 +481,13 @@ impl LanService {
         .await
     }
 
-    pub async fn send_files(
+    pub(crate) async fn send_files(
         &self,
         peer_id: &str,
         peer_ip_hint: Option<&str>,
         paths: &[String],
         meta: UnitMeta,
-    ) -> Result<SendStatus, String> {
+    ) -> Result<SendStatus, AppError> {
         peer_uuid_bytes(peer_id)?;
         // Until this send ends, `cleanup_send_cache` must not delete the
         // Android staging directories it reads from.
@@ -547,23 +511,19 @@ impl LanService {
         )
         .await;
         if let Err(error) = &result {
-            sink.emit(serde_json::json!({
-                "direction": "send",
-                "phase": "error",
-                "error": error,
-            }));
+            sink.emit(TransferProgress::send_failed(&error.to_string()));
         }
         result
     }
 
     /// Send an edit/delete/react event. Returns `Unsupported` without sending
     /// anything when the peer does not advertise `chat2`.
-    pub async fn send_chat_event(
+    pub(crate) async fn send_chat_event(
         &self,
         peer_id: &str,
         peer_ip_hint: Option<&str>,
         event: ChatEvent,
-    ) -> Result<SendStatus, String> {
+    ) -> Result<SendStatus, AppError> {
         transfer::ensure_sendable_chat(&event)?;
         // No message id to cancel by and no progress to watch: the whole
         // event is bounded instead, and ends when the app quits.
@@ -578,20 +538,20 @@ impl LanService {
         transfer::with_cancel(Some(&self.shutdown), async {
             tokio::time::timeout(CHAT_EVENT_DEADLINE, send)
                 .await
-                .map_err(|_| "Timed out sending the chat event".to_string())?
+                .map_err(|_| AppError::timeout("Timed out sending the chat event"))?
         })
         .await
     }
 
     /// Cancel an in-flight send started with this message id.
-    pub fn cancel_transfer(&self, message_id: &str) -> bool {
+    pub(crate) fn cancel_transfer(&self, message_id: &str) -> bool {
         self.transfers.cancel(message_id)
     }
 
     /// Known capabilities, or one identity probe (cached) for peers found only
     /// by a UUID handshake, e.g. the /24 healer scan or an inbound session.
-    async fn peer_caps(&self, peer_id: &str, hint: Option<&str>) -> Result<Vec<String>, String> {
-        let expected = normalize_uuid(peer_id).ok_or("Invalid peer UUID")?;
+    async fn peer_caps(&self, peer_id: &str, hint: Option<&str>) -> Result<Vec<String>, AppError> {
+        let expected = normalize_uuid(peer_id).ok_or_else(invalid_peer_uuid)?;
         if let Some(caps) = self
             .discovered_peers
             .lock()
@@ -615,13 +575,11 @@ impl LanService {
             let mut peers = self.discovered_peers.lock().await;
             if let Some(peer) = peers.get_mut(&expected) {
                 peer.set_caps(info.caps.clone());
-                let _ = self.handle.emit("lan_peer_discovered", peer.clone());
+                events::peer_discovered(&self.handle, peer);
             }
             return Ok(info.caps);
         }
-        Err(format!(
-            "Peer {peer_id} is offline or unreachable on LAN and Tailscale"
-        ))
+        Err(AppError::peer_unreachable(peer_id))
     }
 
     /// A verified connection to the peer, found within `RESOLVE_PEER_DEADLINE`.
@@ -629,16 +587,14 @@ impl LanService {
         &self,
         peer_id: &str,
         hint: Option<&str>,
-    ) -> Result<Arc<transfer::Connection>, String> {
-        let expected = normalize_uuid(peer_id).ok_or("Invalid peer UUID")?;
+    ) -> Result<Arc<transfer::Connection>, AppError> {
+        let expected = normalize_uuid(peer_id).ok_or_else(invalid_peer_uuid)?;
         let connecting = self.connect_to_available_peer(peer_id, &expected, hint);
         let Ok(connection) = tokio::time::timeout(RESOLVE_PEER_DEADLINE, connecting).await else {
             // Out of time, most likely in the sweep: do not start another one
             // for this peer straight away.
             self.sweeps.record_failure(&expected, Instant::now());
-            return Err(format!(
-                "Peer {peer_id} is offline or unreachable on LAN and Tailscale"
-            ));
+            return Err(AppError::peer_unreachable(peer_id));
         };
         let connection = connection?;
         // A peer that advertises `ack` always answers; for it a missing
@@ -661,7 +617,7 @@ impl LanService {
         peer_id: &str,
         expected: &str,
         hint: Option<&str>,
-    ) -> Result<Arc<transfer::Connection>, String> {
+    ) -> Result<Arc<transfer::Connection>, AppError> {
         let expected = expected.to_string();
         let expected_uuid = peer_uuid_bytes(&expected)?;
         let ips = self.resolve_peer_ips(&expected, hint).await;
@@ -678,54 +634,45 @@ impl LanService {
                 peer.forget_route_before(&ip, checked_at);
                 if peer.ip.is_empty() {
                     peers.remove(&expected);
-                    let _ = self
-                        .handle
-                        .emit("lan_peer_lost", serde_json::json!({"id":expected}));
+                    events::peer_lost(&self.handle, &expected);
                 } else {
-                    let _ = self.handle.emit("lan_peer_discovered", peer.clone());
+                    events::peer_discovered(&self.handle, peer);
                 }
             }
         }
-        let ip = self.find_peer_on_lan(&expected).await.ok_or_else(|| {
-            format!("Peer {peer_id} is offline or unreachable on LAN and Tailscale")
-        })?;
+        let ip = self
+            .find_peer_on_lan(&expected)
+            .await
+            .ok_or_else(|| AppError::peer_unreachable(peer_id))?;
         transfer::connect_to_peer(&ip, &self.identity.id_bytes(), &expected_uuid).await
     }
 
-    pub async fn set_peer_folder(&self, peer_id: &str, folder: &str) {
-        let normalized = normalize_uuid(peer_id).unwrap_or_else(|| peer_id.trim().to_string());
-        let mut folders = self.peer_folders.lock().await;
-        if folder.is_empty() {
-            folders.remove(peer_id);
-            folders.remove(&normalized);
-        } else {
-            folders.insert(normalized, folder.to_string());
-        }
-        drop(folders);
-        self.persist_folder_settings().await;
+    pub(crate) async fn set_peer_folder(&self, peer_id: &str, folder: &str) {
+        self.settings
+            .update(|settings| settings.set_peer_folder(peer_id, folder))
+            .await;
     }
 
-    pub async fn set_default_folder(&self, folder: &str) {
-        *self.default_out_folder.lock().await = folder.to_string();
-        self.persist_folder_settings().await;
+    pub(crate) async fn set_default_folder(&self, folder: &str) {
+        self.settings
+            .update(|settings| settings.default_out_folder = folder.to_string())
+            .await;
     }
 
-    pub async fn set_sort_by_date(&self, enabled: bool) {
-        *self.sort_by_date.lock().await = enabled;
-        self.persist_folder_settings().await;
+    pub(crate) async fn set_sort_by_date(&self, enabled: bool) {
+        self.settings
+            .update(|settings| settings.sort_by_date = enabled)
+            .await;
     }
 
-    pub async fn get_folder_settings(&self) -> (String, HashMap<String, String>, bool) {
-        let default_out_folder = self.default_out_folder.lock().await.clone();
-        let peer_folders = self.peer_folders.lock().await.clone();
-        let sort_by_date = *self.sort_by_date.lock().await;
-        (default_out_folder, peer_folders, sort_by_date)
+    pub(crate) async fn receive_settings(&self) -> ReceiveSettings {
+        self.settings.snapshot().await
     }
 
     /// Apply a sanitized, size-capped alias, persist it, and notify the
     /// running discovery loop so it re-registers mDNS with the new name.
     /// Returns the alias that was actually applied.
-    pub async fn set_alias(&self, new_alias: &str) -> String {
+    pub(crate) async fn set_alias(&self, new_alias: &str) -> String {
         let sanitized = identity::sanitize_alias(new_alias);
         if sanitized.is_empty() {
             return self.alias_tx.borrow().clone();
@@ -733,15 +680,21 @@ impl LanService {
         let alias_file = self.data_dir.join("device_alias.txt");
         let contents = sanitized.clone();
         // File I/O (with an fsync) belongs on the blocking pool.
-        let _ = tokio::task::spawn_blocking(move || {
+        let saved = tokio::task::spawn_blocking(move || {
             crate::path_utils::write_atomic(&alias_file, contents.as_bytes())
         })
         .await;
+        // The alias applies to this session either way.
+        match saved {
+            Ok(Ok(())) => {}
+            Ok(Err(error)) => tracing::error!(%error, "the device alias was not saved"),
+            Err(error) => tracing::error!(%error, "saving the device alias did not finish"),
+        }
         self.alias_tx.send_replace(sanitized.clone());
         sanitized
     }
 
-    pub async fn get_identity(&self) -> DeviceIdentity {
+    pub(crate) async fn get_identity(&self) -> DeviceIdentity {
         let mut identity = self.identity.clone();
         identity.alias = self.alias_tx.borrow().clone();
         identity
@@ -779,7 +732,7 @@ impl LanService {
         }
         if let Some(peer) = peers.get_mut(&normalized) {
             peer.observe_route(ip);
-            let _ = self.handle.emit("lan_peer_discovered", peer.clone());
+            events::peer_discovered(&self.handle, peer);
         }
     }
 
@@ -801,12 +754,16 @@ impl LanService {
         let [a, b, c, _] = local_ip.octets();
         let mut probes = JoinSet::new();
 
-        let _ = self.handle.emit(
-            "lan_log",
-            serde_json::json!({
-                "level": "info",
-                "text": format!("Scanning {}.{}.{}.0/24 for {}", a, b, c, target_label.as_str()),
-            }),
+        events::lan_log(
+            &self.handle,
+            LogLevel::Info,
+            &format!(
+                "Scanning {}.{}.{}.0/24 for {}",
+                a,
+                b,
+                c,
+                target_label.as_str()
+            ),
         );
 
         loop {
@@ -833,12 +790,10 @@ impl LanService {
             if found_id == target_id {
                 self.sweeps.clear(&target_id);
                 self.remember_peer_ip(&target_id, &ip).await;
-                let _ = self.handle.emit(
-                    "lan_log",
-                    serde_json::json!({
-                        "level": "success",
-                        "text": format!("Recovered peer {} at {}", target_label.as_str(), ip),
-                    }),
+                events::lan_log(
+                    &self.handle,
+                    LogLevel::Success,
+                    &format!("Recovered peer {} at {}", target_label.as_str(), ip),
                 );
                 return Some(ip);
             }
@@ -846,18 +801,6 @@ impl LanService {
 
         self.sweeps.record_failure(&target_id, Instant::now());
         None
-    }
-
-    async fn persist_folder_settings(&self) {
-        let default_out_folder = self.default_out_folder.lock().await.clone();
-        let peer_folders = self.peer_folders.lock().await.clone();
-        let sort_by_date = *self.sort_by_date.lock().await;
-        let data_dir = self.data_dir.clone();
-        // File I/O (with an fsync) belongs on the blocking pool.
-        let _ = tokio::task::spawn_blocking(move || {
-            save_folder_settings(&data_dir, &default_out_folder, &peer_folders, sort_by_date);
-        })
-        .await;
     }
 }
 
@@ -882,26 +825,14 @@ async fn source_directories(paths: &[String]) -> Vec<PathBuf> {
     directories
 }
 
-pub struct LanState {
-    pub service: LanService,
-}
-
-impl LanState {
-    pub fn new(handle: AppHandle, identity: DeviceIdentity, data_dir: PathBuf) -> Self {
-        Self {
-            service: LanService::new(handle, identity, data_dir),
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::{
-        PersistedFolderSettings, SWEEP_MEMORY_LIMIT, SWEEP_NEGATIVE_TTL, StagedSends, SweepMemory,
-        TransferRegistry, load_folder_settings, receive_roots, save_folder_settings,
-        send_route_candidates,
+        SWEEP_MEMORY_LIMIT, SWEEP_NEGATIVE_TTL, StagedSends, SweepMemory, TransferRegistry,
+        receive_roots, send_route_candidates,
     };
     use crate::lan::discovery::DiscoveredPeer;
+    use crate::settings::ReceiveSettings;
     use std::collections::HashMap;
     use std::path::PathBuf;
     use std::time::{Duration, Instant};
@@ -1009,7 +940,7 @@ mod tests {
     #[test]
     fn every_configured_receive_folder_is_swept_for_part_files() {
         let data_dir = std::env::temp_dir().join("landrop-roots-test");
-        let settings = PersistedFolderSettings {
+        let settings = ReceiveSettings {
             default_out_folder: "D:\\Inbox".into(),
             peer_folders: HashMap::from([
                 ("peer-a".to_string(), "E:\\FromA".to_string()),
@@ -1027,7 +958,7 @@ mod tests {
         assert!(roots.contains(&PathBuf::from("E:\\FromA")));
         // Nothing configured: the platform default only.
         assert_eq!(
-            receive_roots(&PersistedFolderSettings::default(), &data_dir).len(),
+            receive_roots(&ReceiveSettings::default(), &data_dir).len(),
             1
         );
     }
@@ -1048,24 +979,5 @@ mod tests {
         assert!(retry.token.is_cancelled());
         drop(retry);
         assert!(registry.lock().is_empty());
-    }
-
-    #[test]
-    fn folder_settings_round_trip() {
-        let temp_dir = std::env::temp_dir().join(format!("landrop-test-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&temp_dir).expect("create temp dir");
-
-        let mut peer_folders = HashMap::new();
-        peer_folders.insert("peer-a".to_string(), "C:\\Transfers\\PeerA".to_string());
-        peer_folders.insert("peer-b".to_string(), "D:\\Inbox\\PeerB".to_string());
-
-        save_folder_settings(&temp_dir, "C:\\Transfers", &peer_folders, true);
-        let loaded = load_folder_settings(&temp_dir);
-
-        assert_eq!(loaded.default_out_folder, "C:\\Transfers");
-        assert_eq!(loaded.peer_folders, peer_folders);
-        assert!(loaded.sort_by_date);
-
-        let _ = std::fs::remove_dir_all(temp_dir);
     }
 }

@@ -1,20 +1,19 @@
 use mdns_sd::{ScopedIp, ServiceDaemon, ServiceEvent, ServiceInfo};
-use serde::Serialize;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::net::{IpAddr, Ipv4Addr, SocketAddrV4};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
+use tauri::AppHandle;
 #[cfg(target_os = "android")]
 use tauri::Manager;
-use tauri::{AppHandle, Emitter};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{Mutex, Notify};
 use tokio::task::JoinSet;
 use tokio::time;
 use tokio_util::sync::CancellationToken;
 
-use super::identity::{DeviceIdentity, normalize_uuid, sanitize_alias};
+use super::identity::{DeviceIdentity, normalize_uuid, sanitize_alias, short_id};
 use super::protocol::{ChatEvent, Message};
 use super::protocol::{LOCAL_CAPS, MDNS_SERVICE_TYPE, TCP_PORT, local_caps, parse_caps};
 use super::tailscale;
@@ -22,6 +21,9 @@ use super::transfer::{
     Connection, ProgressSink, ReceiveProgress, ReceivedFiles, ack_committed_unit, expect_unit_end,
     nack_reason, probe_peer_id, send_ack,
 };
+use crate::error::AppError;
+use crate::events::{self, LogLevel, TailscaleState, TransferPhase};
+use crate::settings::ReceiveSettingsStore;
 
 /// Inbound sessions that carry a unit (text, chat event, file batch).
 const MAX_TRANSFER_SESSIONS: usize = 32;
@@ -44,8 +46,8 @@ const MAX_INBOUND_ONLY_PEERS: usize = 64;
 
 /// Binding the listener: a previous instance (update restart) may hold the
 /// port for a few seconds.
-pub const BIND_ATTEMPTS: u32 = 5;
-pub const BIND_RETRY_DELAY: Duration = Duration::from_millis(800);
+pub(crate) const BIND_ATTEMPTS: u32 = 5;
+pub(crate) const BIND_RETRY_DELAY: Duration = Duration::from_millis(800);
 
 /// How often the local LAN address is compared with the one mDNS announces.
 const LOCAL_ADDRESS_POLL_INTERVAL: Duration = Duration::from_secs(5);
@@ -106,7 +108,7 @@ struct LimiterState {
 /// run of the process, so a refresh cannot reset the counts while sessions of
 /// the previous run are still receiving.
 #[derive(Default)]
-pub struct SessionLimiter {
+pub(crate) struct SessionLimiter {
     state: std::sync::Mutex<LimiterState>,
     idle: Notify,
 }
@@ -151,7 +153,7 @@ impl SessionLimiter {
 
     /// Resolves once no session task is running any more.
     #[cfg(desktop)]
-    pub async fn wait_idle(&self) {
+    pub(crate) async fn wait_idle(&self) {
         loop {
             let idle = self.idle.notified();
             if self.lock().tasks == 0 {
@@ -197,44 +199,47 @@ impl Drop for SessionTask {
 /// Bind the transfer listener, retrying while an earlier instance releases
 /// the port. The error is returned to whoever started the service: a device
 /// that cannot listen must not look healthy.
-pub async fn bind_listener(
+pub(crate) async fn bind_listener(
     address: SocketAddrV4,
     attempts: u32,
     retry_delay: Duration,
-    mut log: impl FnMut(&str, &str),
-) -> Result<TcpListener, String> {
+    mut log: impl FnMut(LogLevel, &str),
+) -> Result<TcpListener, AppError> {
     let mut attempt = 1;
     loop {
         match TcpListener::bind(address).await {
             Ok(listener) => {
                 log(
-                    "success",
+                    LogLevel::Success,
                     &format!("TCP listener on port {}", address.port()),
                 );
                 return Ok(listener);
             }
             Err(error) if attempt < attempts => {
                 log(
-                    "warn",
+                    LogLevel::Warn,
                     &format!("TCP bind retry {attempt}/{attempts}: {error}"),
                 );
                 attempt += 1;
                 time::sleep(retry_delay).await;
             }
             Err(error) => {
-                let message = format!(
-                    "Cannot listen on TCP port {} after {attempts} attempts: {error}",
-                    address.port()
+                let error = AppError::io(
+                    format!(
+                        "Cannot listen on TCP port {} after {attempts} attempts",
+                        address.port()
+                    ),
+                    error,
                 );
-                log("error", &message);
-                return Err(message);
+                log(LogLevel::Error, &error.to_string());
+                return Err(error);
             }
         }
     }
 }
 
 fn service_instance_name(my_id: &str) -> String {
-    format!("LanDrop-{}", &my_id[..8])
+    format!("LanDrop-{}", short_id(my_id))
 }
 
 fn service_fullname(my_id: &str) -> String {
@@ -257,7 +262,7 @@ fn register_landrop_service(
         ("dtype", device_type),
         ("caps", caps.as_str()),
     ];
-    let host_name = format!("landrop-{}.local.", &my_id[..8]);
+    let host_name = format!("landrop-{}.local.", short_id(my_id));
     let instance_name = service_instance_name(my_id);
 
     match ServiceInfo::new(
@@ -266,40 +271,28 @@ fn register_landrop_service(
         &host_name,
         local_ip.to_string(),
         TCP_PORT,
-        &properties[..],
+        properties.as_slice(),
     ) {
         Ok(service) => match mdns.register(service) {
-            Ok(_) => emit_log(
+            Ok(_) => events::lan_log(
                 handle,
-                "success",
+                LogLevel::Success,
                 &format!("Registered as \"{}\" on {}:{}", alias, local_ip, TCP_PORT),
             ),
-            Err(e) => emit_log(
+            Err(e) => events::lan_log(
                 handle,
-                "error",
+                LogLevel::Error,
                 &format!("Failed to register mDNS service: {}", e),
             ),
         },
         Err(e) => {
-            emit_log(
+            events::lan_log(
                 handle,
-                "error",
+                LogLevel::Error,
                 &format!("Failed to create mDNS service info: {}", e),
             );
         }
     }
-}
-
-/// Emit a log event to the frontend debug panel
-pub(super) fn emit_log(handle: &AppHandle, level: &str, text: &str) {
-    let _ = handle.emit(
-        "lan_log",
-        serde_json::json!({
-            "level": level,
-            "text": text,
-        }),
-    );
-    eprintln!("[LAN {}] {}", level, text);
 }
 
 #[cfg(target_os = "android")]
@@ -314,15 +307,18 @@ fn emit_android_receive_notification(handle: &AppHandle, title: &str, body: &str
         return;
     }
 
-    let _ = handle
-        .notification()
-        .builder()
-        .channel_id("landrop-incoming-v2")
-        .title(title)
-        .body(body)
-        .group("landrop")
-        .auto_cancel()
-        .show();
+    crate::logging::warn_on_err(
+        handle
+            .notification()
+            .builder()
+            .channel_id("landrop-incoming-v2")
+            .title(title)
+            .body(body)
+            .group("landrop")
+            .auto_cancel()
+            .show(),
+        "show the Android receive notification",
+    );
 }
 
 #[cfg(not(target_os = "android"))]
@@ -422,7 +418,7 @@ fn peer_address_score(local_ip: Ipv4Addr, peer_ip: Ipv4Addr) -> i32 {
 }
 
 /// Get the local LAN IPv4 address, preferring physical private LAN adapters over VPN/VM adapters.
-pub fn get_local_ipv4() -> Option<Ipv4Addr> {
+pub(crate) fn get_local_ipv4() -> Option<Ipv4Addr> {
     let interfaces = local_ip_address::list_afinet_netifas().unwrap_or_default();
 
     interfaces
@@ -467,7 +463,7 @@ fn choose_peer_ipv4<'a>(
         .map(|(ip, _)| ip)
 }
 
-pub fn is_current_lan_peer_ip(peer_ip: &str) -> bool {
+pub(crate) fn is_current_lan_peer_ip(peer_ip: &str) -> bool {
     match (get_local_ipv4(), peer_ip.parse::<Ipv4Addr>()) {
         (Some(local_ip), Ok(peer_ip)) => is_same_lan_ipv4(local_ip, peer_ip),
         _ => false,
@@ -493,43 +489,39 @@ pub(super) fn same_lan_probe_ips(local_ip: Ipv4Addr) -> Vec<Ipv4Addr> {
         .collect()
 }
 
-#[derive(Clone, Debug, Serialize)]
-pub struct DiscoveredPeer {
-    pub id: String,
-    pub alias: String,
-    pub device_type: String,
-    pub ip: String,
-    pub port: u16,
-    pub network: String,
-    pub lan_ip: Option<String>,
-    pub tailscale_ip: Option<String>,
+/// A device this one can reach, with every route to it. The frontend sees it
+/// as `events::PeerDiscovered`.
+#[derive(Clone, Debug)]
+pub(crate) struct DiscoveredPeer {
+    pub(crate) id: String,
+    pub(crate) alias: String,
+    pub(crate) device_type: String,
+    pub(crate) ip: String,
+    pub(crate) port: u16,
+    pub(crate) network: String,
+    pub(crate) lan_ip: Option<String>,
+    pub(crate) tailscale_ip: Option<String>,
     /// Protocol capabilities (`ack`, `chat2`). Empty for 1.8.x peers and for
     /// peers whose capabilities are not known yet (see `caps_known`).
-    pub caps: Vec<String>,
+    pub(crate) caps: Vec<String>,
     /// False for peers found only by a UUID handshake (healer scan, inbound
     /// session); an identity probe fills `caps` on first need.
-    #[serde(skip)]
     caps_known: bool,
-    #[serde(skip)]
     lan_seen: Option<Instant>,
-    #[serde(skip)]
     tailscale_seen: Option<Instant>,
     /// LAN address seen only as the source of an inbound session that claimed
     /// this id. Nothing verified it, so it is tried after every discovery
     /// route and never replaces one.
-    #[serde(skip)]
     inbound_ip: Option<String>,
     /// Last inbound session from this peer.
-    #[serde(skip)]
     inbound_seen: Option<Instant>,
     /// True until a discovery path (verified mDNS record, LAN scan, tailnet
     /// probe, or a successful outgoing connection) has confirmed this peer.
-    #[serde(skip)]
     inbound_only: bool,
 }
 
 impl DiscoveredPeer {
-    pub fn new(id: String, alias: String, device_type: String, ip: String) -> Self {
+    pub(crate) fn new(id: String, alias: String, device_type: String, ip: String) -> Self {
         let mut peer = Self {
             id,
             alias,
@@ -553,7 +545,7 @@ impl DiscoveredPeer {
 
     /// A peer first seen as the sender of an inbound session.
     fn from_inbound(id: String, ip: &str) -> Self {
-        let alias = format!("Device-{}", id.get(..8).unwrap_or(&id));
+        let alias = format!("Device-{}", short_id(&id));
         let mut peer = Self {
             id,
             alias,
@@ -576,19 +568,19 @@ impl DiscoveredPeer {
     }
 
     /// Capabilities learned from mDNS TXT or an identity response.
-    pub fn set_caps(&mut self, caps: Vec<String>) {
+    pub(crate) fn set_caps(&mut self, caps: Vec<String>) {
         self.caps = caps;
         self.caps_known = true;
     }
 
     /// `None` until capabilities have been learned from TXT or identity.
-    pub fn known_caps(&self) -> Option<&[String]> {
+    pub(crate) fn known_caps(&self) -> Option<&[String]> {
         self.caps_known.then_some(self.caps.as_slice())
     }
 
     /// A route learned from discovery: a verified mDNS record, a LAN scan or
     /// tailnet probe, or a successful outgoing connection.
-    pub fn observe_route(&mut self, ip: &str) {
+    pub(crate) fn observe_route(&mut self, ip: &str) {
         if ip.parse().is_ok_and(tailscale::is_tailscale_ipv4) {
             self.tailscale_ip = Some(ip.to_string());
             self.tailscale_seen = Some(Instant::now());
@@ -608,7 +600,7 @@ impl DiscoveredPeer {
     /// a fallback: it never displaces or outranks a discovery route. Tailnet
     /// sources are recorded as before; their admission already tied the
     /// address to the tailnet.
-    pub fn observe_inbound(&mut self, ip: &str) {
+    pub(crate) fn observe_inbound(&mut self, ip: &str) {
         self.inbound_seen = Some(Instant::now());
         if ip.parse().is_ok_and(tailscale::is_tailscale_ipv4) {
             self.tailscale_ip = Some(ip.to_string());
@@ -620,7 +612,7 @@ impl DiscoveredPeer {
     }
 
     /// The unverified fallback route, if any.
-    pub fn inbound_route(&self) -> Option<&str> {
+    pub(crate) fn inbound_route(&self) -> Option<&str> {
         self.inbound_ip.as_deref()
     }
 
@@ -640,7 +632,7 @@ impl DiscoveredPeer {
     }
 
     /// Routes learned from discovery, best first.
-    pub fn route_ips(&self) -> Vec<String> {
+    pub(crate) fn route_ips(&self) -> Vec<String> {
         self.lan_ip
             .iter()
             .chain(self.tailscale_ip.iter())
@@ -655,7 +647,7 @@ impl DiscoveredPeer {
         ips
     }
 
-    pub fn forget_route_before(&mut self, ip: &str, checked_at: Instant) {
+    pub(crate) fn forget_route_before(&mut self, ip: &str, checked_at: Instant) {
         if self.inbound_ip.as_deref() == Some(ip)
             && self.inbound_seen.is_none_or(|seen| seen <= checked_at)
         {
@@ -694,7 +686,7 @@ impl DiscoveredPeer {
 /// Record the sender of an inbound session. Returns the peer as it now stands
 /// and the ids dropped to keep peers known only from inbound sessions within
 /// `MAX_INBOUND_ONLY_PEERS` (least recently heard from first).
-pub(super) fn register_inbound_peer(
+pub(crate) fn register_inbound_peer(
     peers: &mut HashMap<String, DiscoveredPeer>,
     sender_id: &str,
     sender_ip: &str,
@@ -721,33 +713,12 @@ pub(super) fn register_inbound_peer(
     (peer.clone(), evicted)
 }
 
-/// Payload of `lan_files_received`. `files` and `file_details` hold at most
-/// `MAX_EVENT_FILES` entries; `file_count` is the number of files written.
-fn files_received_payload(sender_id: &str, received: &ReceivedFiles) -> serde_json::Value {
-    let names: Vec<&str> = received
-        .listed()
-        .iter()
-        .map(|(name, _, _)| name.as_str())
-        .collect();
-    let details: Vec<serde_json::Value> = received
-        .listed()
-        .iter()
-        .map(|(name, path, size)| serde_json::json!({"name": name, "path": path, "size": size}))
-        .collect();
-    serde_json::json!({
-        "peer_id": sender_id,
-        "files": names,
-        "file_details": details,
-        "file_count": received.total(),
-    })
-}
-
 /// Name shown for a peer found through mDNS. TXT values come from the
 /// network: sanitize them exactly like an identity-probe alias.
 fn mdns_peer_alias(raw: &str, peer_id: &str) -> String {
     let alias = sanitize_alias(raw);
     if alias.is_empty() {
-        format!("Device-{}", peer_id.get(..8).unwrap_or(peer_id))
+        format!("Device-{}", short_id(peer_id))
     } else {
         alias
     }
@@ -799,16 +770,9 @@ impl VerifyQueue {
     }
 }
 
-#[derive(Clone)]
-pub struct ReceiveRoutingState {
-    pub peer_folders: Arc<Mutex<HashMap<String, String>>>,
-    pub default_out_folder: Arc<Mutex<String>>,
-    pub sort_by_date: Arc<Mutex<bool>>,
-}
-
 struct IncomingSessionContext<'a> {
     handle: &'a AppHandle,
-    receive_routing: &'a ReceiveRoutingState,
+    settings: &'a ReceiveSettingsStore,
     discovered_peers: &'a Mutex<HashMap<String, DiscoveredPeer>>,
     sessions: &'a Arc<SessionLimiter>,
     #[cfg(not(target_os = "windows"))]
@@ -820,15 +784,15 @@ struct IncomingSessionContext<'a> {
 }
 
 /// What `LanService::start` hands a discovery run for accepting sessions.
-pub struct InboundGate {
+pub(crate) struct InboundGate {
     /// Already bound: `start` reports a bind failure to its caller.
-    pub listener: TcpListener,
-    pub sessions: Arc<SessionLimiter>,
+    pub(crate) listener: TcpListener,
+    pub(crate) sessions: Arc<SessionLimiter>,
     /// Cancelled when the app quits. Every session is dropped, which removes
     /// its part file and closes its connection.
-    pub shutdown: CancellationToken,
+    pub(crate) shutdown: CancellationToken,
     /// True while a listener is bound; `get_status` reports it.
-    pub listening: Arc<AtomicBool>,
+    pub(crate) listening: Arc<AtomicBool>,
 }
 
 /// A running mDNS daemon with this device registered (when it has a LAN
@@ -844,8 +808,9 @@ fn start_mdns(
     alias: &str,
     device_type: &str,
     local_ip: Ipv4Addr,
-) -> Result<MdnsSession, String> {
-    let daemon = ServiceDaemon::new().map_err(|e| format!("Failed to create mDNS daemon: {e}"))?;
+) -> Result<MdnsSession, AppError> {
+    let daemon = ServiceDaemon::new()
+        .map_err(|e| AppError::platform(format!("Failed to create mDNS daemon: {e}")))?;
     if !local_ip.is_unspecified() {
         register_landrop_service(handle, &daemon, my_id, alias, device_type, local_ip);
     }
@@ -855,8 +820,8 @@ fn start_mdns(
             browse: Some(browse),
         }),
         Err(e) => {
-            let _ = daemon.shutdown();
-            Err(format!("Failed to browse mDNS: {e}"))
+            crate::logging::debug_on_err(daemon.shutdown(), "shut down the mDNS daemon");
+            Err(AppError::platform(format!("Failed to browse mDNS: {e}")))
         }
     }
 }
@@ -872,9 +837,9 @@ fn reregister_service(
     reason: &str,
 ) {
     if let Err(e) = daemon.unregister(&service_fullname(my_id)) {
-        emit_log(
+        events::lan_log(
             handle,
-            "warn",
+            LogLevel::Warn,
             &format!("mDNS unregister before {reason} failed: {e}"),
         );
     }
@@ -910,9 +875,9 @@ fn mdns_candidate(
     let raw_peer_id = props.get_property_val_str("id").unwrap_or_default();
     let Some(peer_id) = normalize_uuid(raw_peer_id) else {
         if !raw_peer_id.is_empty() {
-            emit_log(
+            events::lan_log(
                 handle,
-                "warn",
+                LogLevel::Warn,
                 &format!("Ignoring peer with invalid UUID: {raw_peer_id}"),
             );
         }
@@ -934,12 +899,12 @@ fn mdns_candidate(
     let caps = parse_caps(props.get_property_val_str("caps").unwrap_or_default());
 
     let Some(ip) = choose_peer_ipv4(info.get_addresses().iter(), local_ip) else {
-        emit_log(
+        events::lan_log(
             handle,
-            "warn",
+            LogLevel::Warn,
             &format!(
                 "Ignoring peer {} with no usable LAN IPv4 address",
-                &peer_id[..8]
+                short_id(&peer_id)
             ),
         );
         return None;
@@ -955,12 +920,12 @@ fn mdns_candidate(
         })
         .collect();
     if advertised_ipv4s.len() > 1 {
-        emit_log(
+        events::lan_log(
             handle,
-            "info",
+            LogLevel::Info,
             &format!(
                 "Peer {} advertised IPs {}; using {}",
-                &peer_id[..8],
+                short_id(&peer_id),
                 advertised_ipv4s.join(", "),
                 ip
             ),
@@ -1000,7 +965,7 @@ async fn publish_mdns_peer(
     let peer = peer.clone();
     drop(peers);
 
-    let _ = handle.emit("lan_peer_discovered", &peer);
+    events::peer_discovered(handle, &peer);
 }
 
 struct MdnsContext {
@@ -1057,8 +1022,9 @@ async fn run_mdns(context: MdnsContext, mut local_ip: Ipv4Addr) -> Option<Servic
             && let Some(candidate) = candidates.pop()
         {
             verifying.spawn(async move {
-                let verified = probe_peer_id(&candidate.ip, &my_uuid).await.as_deref()
-                    == Ok(candidate.id.as_str());
+                let verified = probe_peer_id(&candidate.ip, &my_uuid)
+                    .await
+                    .is_ok_and(|found| found == candidate.id);
                 verified.then_some(candidate)
             });
         }
@@ -1095,9 +1061,9 @@ async fn run_mdns(context: MdnsContext, mut local_ip: Ipv4Addr) -> Option<Servic
                 let Some(next) = local_address_change(local_ip, observed) else {
                     continue;
                 };
-                emit_log(
+                events::lan_log(
                     &handle,
-                    "info",
+                    LogLevel::Info,
                     &format!("Local IP changed: {local_ip} -> {next}"),
                 );
                 local_ip = next;
@@ -1117,9 +1083,9 @@ async fn run_mdns(context: MdnsContext, mut local_ip: Ipv4Addr) -> Option<Servic
                     match active.daemon.browse(MDNS_SERVICE_TYPE) {
                         Ok(browse) => active.browse = Some(browse),
                         Err(e) => {
-                            emit_log(
+                            events::lan_log(
                                 &handle,
-                                "warn",
+                                LogLevel::Warn,
                                 &format!("mDNS browse after address change failed: {e}"),
                             );
                             active.browse = None;
@@ -1150,7 +1116,10 @@ async fn run_mdns(context: MdnsContext, mut local_ip: Ipv4Addr) -> Option<Servic
                             browse: Some(browse),
                         }),
                         Err(_) => {
-                            let _ = existing.daemon.shutdown();
+                            crate::logging::debug_on_err(
+                                existing.daemon.shutdown(),
+                                "shut down the mDNS daemon",
+                            );
                             start_mdns(&handle, &my_id, &alias, &device_type, local_ip)
                         }
                     },
@@ -1163,15 +1132,15 @@ async fn run_mdns(context: MdnsContext, mut local_ip: Ipv4Addr) -> Option<Servic
                         } else {
                             "mDNS discovery restarted"
                         };
-                        emit_log(&handle, "success", text);
+                        events::lan_log(&handle, LogLevel::Success, text);
                         session = Some(started);
                         start_at = None;
                         running_since = Some(time::Instant::now());
                     }
                     Err(error) => {
-                        emit_log(
+                        events::lan_log(
                             &handle,
-                            "error",
+                            LogLevel::Error,
                             &format!("{error}; retrying in {} s", recovery_delay.as_secs()),
                         );
                         // Linux-specific diagnostics: common causes are firewall blocking
@@ -1179,9 +1148,9 @@ async fn run_mdns(context: MdnsContext, mut local_ip: Ipv4Addr) -> Option<Servic
                         #[cfg(target_os = "linux")]
                         {
                             if first_start {
-                                emit_log(
+                                events::lan_log(
                                     &handle,
-                                    "warn",
+                                    LogLevel::Warn,
                                     "Linux mDNS troubleshooting: ensure UDP port 5353 is allowed \
                                      by your firewall (ufw/firewalld), and that NetworkManager \
                                      has connection.mdns=2 (or install avahi-daemon).",
@@ -1216,9 +1185,9 @@ async fn run_mdns(context: MdnsContext, mut local_ip: Ipv4Addr) -> Option<Servic
                         {
                             recovery_delay = MDNS_RECOVERY_DELAY;
                         }
-                        emit_log(
+                        events::lan_log(
                             &handle,
-                            "error",
+                            LogLevel::Error,
                             &format!(
                                 "mDNS browse stopped unexpectedly; restarting in {} s",
                                 recovery_delay.as_secs()
@@ -1239,12 +1208,12 @@ async fn run_mdns(context: MdnsContext, mut local_ip: Ipv4Addr) -> Option<Servic
 
 /// Run discovery: announce and browse over mDNS, accept TCP sessions on the
 /// listener `LanService::start` bound, heal by LAN scan, track tailnet peers.
-pub async fn run_discovery(
+pub(crate) async fn run_discovery(
     handle: AppHandle,
     cancel: CancellationToken,
     identity: DeviceIdentity,
     discovered_peers: Arc<Mutex<HashMap<String, DiscoveredPeer>>>,
-    receive_routing: ReceiveRoutingState,
+    settings: ReceiveSettingsStore,
     alias_rx: tokio::sync::watch::Receiver<String>,
     inbound: InboundGate,
 ) {
@@ -1257,7 +1226,7 @@ pub async fn run_discovery(
 
     // Get our local LAN IP
     let local_ip = get_local_ipv4().unwrap_or(Ipv4Addr::UNSPECIFIED);
-    emit_log(&handle, "info", &format!("Local IP: {}", local_ip));
+    events::lan_log(&handle, LogLevel::Info, &format!("Local IP: {}", local_ip));
 
     let my_id = identity.id.to_string();
     let tailnet_ips = Arc::new(Mutex::new(HashSet::new()));
@@ -1298,7 +1267,11 @@ pub async fn run_discovery(
             // Release the old socket first: binding the same port while it is still
             // held can never succeed.
             if consecutive_errors >= 5 {
-                emit_log(&handle_tcp, "warn", "TCP listener unhealthy — rebinding...");
+                events::lan_log(
+                    &handle_tcp,
+                    LogLevel::Warn,
+                    "TCP listener unhealthy — rebinding...",
+                );
                 listener = None;
                 listening.store(false, Ordering::Relaxed);
                 match TcpListener::bind(SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, TCP_PORT)).await {
@@ -1306,10 +1279,18 @@ pub async fn run_discovery(
                         listener = Some(new_listener);
                         listening.store(true, Ordering::Relaxed);
                         consecutive_errors = 0;
-                        emit_log(&handle_tcp, "success", "TCP listener rebound successfully");
+                        events::lan_log(
+                            &handle_tcp,
+                            LogLevel::Success,
+                            "TCP listener rebound successfully",
+                        );
                     }
                     Err(e) => {
-                        emit_log(&handle_tcp, "error", &format!("TCP rebind failed: {}", e));
+                        events::lan_log(
+                            &handle_tcp,
+                            LogLevel::Error,
+                            &format!("TCP rebind failed: {}", e),
+                        );
                         tokio::select! {
                             _ = cancel_tcp.cancelled() => break,
                             _ = time::sleep(Duration::from_secs(3)) => {}
@@ -1336,9 +1317,9 @@ pub async fn run_discovery(
                         if last_capacity_warning
                             .is_none_or(|at| at.elapsed() >= Duration::from_secs(5))
                         {
-                            emit_log(
+                            events::lan_log(
                                 &handle_tcp,
-                                "warn",
+                                LogLevel::Warn,
                                 &format!(
                                     "Incoming connection limit reached; refused {}",
                                     addr.ip()
@@ -1351,7 +1332,7 @@ pub async fn run_discovery(
                     };
                     let task = sessions.track_task();
                     let handle_session = handle_tcp.clone();
-                    let receive_routing = receive_routing.clone();
+                    let settings = settings.clone();
                     let peers_ref = peers_tcp.clone();
                     let sessions_ref = sessions.clone();
                     #[cfg(not(target_os = "windows"))]
@@ -1367,7 +1348,7 @@ pub async fn run_discovery(
                         let _task = task;
                         let context = IncomingSessionContext {
                             handle: &handle_session,
-                            receive_routing: &receive_routing,
+                            settings: &settings,
                             discovered_peers: &peers_ref,
                             sessions: &sessions_ref,
                             #[cfg(not(target_os = "windows"))]
@@ -1387,14 +1368,11 @@ pub async fn run_discovery(
                             outcome = session => outcome,
                         };
                         if let Err(e) = outcome {
-                            let _ = handle_session.emit(
-                                "lan_log",
-                                serde_json::json!({
-                                    "level": "error",
-                                    "text": format!("Incoming session error: {}", e),
-                                }),
+                            events::lan_log(
+                                &handle_session,
+                                LogLevel::Error,
+                                &format!("Incoming session error: {e}"),
                             );
-                            eprintln!("Incoming session error: {}", e);
                         }
                     });
                 }
@@ -1476,7 +1454,7 @@ pub async fn run_discovery(
                 let peer = peers.entry(peer_id.clone()).or_insert_with(|| {
                     DiscoveredPeer::new(
                         peer_id.clone(),
-                        format!("Device-{}", &peer_id[..8]),
+                        format!("Device-{}", short_id(&peer_id)),
                         "desktop".into(),
                         ip.clone(),
                     )
@@ -1506,13 +1484,13 @@ pub async fn run_discovery(
 
                 if changed || learned {
                     if changed {
-                        emit_log(
+                        events::lan_log(
                             &handle_scan,
-                            "info",
-                            &format!("LAN scan found {} at {}", &peer_id[..8], ip),
+                            LogLevel::Info,
+                            &format!("LAN scan found {} at {}", short_id(&peer_id), ip),
                         );
                     }
-                    let _ = handle_scan.emit("lan_peer_discovered", &peer);
+                    events::peer_discovered(&handle_scan, &peer);
                 }
             }
         }
@@ -1543,7 +1521,7 @@ pub async fn run_discovery(
 
     // Graceful shutdown — send mDNS goodbye
     if let Ok(Some(mdns)) = mdns {
-        let _ = mdns.shutdown();
+        crate::logging::debug_on_err(mdns.shutdown(), "shut down the mDNS daemon");
     }
 }
 
@@ -1582,17 +1560,14 @@ async fn run_tailnet_discovery(
         let (ips, state, message) = match result {
             Ok(ips) => (
                 ips,
-                "available",
+                TailscaleState::Available,
                 "Tailscale connected; discovering running LanDrop devices".to_string(),
             ),
-            Err(error) => (HashSet::new(), "unavailable", error),
+            Err(error) => (HashSet::new(), TailscaleState::Unavailable, error),
         };
         if message != last_status {
-            let _ = handle.emit(
-                "tailscale_status",
-                serde_json::json!({"state": state, "message": message}),
-            );
-            emit_log(&handle, "info", &message);
+            events::tailscale_status(&handle, state, &message);
+            events::lan_log(&handle, LogLevel::Info, &message);
             last_status = message;
         }
         *tailnet_ips.lock().await = ips.clone();
@@ -1603,10 +1578,10 @@ async fn run_tailnet_discovery(
                     return true;
                 }
                 if peer.ip.is_empty() {
-                    let _ = handle.emit("lan_peer_lost", serde_json::json!({"id": id}));
+                    events::peer_lost(&handle, id);
                     false
                 } else {
-                    let _ = handle.emit("lan_peer_discovered", peer.clone());
+                    events::peer_discovered(&handle, peer);
                     true
                 }
             });
@@ -1658,7 +1633,9 @@ async fn run_tailnet_discovery(
                     {
                         result
                     } else {
-                        Err("Tailscale route changed during discovery".into())
+                        Err(AppError::connection(
+                            "Tailscale route changed during discovery",
+                        ))
                     };
                     #[cfg(target_os = "windows")]
                     let generation = binding.map(|binding| binding.generation);
@@ -1732,7 +1709,7 @@ async fn run_tailnet_discovery(
             if let Ok(ip) = ip.parse() {
                 tailscale::mobile::remember(ip);
             }
-            let _ = handle.emit("lan_peer_discovered", peer);
+            events::peer_discovered(&handle, &peer);
         }
         if inventory_pending {
             continue;
@@ -1766,6 +1743,10 @@ async fn run_tailnet_discovery(
         }
     }
     inventory_cancel.cancel();
+    #[expect(
+        clippy::let_underscore_must_use,
+        reason = "the worker was cancelled above; how it ended changes nothing here"
+    )]
     let _ = inventory_worker.await;
     tailnet_ips.lock().await.clear();
     let empty = HashSet::new();
@@ -1774,17 +1755,14 @@ async fn run_tailnet_discovery(
             return true;
         }
         if peer.ip.is_empty() {
-            let _ = handle.emit("lan_peer_lost", serde_json::json!({"id": id}));
+            events::peer_lost(&handle, id);
             false
         } else {
-            let _ = handle.emit("lan_peer_discovered", peer.clone());
+            events::peer_discovered(&handle, peer);
             true
         }
     });
-    let _ = handle.emit(
-        "tailscale_status",
-        serde_json::json!({"state":"stopped", "message":"Discovery stopped"}),
-    );
+    events::tailscale_status(&handle, TailscaleState::Stopped, "Discovery stopped");
 }
 
 /// TCP-scan-only peers also expire, even if no mDNS goodbye ever arrives.
@@ -1846,9 +1824,9 @@ async fn monitor_routes(
             peer.forget_route_before(&ip, checked_at);
             if peer.ip.is_empty() {
                 peers.remove(&id);
-                let _ = handle.emit("lan_peer_lost", serde_json::json!({"id": id}));
+                events::peer_lost(&handle, &id);
             } else {
-                let _ = handle.emit("lan_peer_discovered", peer.clone());
+                events::peer_discovered(&handle, peer);
             }
         }
     }
@@ -1862,11 +1840,11 @@ async fn handle_incoming_session(
     my_uuid: &[u8; 16],
     context: &IncomingSessionContext<'_>,
     admission: SessionPermit,
-) -> Result<(), String> {
+) -> Result<(), AppError> {
     // Extract sender IP before moving stream into Connection
     let sender_addr = stream
         .peer_addr()
-        .map_err(|e| format!("Failed to read peer address: {}", e))?;
+        .map_err(|e| AppError::io("Failed to read peer address", e))?;
     let sender_ip = sender_addr.ip().to_string();
 
     #[cfg(target_os = "windows")]
@@ -1899,21 +1877,23 @@ async fn handle_incoming_session(
         _ => None,
     };
     if !is_current_lan_peer_ip(&sender_ip) && !allowed_tailnet {
-        return Err(format!(
+        return Err(AppError::connection(format!(
             "Rejected connection from {sender_ip}: outside the current LAN and connected tailnet"
-        ));
+        )));
     }
 
     let (conn, sender_id) = Connection::from_incoming(stream, my_uuid).await?;
     #[cfg(target_os = "windows")]
-    let check_tailnet_binding = || -> Result<(), String> {
+    let check_tailnet_binding = || -> Result<(), AppError> {
         if allowed_tailnet {
             let current = match sender_addr.ip() {
                 IpAddr::V4(ip) => super::windows_tailnet::binding_for(ip),
                 _ => None,
             };
             if incoming_binding.is_none() || incoming_binding != current {
-                return Err("Tailscale route changed during incoming session".into());
+                return Err(AppError::connection(
+                    "Tailscale route changed during incoming session",
+                ));
             }
         }
         Ok(())
@@ -1939,16 +1919,22 @@ async fn handle_incoming_session(
             // the friend's Tailscale route existed throughout our backoff.
             // Only a successful reverse listener probe can publish the peer.
             if allowed_tailnet && let IpAddr::V4(ip) = sender_addr.ip() {
+                #[expect(
+                    clippy::let_underscore_must_use,
+                    reason = "the hint channel is bounded and lossy by design"
+                )]
                 let _ = context.tailnet_hints.try_send(ip);
             }
             return Ok(());
         }
         Some(super::protocol::Message::Identity { .. }) => {
-            return Err("Unexpected identity response".into());
+            return Err(AppError::protocol("Unexpected identity response"));
         }
         Some(super::protocol::Message::Done) => return Ok(()),
         Some(super::protocol::Message::Ack { .. }) => {
-            return Err("Unexpected acknowledgement without a transfer".into());
+            return Err(AppError::protocol(
+                "Unexpected acknowledgement without a transfer",
+            ));
         }
         Some(message) => message,
     };
@@ -1967,30 +1953,21 @@ async fn handle_incoming_session(
         };
         // Best effort: a text sender reads this after its `done`.
         if let Some(id) = unit_id {
-            let _ = send_ack(&conn, id, Err("receiver is busy")).await;
+            crate::logging::debug_on_err(
+                send_ack(&conn, id, Err("receiver is busy")).await,
+                "tell a sender that the receiver is busy",
+            );
         }
-        return Err(format!(
+        return Err(AppError::connection(format!(
             "Rejected transfer from {sender_ip}: incoming transfer limit reached"
-        ));
+        )));
     };
     drop(admission);
 
-    // Look up output folder: per-peer override → global default → Downloads
-    let out_folder = {
-        let folders = context.receive_routing.peer_folders.lock().await;
-        match folders.get(&sender_id) {
-            Some(f) if !f.is_empty() => f.clone(),
-            _ => {
-                let default = context.receive_routing.default_out_folder.lock().await;
-                if default.is_empty() {
-                    String::new()
-                } else {
-                    default.clone()
-                }
-            }
-        }
-    };
-    let sort_into_date_folder = *context.receive_routing.sort_by_date.lock().await;
+    // Output folder: per-peer override → global default → Downloads
+    let destination = context.settings.destination_for(&sender_id).await;
+    let out_folder = destination.folder;
+    let sort_into_date_folder = destination.sort_by_date;
 
     // Register the sender in discovered_peers so that a reply can reach it.
     // Its address is only a fallback route: the UUID it claims is not
@@ -2000,18 +1977,18 @@ async fn handle_incoming_session(
         #[cfg(target_os = "windows")]
         check_tailnet_binding()?;
         if context.cancel.is_cancelled() {
-            return Err("Discovery stopped before the incoming session started".into());
+            return Err(AppError::connection(
+                "Discovery stopped before the incoming session started",
+            ));
         }
         let (peer, evicted) = register_inbound_peer(&mut peers, &sender_id, &sender_ip);
         drop(peers);
         for id in evicted {
-            let _ = context
-                .handle
-                .emit("lan_peer_lost", serde_json::json!({"id": id}));
+            events::peer_lost(context.handle, &id);
         }
         // Always emit the peer to the frontend on inbound traffic.
         // This rehydrates the UI if discovery is stale or the user removed the chip locally.
-        let _ = context.handle.emit("lan_peer_discovered", &peer);
+        events::peer_discovered(context.handle, &peer);
         peer.alias
     };
 
@@ -2036,20 +2013,17 @@ async fn handle_incoming_session(
                 &sender_alias,
                 &notification_text_preview(&text),
             );
-            let mut payload = serde_json::json!({"peer_id": sender_id, "text": text});
-            if let Some(id) = &id {
-                payload["id"] = id.as_str().into();
-            }
-            if let Some(reply_to) = reply_to {
-                payload["reply_to"] = reply_to.into();
-            }
-            if let Some(preview) = reply_preview {
-                payload["reply_preview"] = preview.into();
-            }
-            if let Some(sent_at) = sent_at {
-                payload["sent_at"] = sent_at.into();
-            }
-            let emitted = context.handle.emit("lan_text_received", payload);
+            let emitted = events::text_received(
+                context.handle,
+                &events::TextReceived {
+                    peer_id: &sender_id,
+                    text: &text,
+                    id: id.as_deref(),
+                    reply_to: reply_to.as_deref(),
+                    reply_preview: reply_preview.as_deref(),
+                    sent_at,
+                },
+            );
             // Acknowledge v2 senders once the event reached the app, refuse
             // otherwise. 1.8.x senders send no id and therefore never receive
             // an unexpected frame.
@@ -2065,23 +2039,17 @@ async fn handle_incoming_session(
             let ack_id = id.clone();
             match ChatEvent::from_frame(&kind, id, text, emoji) {
                 Some(event) => {
-                    let mut payload = serde_json::json!({
-                        "peer_id": sender_id,
-                        "kind": kind,
-                        "id": event.id(),
-                    });
-                    match &event {
-                        ChatEvent::Edit { text, .. } => payload["text"] = text.as_str().into(),
-                        ChatEvent::React { emoji, .. } => {
-                            payload["emoji"] = emoji.as_deref().into();
-                        }
-                        ChatEvent::Delete { .. } => {}
-                    }
-                    let emitted = context.handle.emit("lan_chat_event", payload);
+                    let emitted = events::chat_event(
+                        context.handle,
+                        &events::ChatEventReceived::new(&sender_id, &event),
+                    );
                     ack_committed_unit(&conn, Some(&ack_id), emitted).await?;
                 }
                 None => {
-                    let _ = send_ack(&conn, &ack_id, Err("Unsupported chat event")).await;
+                    crate::logging::debug_on_err(
+                        send_ack(&conn, &ack_id, Err("Unsupported chat event")).await,
+                        "refuse an unsupported chat event",
+                    );
                 }
             }
             expect_unit_end(&conn, false).await?;
@@ -2100,7 +2068,7 @@ async fn handle_incoming_session(
                 1,
             );
             progress.begin_file(size);
-            progress.emit("start", None);
+            progress.emit(TransferPhase::Start, None);
             let path = match super::transfer::receive_file(
                 &conn,
                 &name,
@@ -2114,7 +2082,7 @@ async fn handle_incoming_session(
                 Ok(path) => path,
                 Err(error) => {
                     progress.emit_error(&error);
-                    return Err(format!("File receive error: {error}"));
+                    return Err(error.context("File receive error"));
                 }
             };
             progress.finish_file(&name);
@@ -2125,11 +2093,14 @@ async fn handle_incoming_session(
             );
             let mut received = ReceivedFiles::default();
             received.push(name, path, size);
-            let _ = context.handle.emit(
-                "lan_files_received",
-                files_received_payload(&sender_id, &received),
+            crate::logging::warn_on_err(
+                events::files_received(
+                    context.handle,
+                    &events::FilesReceived::new(&sender_id, &received),
+                ),
+                "deliver a received file to the app",
             );
-            progress.emit("done", None);
+            progress.emit(TransferPhase::Done, None);
             expect_unit_end(&conn, false).await?;
         }
         Message::Batch {
@@ -2168,39 +2139,51 @@ async fn handle_incoming_session(
                 emit_android_receive_notification(context.handle, &sender_alias, &body);
                 // Files already finalized on disk are reported even when the
                 // batch fails later, so they appear in the conversation.
-                let mut payload = files_received_payload(&sender_id, &received);
-                payload["partial"] = outcome.is_err().into();
-                payload["expected_files"] = count.into();
-                if let Some(id) = &id {
-                    payload["id"] = id.as_str().into();
-                }
-                if let Some(preview) = &reply_preview {
-                    payload["reply_preview"] = preview.as_str().into();
-                }
-                if let Some(reply_to) = &reply_to {
-                    payload["reply_to"] = reply_to.as_str().into();
-                }
-                emitted = context.handle.emit("lan_files_received", payload);
+                emitted = events::files_received(
+                    context.handle,
+                    &events::FilesReceived::of_batch(
+                        &sender_id,
+                        &received,
+                        events::BatchOutcome {
+                            partial: outcome.is_err(),
+                            expected_files: count,
+                            id: id.as_deref(),
+                            reply_to: reply_to.as_deref(),
+                            reply_preview: reply_preview.as_deref(),
+                        },
+                    ),
+                );
             }
             if let Err(error) = outcome {
                 progress.emit_error(&error);
+                crate::logging::warn_on_err(
+                    emitted,
+                    "deliver the files of a failed batch to the app",
+                );
                 // Best effort: only reaches the sender if it is still
                 // reading, i.e. the failure happened after its `done`. The
                 // peer is not authenticated: it gets a category, while the
                 // detail (paths, free space) stays in the local log.
                 if let Some(id) = &id {
-                    let _ = send_ack(&conn, id, Err(nack_reason(&error))).await;
+                    crate::logging::debug_on_err(
+                        send_ack(&conn, id, Err(nack_reason(&error))).await,
+                        "send a negative acknowledgement",
+                    );
                 }
-                return Err(format!("Batch receive error: {error}"));
+                return Err(error.context("Batch receive error"));
             }
             // The batch consumed its own `done`.
             ack_committed_unit(&conn, id.as_deref(), emitted).await?;
         }
         Message::Dir { .. } => {
-            return Err("Unexpected directory marker outside a batch".into());
+            return Err(AppError::protocol(
+                "Unexpected directory marker outside a batch",
+            ));
         }
         Message::Done | Message::Ack { .. } | Message::Discover | Message::Identity { .. } => {
-            return Err("Unexpected control message at the start of a transfer".into());
+            return Err(AppError::protocol(
+                "Unexpected control message at the start of a transfer",
+            ));
         }
     }
     #[cfg(target_os = "windows")]
@@ -2226,10 +2209,10 @@ mod tests {
     use super::{
         MAX_INBOUND_ONLY_PEERS, MAX_PENDING_SESSIONS, MAX_PENDING_SESSIONS_PER_IP,
         MAX_TRANSFER_SESSIONS, MAX_TRANSFER_SESSIONS_PER_IP, MDNS_VERIFY_QUEUE, MdnsCandidate,
-        SessionLimiter, SessionStage, VerifyQueue, bind_listener, files_received_payload,
-        local_address_change, mdns_peer_alias, register_inbound_peer,
+        SessionLimiter, SessionStage, VerifyQueue, bind_listener, local_address_change,
+        mdns_peer_alias, register_inbound_peer,
     };
-    use crate::lan::transfer::{MAX_EVENT_FILES, ReceivedFiles};
+    use crate::events::LogLevel;
     use std::collections::HashMap;
     use std::sync::Arc;
 
@@ -2365,13 +2348,15 @@ mod tests {
             address,
             3,
             std::time::Duration::from_millis(1),
-            |level, text| log.push((level.to_string(), text.to_string())),
+            |level, text| log.push((level, text.to_string())),
         )
         .await
-        .unwrap_err();
+        .unwrap_err()
+        .to_string();
         assert!(error.contains(&address.port().to_string()), "{error}");
+        assert!(error.starts_with("Cannot listen on TCP port "), "{error}");
         assert_eq!(log.len(), 3, "{log:?}");
-        assert_eq!(log[2].0, "error");
+        assert_eq!(log[2], (LogLevel::Error, error));
 
         // Once the port is free the same call succeeds.
         drop(holder);
@@ -2470,33 +2455,6 @@ mod tests {
         let (_, dropped) = register_inbound_peer(&mut peers, &id(999), "192.168.1.66");
         assert!(dropped.is_empty());
         assert_eq!(peers.len(), MAX_INBOUND_ONLY_PEERS + 2);
-    }
-
-    #[test]
-    fn files_received_event_lists_at_most_the_cap_and_reports_the_true_count() {
-        let mut one = ReceivedFiles::default();
-        one.push("a.txt".into(), "C:/in/a.txt".into(), 3);
-        assert_eq!(
-            files_received_payload("peer-1", &one),
-            serde_json::json!({
-                "peer_id": "peer-1",
-                "files": ["a.txt"],
-                "file_details": [{"name": "a.txt", "path": "C:/in/a.txt", "size": 3}],
-                "file_count": 1,
-            })
-        );
-
-        let mut many = ReceivedFiles::default();
-        for index in 0..MAX_EVENT_FILES + 300 {
-            many.push(format!("f{index}"), format!("C:/in/f{index}"), 1);
-        }
-        let payload = files_received_payload("peer-1", &many);
-        assert_eq!(payload["files"].as_array().unwrap().len(), MAX_EVENT_FILES);
-        assert_eq!(
-            payload["file_details"].as_array().unwrap().len(),
-            MAX_EVENT_FILES
-        );
-        assert_eq!(payload["file_count"], MAX_EVENT_FILES + 300);
     }
 
     // ── mDNS ──

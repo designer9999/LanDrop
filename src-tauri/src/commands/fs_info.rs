@@ -7,6 +7,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 use tauri::{AppHandle, Manager};
 
+use crate::error::AppError;
+
 /// Upper bound on bytes read for a text preview.
 const PREVIEW_MAX_BYTES: usize = 256 * 1024;
 
@@ -41,17 +43,17 @@ const PASTE_CACHE_MAX_AGE: Duration = Duration::from_secs(90 * 24 * 60 * 60);
 const PASTE_CACHE_MAX_BYTES: u64 = 1024 * MIB;
 
 #[derive(Serialize)]
-pub struct FileInfo {
-    pub name: String,
+pub(crate) struct FileInfo {
+    pub(crate) name: String,
     /// Raw byte count — the frontend formats for display (fileSizeStr).
-    pub size_bytes: u64,
+    pub(crate) size_bytes: u64,
     #[serde(rename = "type")]
-    pub file_type: String,
-    pub count: Option<usize>,
+    pub(crate) file_type: String,
+    pub(crate) count: Option<usize>,
 }
 
 #[tauri::command]
-pub async fn get_file_info(path: String) -> Result<FileInfo, String> {
+pub(crate) async fn get_file_info(path: String) -> Result<FileInfo, AppError> {
     tokio::task::spawn_blocking(move || {
         let p = Path::new(&path);
 
@@ -75,7 +77,7 @@ pub async fn get_file_info(path: String) -> Result<FileInfo, String> {
                 count: Some(count),
             })
         } else {
-            let meta = std::fs::metadata(p).map_err(|e| e.to_string())?;
+            let meta = std::fs::metadata(p)?;
             let ext = p
                 .extension()
                 .and_then(|e| e.to_str())
@@ -93,8 +95,7 @@ pub async fn get_file_info(path: String) -> Result<FileInfo, String> {
             })
         }
     })
-    .await
-    .map_err(|e| e.to_string())?
+    .await?
 }
 
 const THUMBNAIL_DEFAULT_PX: u32 = 320;
@@ -136,15 +137,17 @@ fn media_scope_path(path: &Path) -> Option<PathBuf> {
 /// (`convertFileSrc`). The static scope is empty; only files passed here, and
 /// generated thumbnails, become reachable. Returns the input paths allowed.
 #[tauri::command]
-pub async fn allow_media_paths(paths: Vec<String>, app: AppHandle) -> Result<Vec<String>, String> {
+pub(crate) async fn allow_media_paths(
+    paths: Vec<String>,
+    app: AppHandle,
+) -> Result<Vec<String>, AppError> {
     let checked = tokio::task::spawn_blocking(move || {
         paths
             .into_iter()
             .filter_map(|path| media_scope_path(Path::new(&path)).map(|scoped| (path, scoped)))
             .collect::<Vec<_>>()
     })
-    .await
-    .map_err(|e| e.to_string())?;
+    .await?;
     let scope = app.asset_protocol_scope();
     Ok(checked
         .into_iter()
@@ -280,6 +283,35 @@ fn lookup_thumbnail(cache_dir: &Path, source: &Path, max_px: u32) -> ThumbnailLo
     }
 }
 
+/// Encode `thumb` into `staging`, then move it to `output`. Writing under a
+/// unique name first means a concurrent request never serves a half-written
+/// file.
+fn write_thumbnail(
+    thumb: image::RgbaImage,
+    transparent: bool,
+    staging: &Path,
+    output: &Path,
+) -> image::ImageResult<()> {
+    let mut writer = std::io::BufWriter::new(std::fs::File::create(staging)?);
+    if transparent {
+        image::codecs::png::PngEncoder::new(&mut writer).write_image(
+            thumb.as_raw(),
+            thumb.width(),
+            thumb.height(),
+            image::ExtendedColorType::Rgba8,
+        )?;
+    } else {
+        let rgb = image::DynamicImage::ImageRgba8(thumb).to_rgb8();
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut writer, THUMBNAIL_JPEG_QUALITY)
+            .encode_image(&rgb)?;
+    }
+    writer.flush()?;
+    // Close the file before it is renamed.
+    drop(writer);
+    std::fs::rename(staging, output)?;
+    Ok(())
+}
+
 /// Decode `job` and write its thumbnail: JPEG for opaque images, PNG when
 /// transparency must survive (icons, stickers, UI screenshots with alpha) so
 /// they don't gain a white box in dark themes. Animated images use their
@@ -310,36 +342,13 @@ fn generate_thumbnail(cache_dir: &Path, job: &ThumbnailJob, max_px: u32) -> Opti
     ));
 
     std::fs::create_dir_all(cache_dir).ok()?;
-    // Write under a unique name, then rename, so a concurrent request never
-    // serves a half-written file.
     let staging = cache_dir.join(format!(".{}.tmp", uuid::Uuid::new_v4()));
-    let written = std::fs::File::create(&staging)
-        .map_err(|e| e.to_string())
-        .and_then(|file| {
-            let mut writer = std::io::BufWriter::new(file);
-            if transparent {
-                image::codecs::png::PngEncoder::new(&mut writer)
-                    .write_image(
-                        thumb.as_raw(),
-                        thumb.width(),
-                        thumb.height(),
-                        image::ExtendedColorType::Rgba8,
-                    )
-                    .map_err(|e| e.to_string())?;
-            } else {
-                let rgb = image::DynamicImage::ImageRgba8(thumb).to_rgb8();
-                image::codecs::jpeg::JpegEncoder::new_with_quality(
-                    &mut writer,
-                    THUMBNAIL_JPEG_QUALITY,
-                )
-                .encode_image(&rgb)
-                .map_err(|e| e.to_string())?;
-            }
-            writer.flush().map_err(|e| e.to_string())
-        })
-        .and_then(|()| std::fs::rename(&staging, &output).map_err(|e| e.to_string()));
-    if written.is_err() {
-        let _ = std::fs::remove_file(&staging);
+    if let Err(error) = write_thumbnail(thumb, transparent, &staging, &output) {
+        tracing::debug!(%error, "thumbnail was not written");
+        crate::logging::debug_on_err(
+            std::fs::remove_file(&staging),
+            "remove the staging file of a failed thumbnail",
+        );
         // Another request may have produced the same thumbnail meanwhile.
         return output.is_file().then_some(output);
     }
@@ -360,11 +369,11 @@ fn cached_thumbnail(cache_dir: &Path, source: &Path, max_px: u32) -> Option<Path
 /// Return the filesystem path of a cached JPEG/PNG thumbnail (allowed in the asset
 /// protocol scope), or `None` for non-images and decode failures.
 #[tauri::command]
-pub async fn get_thumbnail(
+pub(crate) async fn get_thumbnail(
     path: String,
     max_px: Option<u32>,
     app: AppHandle,
-) -> Result<Option<String>, String> {
+) -> Result<Option<String>, AppError> {
     let max_px = max_px
         .unwrap_or(THUMBNAIL_DEFAULT_PX)
         .clamp(THUMBNAIL_MIN_PX, THUMBNAIL_MAX_PX);
@@ -376,8 +385,7 @@ pub async fn get_thumbnail(
     let lookup = tokio::task::spawn_blocking(move || {
         lookup_thumbnail(&lookup_dir, Path::new(&path), max_px)
     })
-    .await
-    .map_err(|e| e.to_string())?;
+    .await?;
     let thumbnail = match lookup {
         ThumbnailLookup::Cached(path) => Some(path),
         ThumbnailLookup::Unavailable => None,
@@ -388,13 +396,12 @@ pub async fn get_thumbnail(
             let budget = THUMBNAIL_DECODES
                 .acquire_many(decode_permits_for(job.decoded_bytes))
                 .await
-                .map_err(|e| e.to_string())?;
+                .map_err(|e| AppError::internal(e.to_string()))?;
             tokio::task::spawn_blocking(move || {
                 let _budget = budget;
                 generate_thumbnail(&cache_dir, &job, max_px)
             })
-            .await
-            .map_err(|e| e.to_string())?
+            .await?
         }
     };
     Ok(thumbnail.and_then(|thumbnail| {
@@ -466,28 +473,28 @@ pub(crate) fn prune_media_caches(cache_dir: &Path) {
 }
 
 #[derive(Serialize)]
-pub struct FilePreview {
-    pub name: String,
+pub(crate) struct FilePreview {
+    pub(crate) name: String,
     /// Raw byte count — the frontend formats for display (fileSizeStr).
-    pub size_bytes: u64,
-    pub extension: String,
-    pub content: Option<String>,
-    pub line_count: usize,
-    pub truncated: bool,
+    pub(crate) size_bytes: u64,
+    pub(crate) extension: String,
+    pub(crate) content: Option<String>,
+    pub(crate) line_count: usize,
+    pub(crate) truncated: bool,
 }
 
 #[tauri::command]
-pub async fn read_file_preview(
+pub(crate) async fn read_file_preview(
     path: String,
     max_lines: Option<usize>,
-) -> Result<FilePreview, String> {
+) -> Result<FilePreview, AppError> {
     tokio::task::spawn_blocking(move || {
         let p = Path::new(&path);
         if !p.exists() || !p.is_file() {
-            return Err("File not found".to_string());
+            return Err(AppError::invalid_input("File not found"));
         }
 
-        let meta = std::fs::metadata(p).map_err(|e| e.to_string())?;
+        let meta = std::fs::metadata(p)?;
         let name = p
             .file_name()
             .and_then(|n| n.to_str())
@@ -572,8 +579,7 @@ pub async fn read_file_preview(
             },
         })
     })
-    .await
-    .map_err(|e| e.to_string())?
+    .await?
 }
 
 /// Read at most `PREVIEW_MAX_BYTES` and `max_lines` lines of UTF-8 text.
@@ -598,7 +604,8 @@ fn read_text_preview(path: &Path, max_lines: usize) -> Option<(String, usize, bo
         }
         let room = PREVIEW_MAX_BYTES - bytes.len();
         if line.len() > room {
-            bytes.extend_from_slice(&line[..room]);
+            line.truncate(room);
+            bytes.extend_from_slice(&line);
             truncated = true;
             break;
         }

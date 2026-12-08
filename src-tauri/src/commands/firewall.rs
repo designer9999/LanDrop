@@ -7,13 +7,15 @@
 //! user's explicit UAC approval: LanDrop's executable, TCP 29171 (and mDNS on the
 //! LAN), only from the local subnet and the Tailscale range, on any profile.
 
+use crate::error::AppError;
+
 #[cfg(target_os = "windows")]
 const TCP_RULE: &str = "LanDrop (LAN and Tailscale)";
 #[cfg(target_os = "windows")]
 const MDNS_RULE: &str = "LanDrop discovery (LAN)";
 
 #[derive(serde::Serialize)]
-pub struct FirewallStatus {
+pub(crate) struct FirewallStatus {
     /// The helper exists on this platform.
     supported: bool,
     /// LanDrop's LAN + Tailscale inbound rule is present.
@@ -41,9 +43,11 @@ fn rule_exists(name: &str) -> bool {
 
 /// The elevated command line: replace earlier copies, then add both rules.
 #[cfg(any(target_os = "windows", test))]
-fn rule_script(exe: &str) -> Result<String, String> {
+fn rule_script(exe: &str) -> Result<String, AppError> {
     if exe.contains('"') || exe.contains('&') || exe.contains('%') || exe.is_empty() {
-        return Err("Unexpected characters in the LanDrop install path".into());
+        return Err(AppError::unsupported(
+            "Unexpected characters in the LanDrop install path",
+        ));
     }
     let tcp = "LanDrop (LAN and Tailscale)";
     let mdns = "LanDrop discovery (LAN)";
@@ -60,7 +64,7 @@ fn rule_script(exe: &str) -> Result<String, String> {
 }
 
 #[tauri::command]
-pub async fn firewall_status() -> FirewallStatus {
+pub(crate) async fn firewall_status() -> FirewallStatus {
     #[cfg(target_os = "windows")]
     {
         let configured =
@@ -82,17 +86,15 @@ pub async fn firewall_status() -> FirewallStatus {
 /// Ask Windows (UAC) to add LanDrop's inbound rules. Rejects with "cancelled"
 /// when the user declines the prompt.
 #[tauri::command]
-pub async fn allow_through_firewall() -> Result<(), String> {
+pub(crate) async fn allow_through_firewall() -> Result<(), AppError> {
     #[cfg(target_os = "windows")]
     {
         let exe = std::env::current_exe()
-            .map_err(|e| format!("Cannot locate LanDrop: {e}"))?
+            .map_err(|e| AppError::io("Cannot locate LanDrop", e))?
             .to_string_lossy()
             .into_owned();
         let script = rule_script(&exe)?;
-        tokio::task::spawn_blocking(move || run_elevated(&script))
-            .await
-            .map_err(|e| e.to_string())??;
+        tokio::task::spawn_blocking(move || run_elevated(&script)).await??;
         // `netsh` again: a child process, so not on an async worker.
         let added = tokio::task::spawn_blocking(|| rule_exists(TCP_RULE))
             .await
@@ -100,11 +102,13 @@ pub async fn allow_through_firewall() -> Result<(), String> {
         if added {
             Ok(())
         } else {
-            Err("Windows did not add the firewall rule".into())
+            Err(AppError::platform("Windows did not add the firewall rule"))
         }
     }
     #[cfg(not(target_os = "windows"))]
-    Err("The firewall helper is only available on Windows".into())
+    Err(AppError::unsupported(
+        "The firewall helper is only available on Windows",
+    ))
 }
 
 #[cfg(target_os = "windows")]
@@ -112,7 +116,7 @@ pub async fn allow_through_firewall() -> Result<(), String> {
     unsafe_code,
     reason = "UAC elevation requires the ShellExecuteExW FFI call"
 )]
-fn run_elevated(script: &str) -> Result<(), String> {
+fn run_elevated(script: &str) -> Result<(), AppError> {
     use windows::Win32::Foundation::{CloseHandle, ERROR_CANCELLED, WAIT_OBJECT_0};
     use windows::Win32::System::Threading::{GetExitCodeProcess, INFINITE, WaitForSingleObject};
     use windows::Win32::UI::Shell::{
@@ -135,28 +139,40 @@ fn run_elevated(script: &str) -> Result<(), String> {
     // SAFETY: `info` and the strings it points to outlive the call.
     if let Err(error) = unsafe { ShellExecuteExW(&mut info) } {
         return Err(if error.code() == ERROR_CANCELLED.to_hresult() {
-            "cancelled".into()
+            // The user declined the UAC prompt.
+            AppError::Cancelled
         } else {
-            format!("Could not ask Windows for permission: {error}")
+            AppError::platform(format!("Could not ask Windows for permission: {error}"))
         });
     }
     if info.hProcess.is_invalid() {
-        return Err("Windows did not start the firewall change".into());
+        return Err(AppError::platform(
+            "Windows did not start the firewall change",
+        ));
     }
     let mut code = 1u32;
     // SAFETY: hProcess is a valid process handle owned by us until CloseHandle.
     unsafe {
         let waited = WaitForSingleObject(info.hProcess, INFINITE);
-        let _ = GetExitCodeProcess(info.hProcess, &mut code);
-        let _ = CloseHandle(info.hProcess);
+        // Without an exit code, `code` keeps its failure value.
+        crate::logging::debug_on_err(
+            GetExitCodeProcess(info.hProcess, &mut code),
+            "read the exit code of the firewall change",
+        );
+        crate::logging::debug_on_err(
+            CloseHandle(info.hProcess),
+            "close the handle of the firewall change",
+        );
         if waited != WAIT_OBJECT_0 {
-            return Err("Waiting for the firewall change failed".into());
+            return Err(AppError::platform("Waiting for the firewall change failed"));
         }
     }
     if code == 0 {
         Ok(())
     } else {
-        Err(format!("netsh reported an error (exit code {code})"))
+        Err(AppError::platform(format!(
+            "netsh reported an error (exit code {code})"
+        )))
     }
 }
 

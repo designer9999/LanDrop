@@ -36,10 +36,10 @@ const REPAIR: Duration = Duration::from_secs(300);
 const CLASSIFICATION_RECHECK: Duration = Duration::from_secs(600);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct RouteBinding {
-    pub local_ipv4: Ipv4Addr,
-    pub if_index: u32,
-    pub generation: u64,
+pub(crate) struct RouteBinding {
+    pub(crate) local_ipv4: Ipv4Addr,
+    pub(crate) if_index: u32,
+    pub(crate) generation: u64,
 }
 
 #[derive(Default)]
@@ -64,7 +64,11 @@ fn authority() -> &'static RwLock<Authority> {
 /// Callers must bind the Tailscale source address and revalidate this binding
 /// after connect. Windows' normal strong-host routing is required; this module
 /// neither changes nor certifies custom weak-host routing configurations.
-pub fn binding_for(ip: Ipv4Addr) -> Option<RouteBinding> {
+#[expect(
+    clippy::indexing_slicing,
+    reason = "select_snapshot refuses a snapshot without a local Tailscale address"
+)]
+pub(crate) fn binding_for(ip: Ipv4Addr) -> Option<RouteBinding> {
     let state = authority().read().ok()?;
     let snapshot = state.snapshot.as_ref()?;
     if Instant::now() >= snapshot.valid_until {
@@ -77,7 +81,7 @@ pub fn binding_for(ip: Ipv4Addr) -> Option<RouteBinding> {
     })
 }
 
-pub fn inbound_allowed(local: Ipv4Addr, remote: Ipv4Addr) -> bool {
+pub(crate) fn inbound_allowed(local: Ipv4Addr, remote: Ipv4Addr) -> bool {
     let Ok(state) = authority().read() else {
         return false;
     };
@@ -90,7 +94,7 @@ pub fn inbound_allowed(local: Ipv4Addr, remote: Ipv4Addr) -> bool {
 
 /// Failed PTR lookups need a smaller application-probe budget; DNS is not
 /// required for communication and failure must not permanently hide a friend.
-pub fn classification_unknown(ip: Ipv4Addr) -> bool {
+pub(crate) fn classification_unknown(ip: Ipv4Addr) -> bool {
     authority()
         .read()
         .map_or(true, |state| state.unknown.contains(&ip))
@@ -278,6 +282,10 @@ fn parse_ptr_response(bytes: &[u8], id: u16, query: &Query) -> Option<bool> {
     })
 }
 
+#[expect(
+    clippy::indexing_slicing,
+    reason = "recv returns at most the length of the buffer it was given"
+)]
 async fn classify_ptr(ip: Ipv4Addr, local: Ipv4Addr) -> (Ipv4Addr, Option<bool>) {
     let result = tokio::time::timeout(DNS_TIMEOUT, async {
         let socket = UdpSocket::bind((local, 0)).await.ok()?;
@@ -356,7 +364,18 @@ fn publish(
 /// Observes Windows route notifications and performs bounded local DNS work.
 /// Dropping this future closes sockets, clears route authority and unregisters
 /// the Windows callback through net-route's owned Handle. No detached loops.
-pub async fn run(cancel: CancellationToken, tx: watch::Sender<Result<HashSet<Ipv4Addr>, String>>) {
+#[expect(
+    clippy::let_underscore_must_use,
+    reason = "send_replace returns the status it replaced, which nothing needs"
+)]
+#[expect(
+    clippy::indexing_slicing,
+    reason = "select_snapshot refuses a snapshot without a local Tailscale address"
+)]
+pub(crate) async fn run(
+    cancel: CancellationToken,
+    tx: watch::Sender<Result<HashSet<Ipv4Addr>, String>>,
+) {
     let _clear = ClearOnDrop;
     invalidate();
     loop {

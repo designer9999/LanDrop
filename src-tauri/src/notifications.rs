@@ -5,15 +5,16 @@
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 use std::sync::Mutex;
-use tauri::{AppHandle, Emitter, Manager, State};
+use tauri::{AppHandle, Manager, State};
 
-const ACTIVATION_EVENT: &str = "native-notification-activated";
+use crate::error::AppError;
+
 const MAX_PENDING_ACTIVATIONS: usize = 32;
 const SCHEME: &str = "landrop-notification://";
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
-pub enum NotificationTarget {
+pub(crate) enum NotificationTarget {
     Peer {
         #[serde(rename = "peerId")]
         peer_id: String,
@@ -22,13 +23,15 @@ pub enum NotificationTarget {
 }
 
 impl NotificationTarget {
-    fn validated(self) -> Result<Self, String> {
+    fn validated(self) -> Result<Self, AppError> {
         match self {
             Self::Peer { peer_id } => {
                 let id = uuid::Uuid::parse_str(&peer_id)
-                    .map_err(|_| "Notification peer ID must be a UUID".to_owned())?;
+                    .map_err(|_| AppError::invalid_input("Notification peer ID must be a UUID"))?;
                 if id.is_nil() {
-                    return Err("Notification peer ID must not be empty".to_owned());
+                    return Err(AppError::invalid_input(
+                        "Notification peer ID must not be empty",
+                    ));
                 }
                 Ok(Self::Peer {
                     peer_id: id.hyphenated().to_string(),
@@ -69,7 +72,7 @@ impl NotificationTarget {
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct NativeNotification {
+pub(crate) struct NativeNotification {
     title: String,
     body: String,
     target: NotificationTarget,
@@ -78,13 +81,13 @@ pub struct NativeNotification {
 }
 
 #[derive(Clone, Debug, Serialize)]
-pub struct NotificationActivation {
+pub(crate) struct NotificationActivation {
     id: String,
     target: NotificationTarget,
 }
 
 #[derive(Default)]
-pub struct NotificationState {
+pub(crate) struct NotificationState {
     pending: Mutex<VecDeque<NotificationActivation>>,
 }
 
@@ -103,7 +106,7 @@ impl NotificationState {
     }
 }
 
-pub fn handle_launch_args(app: &AppHandle, args: impl IntoIterator<Item = String>) {
+pub(crate) fn handle_launch_args(app: &AppHandle, args: impl IntoIterator<Item = String>) {
     let Some(state) = app.try_state::<NotificationState>() else {
         return;
     };
@@ -113,34 +116,29 @@ pub fn handle_launch_args(app: &AppHandle, args: impl IntoIterator<Item = String
         .find_map(|arg| NotificationTarget::from_uri(&arg))
     {
         if let Some(activation) = state.enqueue(target) {
-            let _ = app.emit(ACTIVATION_EVENT, activation);
+            crate::events::notification_activated(app, &activation);
         }
-        if let Some(window) = app.get_webview_window("main") {
-            let _ = window.show();
-            #[cfg(desktop)]
-            let _ = window.unminimize();
-            let _ = window.set_focus();
-        }
+        crate::focus_main_window(app);
     }
 }
 
 /// Listen first, then drain; de-duplicate the event/drain overlap by activation ID.
 #[tauri::command]
-pub fn take_notification_activations(
+pub(crate) fn take_notification_activations(
     state: State<'_, NotificationState>,
-) -> Result<Vec<NotificationActivation>, String> {
+) -> Result<Vec<NotificationActivation>, AppError> {
     state
         .pending
         .lock()
         .map(|mut queue| queue.drain(..).collect())
-        .map_err(|_| "Notification activation queue unavailable".to_owned())
+        .map_err(|_| AppError::internal("Notification activation queue unavailable"))
 }
 
 #[tauri::command]
-pub async fn show_native_notification(
+pub(crate) async fn show_native_notification(
     app: AppHandle,
     notification: NativeNotification,
-) -> Result<(), String> {
+) -> Result<(), AppError> {
     let notification = NativeNotification {
         title: notification_text(&notification.title, 120),
         body: notification_text(&notification.body, 320),
@@ -148,7 +146,9 @@ pub async fn show_native_notification(
         silent: notification.silent,
     };
     if notification.title.is_empty() {
-        return Err("Notification title must not be empty".to_owned());
+        return Err(AppError::invalid_input(
+            "Notification title must not be empty",
+        ));
     }
     #[cfg(windows)]
     {
@@ -156,18 +156,25 @@ pub async fn show_native_notification(
         let handle = app.clone();
         // WinRT and Shell COM calls use Tauri's initialized UI apartment.
         app.run_on_main_thread(move || {
-            let _ = send.send(windows_native::show(&handle, &notification));
-        })
-        .map_err(|error| error.to_string())?;
+            if send
+                .send(windows_native::show(&handle, &notification))
+                .is_err()
+            {
+                // The command was abandoned; nobody is waiting for the result.
+                tracing::debug!("a notification was shown but its result is no longer wanted");
+            }
+        })?;
         receive
             .await
-            .map_err(|_| "Notification dispatcher stopped".to_owned())?
+            .map_err(|_| AppError::internal("Notification dispatcher stopped"))?
     }
     #[cfg(not(windows))]
     {
         // The frontend uses the permission-aware Tauri plugin on other systems.
         let _ = (app, notification);
-        Err("Actionable native notifications are supported on Windows".to_owned())
+        Err(AppError::unsupported(
+            "Actionable native notifications are supported on Windows",
+        ))
     }
 }
 
@@ -272,6 +279,46 @@ mod tests {
                 serde_json::json!({"kind":"updates", "url":"https://evil.test"})
             )
             .is_err()
+        );
+    }
+
+    #[test]
+    fn activation_event_carries_an_id_and_the_target() {
+        let state = NotificationState::default();
+        let activation = state
+            .enqueue(NotificationTarget::Peer {
+                peer_id: PEER_ID.into(),
+            })
+            .unwrap();
+        assert_eq!(
+            serde_json::to_value(&activation).unwrap(),
+            serde_json::json!({
+                "id": activation.id,
+                "target": {"kind": "peer", "peerId": PEER_ID},
+            })
+        );
+        assert!(uuid::Uuid::parse_str(&activation.id).is_ok());
+        let updates = state.enqueue(NotificationTarget::Updates {}).unwrap();
+        assert_eq!(
+            serde_json::to_value(&updates).unwrap()["target"],
+            serde_json::json!({"kind": "updates"})
+        );
+    }
+
+    #[test]
+    fn invalid_targets_are_refused_with_the_reason() {
+        let refused = |peer_id: &str| {
+            NotificationTarget::Peer {
+                peer_id: peer_id.into(),
+            }
+            .validated()
+            .unwrap_err()
+            .to_string()
+        };
+        assert_eq!(refused("not-a-uuid"), "Notification peer ID must be a UUID");
+        assert_eq!(
+            refused("00000000-0000-0000-0000-000000000000"),
+            "Notification peer ID must not be empty"
         );
     }
 

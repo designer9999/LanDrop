@@ -1,7 +1,9 @@
 //! App-owned storage: Android send cache and durable media history copies.
 
 use super::clipboard::{request_bytes, request_header};
-use crate::lan::StagedSends;
+use crate::error::AppError;
+use crate::lan::{LanService, StagedSends};
+use crate::logging::debug_on_err;
 use crate::path_utils::sanitize_file_name;
 use std::path::{Path, PathBuf};
 use tauri::ipc::Request;
@@ -23,18 +25,19 @@ async fn stage_send_file(
     cache_dir: &std::path::Path,
     name: &str,
     data: &[u8],
-) -> Result<PathBuf, String> {
+) -> Result<PathBuf, AppError> {
     // Preserve the display name on the wire without collisions between picks.
     let directory = cache_dir
         .join(SEND_CACHE_DIR)
         .join(uuid::Uuid::new_v4().to_string());
-    tokio::fs::create_dir_all(&directory)
-        .await
-        .map_err(|e| e.to_string())?;
+    tokio::fs::create_dir_all(&directory).await?;
     let path = directory.join(sanitize_file_name(name));
     if let Err(error) = write_file(&path, data).await {
-        let _ = tokio::fs::remove_dir_all(&directory).await;
-        return Err(error.to_string());
+        debug_on_err(
+            tokio::fs::remove_dir_all(&directory).await,
+            "remove the staging directory of a failed write",
+        );
+        return Err(error.into());
     }
     Ok(path)
 }
@@ -60,21 +63,20 @@ fn request_file_name(request: &Request<'_>) -> String {
 /// Used on Android where content:// URIs can't be read directly by Rust.
 /// Raw request body = file bytes; header `x-file-name` = URL-encoded name.
 #[tauri::command]
-pub async fn save_temp_for_send(
+pub(crate) async fn save_temp_for_send(
     request: Request<'_>,
     app: tauri::AppHandle,
-) -> Result<String, String> {
+) -> Result<String, AppError> {
     use tauri::Manager;
     let name = request_file_name(&request);
     let data = request_bytes(&request)?;
-    let cache_dir = app.path().app_cache_dir().map_err(|e| e.to_string())?;
+    let cache_dir = app.path().app_cache_dir()?;
     let out_path = stage_send_file(&cache_dir, &name, &data).await?;
     // Until its send starts, a cleanup after another send must not delete it.
     if let Some(parent) = out_path.parent()
         && let Ok(directory) = tokio::fs::canonicalize(parent).await
     {
-        app.state::<crate::lan::LanState>()
-            .service
+        app.state::<LanService>()
             .staged_sends()
             .mark_staged(directory);
     }
@@ -85,32 +87,36 @@ pub async fn save_temp_for_send(
 /// Android picker URIs and cache files cannot be trusted after process restart.
 /// Raw request body = file bytes; header `x-file-name` = URL-encoded name.
 #[tauri::command]
-pub async fn save_history_file(
+pub(crate) async fn save_history_file(
     request: Request<'_>,
     app: tauri::AppHandle,
-) -> Result<String, String> {
+) -> Result<String, AppError> {
     use tauri::Manager;
     let name = request_file_name(&request);
     let data = request_bytes(&request)?;
-    let data_dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    let data_dir = app.path().app_data_dir()?;
     let history_dir = history_directory(data_dir);
-    tokio::fs::create_dir_all(&history_dir)
-        .await
-        .map_err(|e| e.to_string())?;
+    tokio::fs::create_dir_all(&history_dir).await?;
 
     let out_path = history_dir.join(history_file_name(&name));
     if let Err(error) = write_file(&out_path, &data).await {
-        let _ = tokio::fs::remove_file(&out_path).await;
-        return Err(error.to_string());
+        debug_on_err(
+            tokio::fs::remove_file(&out_path).await,
+            "remove a history copy that was not written in full",
+        );
+        return Err(error.into());
     }
     Ok(out_path.to_string_lossy().to_string())
 }
 
 /// Delete only files created in LanDrop's own media_history folder.
 #[tauri::command]
-pub async fn delete_history_files(paths: Vec<String>, app: tauri::AppHandle) -> Result<(), String> {
+pub(crate) async fn delete_history_files(
+    paths: Vec<String>,
+    app: tauri::AppHandle,
+) -> Result<(), AppError> {
     use tauri::Manager;
-    let data_dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    let data_dir = app.path().app_data_dir()?;
     let history_dir = history_directory(data_dir);
     let history_root = tokio::fs::canonicalize(&history_dir)
         .await
@@ -122,7 +128,10 @@ pub async fn delete_history_files(paths: Vec<String>, app: tauri::AppHandle) -> 
             continue;
         };
         if target.starts_with(&history_root) && target.is_file() {
-            let _ = tokio::fs::remove_file(target).await;
+            debug_on_err(
+                tokio::fs::remove_file(target).await,
+                "delete a media history copy",
+            );
         }
     }
 
@@ -135,17 +144,17 @@ pub async fn delete_history_files(paths: Vec<String>, app: tauri::AppHandle) -> 
 /// Without it, everything is removed except directories that a send still
 /// needs: staged for a send that has not started, or in flight.
 #[tauri::command]
-pub async fn cleanup_send_cache(
+pub(crate) async fn cleanup_send_cache(
     app: tauri::AppHandle,
     paths: Option<Vec<String>>,
-) -> Result<(), String> {
+) -> Result<(), AppError> {
     use tauri::Manager;
-    let cache_dir = app.path().app_cache_dir().map_err(|e| e.to_string())?;
-    let state = app.state::<crate::lan::LanState>();
+    let cache_dir = app.path().app_cache_dir()?;
+    let service = app.state::<LanService>();
     cleanup_send_cache_in(
         &cache_dir.join(SEND_CACHE_DIR),
         paths.as_deref(),
-        state.service.staged_sends(),
+        service.staged_sends(),
     )
     .await;
     Ok(())
@@ -183,7 +192,10 @@ async fn cleanup_send_cache_in(send_dir: &Path, paths: Option<&[String]>, staged
                     Ok(kind) if kind.is_dir() => directories.push(root.join(entry.file_name())),
                     // Staging only ever creates directories here.
                     Ok(_) => {
-                        let _ = tokio::fs::remove_file(entry.path()).await;
+                        debug_on_err(
+                            tokio::fs::remove_file(entry.path()).await,
+                            "remove a stray file from the send cache",
+                        );
                     }
                     Err(_) => {}
                 }
@@ -196,7 +208,10 @@ async fn cleanup_send_cache_in(send_dir: &Path, paths: Option<&[String]>, staged
         if staged.is_in_flight(&directory) || (paths.is_none() && staged.is_awaiting(&directory)) {
             continue;
         }
-        let _ = tokio::fs::remove_dir_all(&directory).await;
+        debug_on_err(
+            tokio::fs::remove_dir_all(&directory).await,
+            "remove a send-cache staging directory",
+        );
         staged.forget(&directory);
     }
 }
@@ -204,7 +219,12 @@ async fn cleanup_send_cache_in(send_dir: &Path, paths: Option<&[String]>, staged
 /// Staged files cannot outlive the process that staged them: at startup no
 /// send is in flight, so the whole send cache is stale.
 pub(crate) fn clear_send_cache(cache_dir: &Path) {
-    let _ = std::fs::remove_dir_all(cache_dir.join(SEND_CACHE_DIR));
+    // Only Android stages sends; elsewhere the directory never exists.
+    if let Err(error) = std::fs::remove_dir_all(cache_dir.join(SEND_CACHE_DIR))
+        && error.kind() != std::io::ErrorKind::NotFound
+    {
+        tracing::warn!(%error, "the send cache was not emptied at startup");
+    }
 }
 
 #[cfg(test)]

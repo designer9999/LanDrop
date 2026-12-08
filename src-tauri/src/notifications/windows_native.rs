@@ -3,6 +3,7 @@
 //! The NSIS hook supplies the matching AUMID shortcut, stub CLSID and protocol.
 
 use super::{NativeNotification, NotificationTarget, toast_xml};
+use crate::error::AppError;
 use tauri::{AppHandle, Manager};
 use windows::{
     Data::Xml::Dom::XmlDocument,
@@ -11,23 +12,20 @@ use windows::{
     core::{HSTRING, Interface},
 };
 
-pub(super) fn show(app: &AppHandle, notification: &NativeNotification) -> Result<(), String> {
-    let icon_dir = app
-        .path()
-        .app_cache_dir()
-        .map_err(|error| error.to_string())?;
-    std::fs::create_dir_all(&icon_dir).map_err(|error| error.to_string())?;
+pub(super) fn show(app: &AppHandle, notification: &NativeNotification) -> Result<(), AppError> {
+    let icon_dir = app.path().app_cache_dir()?;
+    std::fs::create_dir_all(&icon_dir)?;
     // Never load an image supplied by a peer or webview. A fixed bundled asset
     // avoids arbitrary file reads and network requests from the Windows shell.
     let icon_path = icon_dir.join("notification-icon.png");
     let icon = include_bytes!("../../icons/128x128.png");
     if std::fs::read(&icon_path).ok().as_deref() != Some(icon.as_slice()) {
-        std::fs::write(&icon_path, icon).map_err(|error| error.to_string())?;
+        std::fs::write(&icon_path, icon)?;
     }
     let icon_uri = tauri::Url::from_file_path(icon_path)
-        .map_err(|_| "Notification icon path is invalid".to_owned())?;
+        .map_err(|_| AppError::internal("Notification icon path is invalid"))?;
     show_windows(notification, icon_uri.as_str(), &app.config().identifier)
-        .map_err(|error| format!("Windows notification failed: {error}"))
+        .map_err(|error| AppError::platform(format!("Windows notification failed: {error}")))
 }
 
 fn show_windows(

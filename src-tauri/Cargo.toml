@@ -39,6 +39,12 @@ tauri-plugin-single-instance = "2.5.5"
 tauri-plugin-store = "2.5.1"
 tauri-plugin-notification = "2.8"
 urlencoding = "2.1.3"
+thiserror = "2"
+# Structured logging. The subscriber writes to stderr, where `eprintln!` wrote
+# before: no log file, no plugin, no capability. `log` records of dependencies
+# are deliberately not bridged.
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std"] }
 
 [dev-dependencies]
 # Paused-clock tests of the protocol timeouts (`tokio::time::pause`). The
@@ -92,7 +98,18 @@ strip = "symbols"
 [lints.rust]
 unsafe_code = "deny"
 unsafe_op_in_unsafe_fn = "warn"
+# The crate exports `run` and nothing else; `pub` on anything else would claim
+# an interface that does not exist.
+unreachable_pub = "warn"
 
 [lints.clippy]
 unwrap_used = "warn"
 expect_used = "warn"
+# Slicing a string or indexing a buffer by a number a peer chose panics the
+# session. Use `get`, patterns or iterators; where a bound holds by
+# construction, say why in an `#[expect]`.
+string_slice = "warn"
+indexing_slicing = "warn"
+# A discarded `Result` is handled, logged, or marked with the reason it does
+# not matter. Tests are exempt (see the attribute at the top of `lib.rs`).
+let_underscore_must_use = "warn"

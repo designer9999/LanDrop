@@ -1,26 +1,26 @@
 use serde::{Deserialize, Serialize};
 
-pub const TCP_PORT: u16 = 29171;
-pub const CHUNK_SIZE: usize = 262144; // 256KB
-pub const MDNS_SERVICE_TYPE: &str = "_landrop._tcp.local.";
+pub(crate) const TCP_PORT: u16 = 29171;
+pub(crate) const CHUNK_SIZE: usize = 262144; // 256KB
+pub(crate) const MDNS_SERVICE_TYPE: &str = "_landrop._tcp.local.";
 
 /// Peer sends `ack` frames after committing a unit that carried an `id`.
-pub const CAP_ACK: &str = "ack";
+pub(crate) const CAP_ACK: &str = "ack";
 /// Peer understands `chat` frames (edit/delete/react).
-pub const CAP_CHAT: &str = "chat2";
+pub(crate) const CAP_CHAT: &str = "chat2";
 /// Capabilities this build advertises in mDNS TXT (`caps=ack,chat2`) and identity.
-pub const LOCAL_CAPS: &[&str] = &[CAP_ACK, CAP_CHAT];
+pub(crate) const LOCAL_CAPS: &[&str] = &[CAP_ACK, CAP_CHAT];
 /// Bounds applied to capability lists received from the network.
-pub const MAX_CAPS: usize = 16;
-pub const MAX_CAP_BYTES: usize = 32;
+pub(crate) const MAX_CAPS: usize = 16;
+pub(crate) const MAX_CAP_BYTES: usize = 32;
 
-pub fn local_caps() -> Vec<String> {
+pub(crate) fn local_caps() -> Vec<String> {
     LOCAL_CAPS.iter().map(|cap| (*cap).to_string()).collect()
 }
 
 /// Parse a comma-separated TXT `caps` value, dropping empty and oversized
 /// entries. A missing value (LanDrop 1.8.x) parses to an empty list.
-pub fn parse_caps(raw: &str) -> Vec<String> {
+pub(crate) fn parse_caps(raw: &str) -> Vec<String> {
     let mut caps: Vec<String> = Vec::new();
     for cap in raw.split(',').map(str::trim) {
         if cap.is_empty() || cap.len() > MAX_CAP_BYTES || caps.iter().any(|c| c == cap) {
@@ -39,7 +39,7 @@ pub fn parse_caps(raw: &str) -> Vec<String> {
 /// without the new fields is byte-identical to its 1.8.x encoding.
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(tag = "type")]
-pub enum Message {
+pub(crate) enum Message {
     #[serde(rename = "discover")]
     Discover,
     #[serde(rename = "identity")]
@@ -107,20 +107,20 @@ pub enum Message {
 /// interpreted from a received `chat` frame.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
-pub enum ChatEvent {
+pub(crate) enum ChatEvent {
     Edit { id: String, text: String },
     Delete { id: String },
     React { id: String, emoji: Option<String> },
 }
 
 impl ChatEvent {
-    pub fn id(&self) -> &str {
+    pub(crate) fn id(&self) -> &str {
         match self {
             Self::Edit { id, .. } | Self::Delete { id } | Self::React { id, .. } => id,
         }
     }
 
-    pub fn into_message(self) -> Message {
+    pub(crate) fn into_message(self) -> Message {
         match self {
             Self::Edit { id, text } => Message::Chat {
                 kind: "edit".into(),
@@ -144,7 +144,7 @@ impl ChatEvent {
     }
 
     /// Interpret a received `chat` frame; `None` for an unknown or malformed kind.
-    pub fn from_frame(
+    pub(crate) fn from_frame(
         kind: &str,
         id: String,
         text: Option<String>,
