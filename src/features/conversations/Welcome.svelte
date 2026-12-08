@@ -31,9 +31,9 @@
       </div>
       <div class="step">
         <span class="step-num">2</span>
-        <span class="step-text"
-          >Connect to the same LAN or sign in to your shared Tailscale network</span
-        >
+        <span class="step-text">
+          Connect to the same LAN or sign in to your shared Tailscale network
+        </span>
       </div>
       <div class="step">
         <span class="step-num">3</span>

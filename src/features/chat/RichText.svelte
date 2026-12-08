@@ -60,8 +60,10 @@
     {#if token.type === "text"}{token.value}{:else if token.type === "link"}<a
         href={token.href}
         title={token.href}
-        onclick={(event) => open(event, token.href)}>{token.value}</a
-      >{:else if token.type === "code"}<code class="inline-code">{token.value}</code>{:else}
+        onclick={(event) => open(event, token.href)}
+      >
+        {token.value}
+      </a>{:else if token.type === "code"}<code class="inline-code">{token.value}</code>{:else}
       <div class="code-block">
         <div class="code-head">
           <span>{token.lang || "code"}</span>

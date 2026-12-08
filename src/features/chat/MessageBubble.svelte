@@ -150,18 +150,14 @@
             onclick={() => message.replyTo && chat.revealMessage(message.replyTo)}
             disabled={!replyTarget}
           >
-            <span class="quote-author"
-              >{replyTarget
-                ? replyTarget.direction === "sent"
-                  ? "You"
-                  : peerAlias
-                : "Reply"}</span
-            >
-            <span class="quote-text"
-              >{replyTarget
+            <span class="quote-author">
+              {replyTarget ? (replyTarget.direction === "sent" ? "You" : peerAlias) : "Reply"}
+            </span>
+            <span class="quote-text">
+              {replyTarget
                 ? messagePreview(replyTarget)
-                : message.replyPreview || "Original message isn't available"}</span
-            >
+                : message.replyPreview || "Original message isn't available"}
+            </span>
           </button>
         {/if}
 
@@ -226,9 +222,9 @@
                 {#if progress.rateBps}· {fileSizeStr(Math.round(progress.rateBps))}/s{/if}
               </span>
               {#if mine && message.status === "sending"}
-                <button class="progress-cancel" onclick={() => chat.controller.cancel(message.id)}
-                  >Cancel</button
-                >
+                <button class="progress-cancel" onclick={() => chat.controller.cancel(message.id)}>
+                  Cancel
+                </button>
               {/if}
             </div>
           </div>
@@ -264,8 +260,10 @@
             onclick={() => chat.controller.react(message.id, emoji)}
             title={index === reactions.length - 1 && message.reactions?.mine
               ? "Your reaction — click to remove"
-              : `${peerAlias} reacted`}>{emoji}</button
+              : `${peerAlias} reacted`}
           >
+            {emoji}
+          </button>
         {/each}
       </div>
     {/if}
@@ -302,23 +300,28 @@
             ],
             event.currentTarget,
           );
-        }}><Icon name="add_reaction" size={18} /></button
+        }}
       >
+        <Icon name="add_reaction" size={18} />
+      </button>
       <button
         title="Reply"
         aria-label="Reply"
         onclick={() => {
           app.setReplyTo(message.id);
           chat.focusComposer();
-        }}><Icon name="reply" size={18} /></button
+        }}
       >
+        <Icon name="reply" size={18} />
+      </button>
       <button
         title="More"
         aria-label="More actions"
         onclick={(event) =>
           menu.openAt(event.currentTarget, messageMenuEntries(message, app, chat))}
-        ><Icon name="more_vert" size={18} /></button
       >
+        <Icon name="more_vert" size={18} />
+      </button>
     </div>
   {/if}
 </div>

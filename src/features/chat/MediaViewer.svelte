@@ -156,35 +156,39 @@
   }}
 >
   <header class="bar">
-    <button class="tool" onclick={onclose} aria-label="Close" title="Close (Esc)"
-      ><Icon name="arrow_back" size={22} /></button
-    >
+    <button class="tool" onclick={onclose} aria-label="Close" title="Close (Esc)">
+      <Icon name="arrow_back" size={22} />
+    </button>
     <div class="title">
       <span class="name">{item?.name}</span>
       {#if items.length > 1}<span class="count">{index + 1} of {items.length}</span>{/if}
     </div>
     {#if item?.type === "image" && !mobile}
-      <button class="tool" onclick={copyImage} aria-label="Copy image" title="Copy image"
-        ><Icon name="content_copy" size={20} /></button
-      >
+      <button class="tool" onclick={copyImage} aria-label="Copy image" title="Copy image">
+        <Icon name="content_copy" size={20} />
+      </button>
     {/if}
     {#if mobile}
-      <button class="tool" onclick={save} aria-label="Save" title="Save"
-        ><Icon name="download" size={20} /></button
-      >
+      <button class="tool" onclick={save} aria-label="Save" title="Save">
+        <Icon name="download" size={20} />
+      </button>
     {:else}
       <button
         class="tool"
         onclick={() => item && showInExplorer(item.path).catch((e) => onsnackbar?.(errorText(e)))}
         aria-label="Show in folder"
-        title="Show in folder"><Icon name="folder_open" size={20} /></button
+        title="Show in folder"
       >
+        <Icon name="folder_open" size={20} />
+      </button>
       <button
         class="tool"
         onclick={() => item && openFile(item.path).catch((e) => onsnackbar?.(errorText(e)))}
         aria-label="Open with default app"
-        title="Open with default app"><Icon name="open_in_new" size={20} /></button
+        title="Open with default app"
       >
+        <Icon name="open_in_new" size={20} />
+      </button>
     {/if}
   </header>
 
@@ -225,14 +229,14 @@
     {/if}
 
     {#if index > 0}
-      <button class="nav nav-prev" onclick={() => go(-1)} aria-label="Previous"
-        ><Icon name="chevron_left" size={28} /></button
-      >
+      <button class="nav nav-prev" onclick={() => go(-1)} aria-label="Previous">
+        <Icon name="chevron_left" size={28} />
+      </button>
     {/if}
     {#if index < items.length - 1}
-      <button class="nav nav-next" onclick={() => go(1)} aria-label="Next"
-        ><Icon name="chevron_right" size={28} /></button
-      >
+      <button class="nav nav-next" onclick={() => go(1)} aria-label="Next">
+        <Icon name="chevron_right" size={28} />
+      </button>
     {/if}
   </div>
 </div>

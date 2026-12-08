@@ -403,9 +403,9 @@
               class="flex items-center gap-2 h-10 px-3 bg-surface-container-lowest border border-outline-variant rounded-xs"
             >
               <span class="text-tertiary"><Icon name="folder" size={16} /></span>
-              <span class="flex-1 text-xs text-on-surface font-mono truncate"
-                >{app.receiveOptions.outFolder}</span
-              >
+              <span class="flex-1 text-xs text-on-surface font-mono truncate">
+                {app.receiveOptions.outFolder}
+              </span>
               <button
                 class="w-7 h-7 inline-flex items-center justify-center rounded-full
                        text-on-surface-variant hover:text-error cursor-pointer bg-transparent border-none"
@@ -552,9 +552,9 @@
       >
         <strong>Wayland note:</strong> global hotkeys are blocked by Wayland's security model. On
         Hyprland, add to <code>~/.config/hypr/hyprland.conf</code>:<br />
-        <code style="font-size: 10px;"
-          >bind = , F3, exec, hyprctl dispatch focuswindow class:com.landrop.app</code
-        >
+        <code style="font-size: 10px;">
+          bind = , F3, exec, hyprctl dispatch focuswindow class:com.landrop.app
+        </code>
       </div>
     {/if}
     {#if app.hotkeys.enabled}
@@ -687,10 +687,10 @@
         {#if isMobile()}
           <div class="android-update-help">
             <Icon name="install_mobile" size={16} />
-            <span
-              >After download, open the APK from Downloads or the browser notification, then tap
-              Update or Install.</span
-            >
+            <span>
+              After download, open the APK from Downloads or the browser notification, then tap
+              Update or Install.
+            </span>
           </div>
         {:else}
           <div
@@ -740,9 +740,13 @@
               {/if}
             {:else if updater.phase === "ready"}
               <p>Update installed. Restart LanDrop when you're ready.</p>
-              <Button full onclick={() => void updater.restart()} disabled={!!updater.blockedReason}
-                >Restart now</Button
+              <Button
+                full
+                onclick={() => void updater.restart()}
+                disabled={!!updater.blockedReason}
               >
+                Restart now
+              </Button>
             {:else if updater.hasChecked && updater.phase === "idle"}
               <p>You're on the latest version.</p>
             {/if}

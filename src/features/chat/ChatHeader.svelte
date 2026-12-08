@@ -73,9 +73,9 @@
         aria-label="Search in conversation"
         onkeydown={(event) => event.key === "Escape" && closeSearch()}
       />
-      <button class="icon" onclick={closeSearch} aria-label="Close search"
-        ><Icon name="close" size={20} /></button
-      >
+      <button class="icon" onclick={closeSearch} aria-label="Close search">
+        <Icon name="close" size={20} />
+      </button>
     </div>
   {:else}
     {#if !compact}
@@ -90,9 +90,9 @@
         />
         <span class="identity-text">
           <span class="name">{device.alias}</span>
-          <span class="status" class:status-online={device.online}
-            >{peerRouteDescription(device)}</span
-          >
+          <span class="status" class:status-online={device.online}>
+            {peerRouteDescription(device)}
+          </span>
         </span>
       </button>
     {:else}
@@ -106,9 +106,9 @@
       </button>
     {/if}
     <span class="spacer"></span>
-    <button class="icon" onclick={openSearch} aria-label="Search" title="Search (Ctrl+F)"
-      ><Icon name="search" size={20} /></button
-    >
+    <button class="icon" onclick={openSearch} aria-label="Search" title="Search (Ctrl+F)">
+      <Icon name="search" size={20} />
+    </button>
     <button
       class="icon"
       class:icon-active={app.starredOnly}

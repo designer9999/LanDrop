@@ -73,25 +73,25 @@
       <span class="line">
         <span class="name">{device.alias}</span>
         {#if conversation.last}
-          <span class="time" class:time-unread={conversation.unread > 0}
-            >{formatListTime(conversation.last.timestamp)}</span
-          >
+          <span class="time" class:time-unread={conversation.unread > 0}>
+            {formatListTime(conversation.last.timestamp)}
+          </span>
         {/if}
       </span>
       <span class="line">
         {#if draft && (draft.text.trim() || draft.files.length) && !selected}
-          <span class="preview"
-            ><span class="draft">Draft:</span>
+          <span class="preview">
+            <span class="draft">Draft:</span>
             {draft.text.trim() ||
-              `${draft.files.length} attachment${draft.files.length === 1 ? "" : "s"}`}</span
-          >
+              `${draft.files.length} attachment${draft.files.length === 1 ? "" : "s"}`}
+          </span>
         {:else}
           <span class="preview">{preview(conversation)}</span>
         {/if}
         {#if conversation.unread > 0}
-          <span class="badge" aria-label="{conversation.unread} unread"
-            >{conversation.unread > 99 ? "99+" : conversation.unread}</span
-          >
+          <span class="badge" aria-label="{conversation.unread} unread">
+            {conversation.unread > 99 ? "99+" : conversation.unread}
+          </span>
         {:else if device.online && device.network}
           <span class="route" title={peerRouteLabel(device)}>
             <Icon name={device.network === "tailscale" ? "vpn_lock" : "lan"} size={14} />
@@ -120,10 +120,10 @@
     {#if online.length === 0}
       <div class="searching" role="status">
         <span class="radar"><Icon name="radar" size={22} /></span>
-        <span
-          >{app.discoveryError ||
-            "Looking for devices running LanDrop on your network or Tailscale…"}</span
-        >
+        <span>
+          {app.discoveryError ||
+            "Looking for devices running LanDrop on your network or Tailscale…"}
+        </span>
       </div>
     {/if}
     {#each online as conversation (conversation.device.id)}

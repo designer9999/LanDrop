@@ -118,8 +118,10 @@
               onclick={() => {
                 menu.close();
                 entry.onreact(emoji);
-              }}>{emoji}</button
+              }}
             >
+              {emoji}
+            </button>
           {/each}
         </div>
       {/if}
