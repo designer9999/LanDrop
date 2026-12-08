@@ -17,7 +17,7 @@
 @import "tailwindcss" source("./");
 @import "@fontsource-variable/roboto-flex";
 @import "@fontsource-variable/roboto-mono";
-@import "@material-symbols/font-400/rounded.css";
+@import "material-symbols/rounded.css";
 @import "./lib/design/tokens.css";
 
 /* ── 2. Tailwind theme ──────────────────────────────────────────────────
