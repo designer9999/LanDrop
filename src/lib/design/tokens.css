@@ -734,6 +734,8 @@
     var(--md-sys-motion-easing-emphasized);
   --app-motion-loading-step: var(--md-sys-motion-duration-extra-long1)
     var(--md-sys-motion-easing-emphasized);
+  --app-motion-record-pulse: var(--md-sys-motion-duration-extra-long4)
+    var(--md-sys-motion-easing-standard);
 
   /* App: distances an entering layer travels */
   --app-distance-enter-small: 8px;
@@ -778,11 +780,20 @@
   --app-presence-share: 0.25;
   --app-presence-min-size: 8px;
   --app-highlight-duration: 1600ms;
+  --app-timeline-window: 50;
+  --app-timeline-window-step: 30;
+  --app-timeline-window-max: 300;
   --app-log-max-height: 320px;
   --app-code-scroll-fade: var(--md-sys-measurement-space600);
   --app-swatch-size: 40px;
   --app-notice-max-width: 480px;
   --app-notice-text-max-width: 352px;
+  --app-voice-bar-width: 3px;
+  --app-voice-bar-gap: 2px;
+  --app-voice-waveform-height: var(--md-sys-measurement-space400);
+  --app-voice-live-height: var(--md-sys-measurement-space300);
+  --app-voice-player-width: 280px;
+  --app-record-indicator-size: var(--md-sys-measurement-space125);
 }
 
 :root {

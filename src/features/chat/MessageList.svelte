@@ -3,13 +3,20 @@
   Sticks to the newest message while you're at the bottom; otherwise shows a
   jump-to-latest button with the number of messages that arrived meanwhile.
 
+  A conversation can hold tens of thousands of messages, so only a window of
+  it is on the page (render-window.ts): the newest few dozen, or a run from
+  the first unread one. Scrolling near the top adds older messages and near
+  the bottom newer ones, letting the far end go past a maximum, and the row
+  at the top of the view stays where it is on screen meanwhile. Revealing a
+  message, or moving the keyboard to one, brings it into the window first.
+
   For the keyboard the list is one stop: the arrow keys, Home, End, Page Up
   and Page Down move between messages, and Tab walks through the controls of
   the focused message and then leaves the list (roving.ts).
 -->
 <script lang="ts">
   import { onDestroy, onMount, tick, untrack } from "svelte";
-  import { duration } from "$lib/design/tokens";
+  import { appValues, duration } from "$lib/design/tokens";
   import Badge from "$lib/ui/Badge.svelte";
   import Icon from "$lib/ui/Icon.svelte";
   import IconButton from "$lib/ui/IconButton.svelte";
@@ -18,9 +25,36 @@
   import MessageBubble from "./message/MessageBubble.svelte";
   import { getChatContext } from "./chat-context";
   import { isRovingKey, rovingStop, rovingTarget, tabDestination } from "./roving";
+  import {
+    anchorOf,
+    edgeToExtend,
+    extendDown,
+    extendUp,
+    firstVisible,
+    includeIndex,
+    latestRange,
+    openRange,
+    resolveAnchor,
+    scrollAfterChange,
+    type Range,
+    type WindowSizes,
+  } from "./render-window";
   import { getAppState } from "$lib/state/app-state.svelte";
   import type { MessageEntry } from "$lib/state/model";
-  import { buildTimeline, trackArrivals, type ArrivalState } from "$lib/chat/timeline";
+  import {
+    buildTimeline,
+    firstUnreadIndex,
+    keepUnchanged,
+    trackArrivals,
+    type ArrivalState,
+    type TimelineItem,
+  } from "$lib/chat/timeline";
+
+  const SIZES: WindowSizes = {
+    initial: appValues["timeline-window"],
+    step: appValues["timeline-window-step"],
+    max: appValues["timeline-window-max"],
+  };
 
   interface Props {
     messages: readonly MessageEntry[];
@@ -55,18 +89,115 @@
   /** A reveal() owns the scroll position until its smooth scroll has settled. */
   let revealing = false;
   let revealTimer: ReturnType<typeof setTimeout> | undefined;
+  /**
+   * A scroll to the bottom was just asked for, smooth or not. Rows that take
+   * their real height as they come into view move the bottom; for a moment,
+   * unless the reader takes over, the scroll follows it, filtered list or not.
+   */
+  let chasing: ReturnType<typeof smoothScroll> | null = null;
+  let chaseTimer: ReturnType<typeof setTimeout> | undefined;
 
-  const timeline = $derived(
-    buildTimeline(messages, {
-      unreadAfter: filtered ? undefined : app.readMarkers.unreadAfter,
-    }),
-  );
+  // ── The render window ──
+  const ids = $derived(messages.map((m) => m.id));
+  const unreadAfter = $derived(filtered ? undefined : app.readMarkers.unreadAfter);
+  /** Another search, the starred filter or the whole conversation again: the window starts afresh. */
+  const listKey = $derived(filtered ? `filtered:${query}` : "all");
+  /** The first window is the one the conversation opens on; a later list starts at its newest. */
+  let opened = false;
+  let anchor = $derived.by(() => {
+    void listKey;
+    return untrack(() => {
+      const first = opened
+        ? latestRange(ids.length, SIZES)
+        : openRange(ids.length, SIZES, firstUnreadIndex(messages, unreadAfter));
+      opened = true;
+      return anchorOf(ids, first);
+    });
+  });
+  const range = $derived(resolveAnchor(ids, anchor, SIZES));
+  /** The items last laid out: rows whose item is unchanged are not updated again. */
+  let laidOut: TimelineItem[] = [];
+  const timeline = $derived.by(() => {
+    const items = buildTimeline(messages, { unreadAfter, start: range.start, end: range.end });
+    laidOut = keepUnchanged(laidOut, items);
+    return laidOut;
+  });
+  /** The window is changing: no further step until the view has been put back. */
+  let moving = false;
+  /** Work that waited for a frame or a tick finds the list gone: it does nothing. */
+  let destroyed = false;
+  /**
+   * Rows the window adds are history, not news: the live region is silent
+   * while they go in, so a screen reader does not read them out as arrivals.
+   */
+  let quiet = $state(false);
+  let quietFrame = 0;
+
+  /** The row at the top of the view, and where its top edge is on screen. */
+  function rowAtTop(): { element: HTMLElement; top: number } | null {
+    if (!scroller) return null;
+    const rows = scroller.querySelectorAll<HTMLElement>("[data-message-id]");
+    const viewTop = scroller.getBoundingClientRect().top;
+    const index = firstVisible(
+      rows.length,
+      (row) => rows[row].getBoundingClientRect().bottom,
+      viewTop,
+    );
+    return index < 0
+      ? null
+      : { element: rows[index], top: rows[index].getBoundingClientRect().top };
+  }
+
+  function silenceLiveRegion() {
+    quiet = true;
+    cancelAnimationFrame(quietFrame);
+    // Two frames: the rows have been laid out, and seen by assistive technology, by then.
+    quietFrame = requestAnimationFrame(() => {
+      quietFrame = requestAnimationFrame(() => (quiet = false));
+    });
+  }
+
+  /**
+   * Put another window on the page. The row at the top of the view stays
+   * where it is on screen when the new window still has it; resolves with
+   * whether it did (a window moved far away has to be jumped to instead).
+   */
+  async function setWindow(next: Range): Promise<boolean> {
+    if (next.start === range.start && next.end === range.end) return true;
+    const pinned = rowAtTop();
+    moving = true;
+    silenceLiveRegion();
+    anchor = anchorOf(ids, next);
+    await tick();
+    moving = false;
+    if (destroyed || !scroller || !pinned?.element.isConnected) return false;
+    // Where the browser anchors scrolling itself this is already done, and the difference is 0.
+    const top = pinned.element.getBoundingClientRect().top;
+    if (top !== pinned.top) {
+      scroller.scrollTop = scrollAfterChange(scroller.scrollTop, pinned.top, top);
+    }
+    return true;
+  }
+
+  /** Add messages at the end of the window the view is close to, if it leaves any out. */
+  function extendNearEdge() {
+    if (destroyed || !scroller || moving || revealing) return;
+    const edge = edgeToExtend(scroller, range, ids.length);
+    if (!edge) return;
+    const step = edge === "up" ? extendUp : extendDown;
+    void setWindow(step(range, ids.length, SIZES)).then(handleScroll);
+  }
+
+  /** Make message `index` part of the window; resolves with whether the view stayed in place. */
+  function bringIntoWindow(index: number): Promise<boolean> {
+    return setWindow(includeIndex(range, ids.length, index, SIZES));
+  }
 
   // ── Keyboard: one message at a time is the list's Tab stop ──
   /** The message focus was last on. */
   let stopId = $state<string | null>(null);
-  const ids = $derived(messages.map((m) => m.id));
-  const currentId = $derived(rovingStop(ids, stopId));
+  /** Only a message on the page can be the stop. */
+  const currentId = $derived(rovingStop(ids.slice(range.start, range.end), stopId));
 
   function rowOf(target: EventTarget | null): HTMLElement | null {
     return target instanceof HTMLElement ? target.closest<HTMLElement>("[data-message-id]") : null;
@@ -108,7 +239,14 @@
     if (!isRovingKey(event.key) || !(event.target as HTMLElement).matches("[data-bubble]")) return;
     const target = rovingTarget(ids.length, ids.indexOf(row.dataset.messageId ?? ""), event.key);
     event.preventDefault();
-    if (target !== null) bubbleOf(ids[target])?.focus();
+    if (target !== null) void focusMessage(target);
+  }
+
+  /** Focus a message, putting it on the page first when the window leaves it out. */
+  async function focusMessage(index: number) {
+    const id = ids[index];
+    await bringIntoWindow(index);
+    bubbleOf(id)?.focus();
   }
 
   function handleFocusIn(event: FocusEvent) {
@@ -141,16 +279,39 @@
   }
 
   function scrollToBottom(smooth = false) {
-    if (!scroller) return;
+    if (destroyed || !scroller) return;
     markSeen();
-    scroller.scrollTo({ top: scroller.scrollHeight, behavior: smooth ? smoothScroll() : "auto" });
+    const behavior = smooth ? smoothScroll() : "auto";
+    chasing = behavior;
+    clearTimeout(chaseTimer);
+    chaseTimer = setTimeout(() => (chasing = null), duration["extra-long4"]);
+    scroller.scrollTo({ top: scroller.scrollHeight, behavior });
+  }
+
+  /**
+   * Go to the newest message. When the window stops short of it, the newest
+   * are put on the page first, and the view jumps unless it could stay.
+   */
+  async function showLatest(smooth: boolean) {
+    const count = ids.length;
+    if (range.end < count) {
+      if (!(await setWindow(latestRange(count, SIZES)))) smooth = false;
+    } else if (range.end - range.start > SIZES.max) {
+      // Arrivals grew the window past its maximum: the oldest on the page go.
+      await setWindow({ start: count - SIZES.max, end: count });
+    } else {
+      await tick();
+    }
+    scrollToBottom(smooth);
   }
 
   function handleScroll() {
-    if (!scroller) return;
+    if (destroyed || !scroller) return;
     const { scrollTop, scrollHeight, clientHeight } = scroller;
-    atBottom = scrollHeight - scrollTop - clientHeight < 80;
+    // The bottom of the page is the bottom of the conversation only when the window reaches the newest.
+    atBottom = range.end === ids.length && scrollHeight - scrollTop - clientHeight < 80;
     if (atBottom) markSeen();
+    extendNearEdge();
   }
 
   // A conversation was opened (the list is created anew for each one): land on
@@ -170,6 +331,22 @@
     return () => cancelAnimationFrame(frame);
   });
 
+  // Whatever changed what is on the page (an arrival, a deletion, a window
+  // shorter than the view), there may be room for more at an end in view.
+  $effect(() => {
+    void timeline;
+    void tick().then(extendNearEdge);
+  });
+
+  // Another search, or the starred filter: its window starts at the newest
+  // match, and so does the view.
+  let shownList = untrack(() => listKey);
+  $effect(() => {
+    if (listKey === shownList) return;
+    shownList = listKey;
+    if (filtered) untrack(() => scrollToBottom());
+  });
+
   // New messages: follow when at the bottom (or when we sent one). Arrivals are
   // told apart by id, so a deletion or a lifted filter is never taken for one.
   $effect(() => {
@@ -183,8 +360,12 @@
         // scrolls on from here.
         atBottom = true;
         scrollToBottom();
-      } else if (added.length > 0 && (atBottom || added.some((m) => m.direction === "sent"))) {
-        void tick().then(() => !revealing && scrollToBottom(true));
+      } else if (
+        added.length > 0 &&
+        !revealing &&
+        (atBottom || added.some((m) => m.direction === "sent"))
+      ) {
+        void showLatest(true);
       }
     });
   });
@@ -195,27 +376,53 @@
     if (!scroller) return;
     const content = scroller.firstElementChild;
     const observer = new ResizeObserver(() => {
-      if (atBottom && !filtered && !revealing) scrollToBottom();
+      if (revealing) return;
+      if (chasing) scrollToBottom(chasing === "smooth");
+      else if (atBottom && !filtered) scrollToBottom();
     });
     observer.observe(scroller);
     if (content) observer.observe(content);
     return () => observer.disconnect();
   });
 
+  /**
+   * Scroll to a message and centre it, putting it on the page first when the
+   * window leaves it out. False when the list does not have it.
+   */
   export function reveal(id: string) {
-    const row = scroller?.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(id)}"]`);
-    if (!row) return false;
-    // Hold the bottom pin while the smooth scroll runs. Rows that take their
-    // real height on the way, or a list that just grew back from a filter,
-    // would otherwise pull the view down again.
+    const index = ids.indexOf(id);
+    if (index < 0) return false;
+    // Hold the bottom pin, and the window, while the scroll runs. Rows that
+    // take their real height on the way, or a list that just grew back from a
+    // filter, would otherwise pull the view down again.
     revealing = true;
+    chasing = null;
     clearTimeout(revealTimer);
-    revealTimer = setTimeout(() => (revealing = false), duration["extra-long4"]);
-    row.scrollIntoView({ block: "center", behavior: smoothScroll() });
+    void bringIntoWindow(index).then((stayed) => {
+      if (destroyed) return;
+      const row = scroller?.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(id)}"]`);
+      // A window that moved far away has nothing to scroll through: jump.
+      row?.scrollIntoView({ block: "center", behavior: stayed ? smoothScroll() : "auto" });
+      clearTimeout(revealTimer);
+      revealTimer = setTimeout(() => {
+        revealing = false;
+        handleScroll();
+      }, duration["extra-long4"]);
+    });
     return true;
   }
 
-  onDestroy(() => clearTimeout(revealTimer));
+  /** The reader scrolls or touches: a scroll to the newest under way stops following. */
+  function takeOver() {
+    chasing = null;
+  }
+
+  onDestroy(() => {
+    destroyed = true;
+    clearTimeout(revealTimer);
+    clearTimeout(chaseTimer);
+    cancelAnimationFrame(quietFrame);
+  });
 </script>
 
 <div class="list">
@@ -224,6 +431,9 @@
     bind:this={scroller}
     class="scroller"
     onscroll={handleScroll}
+    onwheel={takeOver}
+    ontouchstart={takeOver}
+    onpointerdown={takeOver}
     onkeydown={handleKeydown}
     onfocusin={handleFocusIn}
   >
@@ -231,7 +441,7 @@
       class="column"
       role="log"
       aria-label="Messages with {peerAlias}"
-      aria-live="polite"
+      aria-live={quiet ? "off" : "polite"}
       aria-relevant="additions"
     >
       {#each timeline as item (item.key)}
@@ -264,7 +474,7 @@
         class="shadow-level2"
         title="Jump to latest"
         aria-label={unseen > 0 ? `Jump to latest message, ${unseen} new` : "Jump to latest message"}
-        onclick={() => scrollToBottom(true)}
+        onclick={() => void showLatest(true)}
       >
         {#if unseen > 0}
           <Badge value={unseen} max={99}><Icon name="keyboard_arrow_down" /></Badge>

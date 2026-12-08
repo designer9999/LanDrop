@@ -14,6 +14,15 @@ pub(crate) fn request_bytes<'a>(request: &'a Request<'_>) -> Result<Cow<'a, [u8]
     body_bytes(request.body(), MAX_UPLOAD_BYTES)
 }
 
+/// Bytes of a raw-body command whose own limit is below the upload limit,
+/// refused by length before an Android byte array is converted.
+pub(crate) fn request_bytes_up_to<'a>(
+    request: &'a Request<'_>,
+    max_bytes: usize,
+) -> Result<Cow<'a, [u8]>, AppError> {
+    body_bytes(request.body(), max_bytes.min(MAX_UPLOAD_BYTES))
+}
+
 /// The limit is enforced on the length alone, before a raw body is touched or
 /// a JSON array is converted, so an oversized body is never duplicated.
 fn body_bytes(body: &InvokeBody, max_bytes: usize) -> Result<Cow<'_, [u8]>, AppError> {

@@ -74,6 +74,16 @@ pub fn run() {
         );
     }
 
+    // Voice notes: the webview may use the microphone. Every recording starts
+    // with the user's click on the record button, which is the consent; the
+    // operating system's own microphone setting (and the macOS prompt) still
+    // applies. Without this, WebKitGTK refuses every capture request. Android
+    // keeps its own runtime-permission flow in the generated WebChromeClient.
+    #[cfg(desktop)]
+    {
+        builder = builder.on_permission_request(|_, kind| app::webview_permission(kind));
+    }
+
     // Global shortcut plugin — desktop only
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     {
@@ -102,6 +112,7 @@ pub fn run() {
             commands::get_thumbnail,
             commands::get_platform_info,
             commands::save_clipboard_image,
+            commands::save_voice_note,
             commands::get_clipboard_files,
             commands::read_file_preview,
             commands::set_mica,

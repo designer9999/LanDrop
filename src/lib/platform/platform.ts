@@ -8,6 +8,16 @@ const userAgent = typeof navigator === "undefined" ? "" : navigator.userAgent;
 export const IS_MOBILE = /Android|iPhone|iPad|iPod/i.test(userAgent);
 export const IS_ANDROID = /Android/i.test(userAgent);
 export const IS_WINDOWS = /Windows/i.test(userAgent);
+export const IS_MACOS = !IS_MOBILE && /Macintosh|Mac OS X/i.test(userAgent);
+
+/** This platform, by the name the microphone help uses. */
+export const PLATFORM_NAME: "android" | "windows" | "macos" | "linux" = IS_ANDROID
+  ? "android"
+  : IS_WINDOWS
+    ? "windows"
+    : IS_MACOS
+      ? "macos"
+      : "linux";
 
 export async function getPlatformInfo(): Promise<PlatformInfo> {
   return invokeCommand<PlatformInfo>("get_platform_info");

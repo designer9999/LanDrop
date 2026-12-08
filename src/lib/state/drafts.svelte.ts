@@ -4,7 +4,7 @@
  * open (the quick-send hotkey) wait in the unassigned draft.
  */
 import type { FileInfo } from "$lib/platform/types";
-import type { Draft, MessageEntry, SelectedFile } from "./model";
+import type { Draft, MessageEntry, SelectedFile, VoiceMeta } from "./model";
 
 /** Draft key for attachments queued before any conversation is open. */
 const UNASSIGNED = "";
@@ -25,6 +25,13 @@ export class DraftsState {
   /** Attachments queued before any conversation was opened. */
   readonly unassignedFileCount = $derived(this.byPeer[UNASSIGNED]?.files.length ?? 0);
 
+  /**
+   * Called with the files of voice notes removed from a draft unsent: the
+   * user removed one, or its conversation was forgotten. They are app-owned
+   * recordings, so they can be deleted unless a message shows them.
+   */
+  onFilesDiscarded: ((paths: string[]) => void) | null = null;
+
   /** The draft of a conversation, or the unassigned one for null. */
   get(peerId: string | null): Draft {
     return this.byPeer[peerId ?? UNASSIGNED] ?? EMPTY;
@@ -44,9 +51,21 @@ export class DraftsState {
    * drops) capture the target first so switching conversations mid-save can't
    * redirect the file to someone else.
    */
-  addFile(peerId: string | null, path: string, info: FileInfo | null) {
+  addFile(peerId: string | null, path: string, info: FileInfo | null, voice?: VoiceMeta) {
     if (this.get(peerId).files.some((file) => file.path === path)) return;
-    this.update(peerId, (draft) => ({ ...draft, files: [...draft.files, { path, info }] }));
+    const file: SelectedFile = voice ? { path, info, voice } : { path, info };
+    this.update(peerId, (draft) => ({ ...draft, files: [...draft.files, file] }));
+  }
+
+  /** Take a file out of a draft unsent. A voice note's recording is let go. */
+  removeFile(peerId: string | null, path: string) {
+    const removed = this.get(peerId).files.filter((file) => file.path === path);
+    if (removed.length === 0) return;
+    this.update(peerId, (draft) => ({
+      ...draft,
+      files: draft.files.filter((file) => file.path !== path),
+    }));
+    this.#discard(removed);
   }
 
   /** Remove exactly the queue entries that were sent; anything added meanwhile stays. */
@@ -66,8 +85,14 @@ export class DraftsState {
   }
 
   forget(peerId: string) {
-    const { [peerId]: _forgotten, ...rest } = this.byPeer;
+    const { [peerId]: forgotten, ...rest } = this.byPeer;
     this.byPeer = rest;
+    if (forgotten) this.#discard(forgotten.files);
+  }
+
+  #discard(files: readonly SelectedFile[]) {
+    const recordings = files.filter((file) => file.voice).map((file) => file.path);
+    if (recordings.length > 0) this.onFilesDiscarded?.(recordings);
   }
 }
 
@@ -122,7 +147,7 @@ export class ActiveDraft {
   }
 
   removeFile(path: string) {
-    this.#update((draft) => ({ ...draft, files: draft.files.filter((f) => f.path !== path) }));
+    this.#drafts.removeFile(this.#peerId(), path);
   }
 
   setReplyTo(messageId: string | null) {

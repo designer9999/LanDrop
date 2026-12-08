@@ -1,9 +1,10 @@
 /**
- * Media the webview may display, by file extension. These mirror the backend
- * lists in src-tauri (commands/fs_info.rs: MEDIA_IMAGE_EXTS, MEDIA_VIDEO_EXTS and
- * THUMBNAIL_EXTS) and must stay identical to them: the backend refuses every
- * other extension for the asset scope and for thumbnails, so a type listed
- * only here renders as a broken tile.
+ * Media the webview may display or play, by file extension. These mirror the
+ * backend lists (src-tauri/src/media/scope.rs: MEDIA_IMAGE_EXTS,
+ * MEDIA_VIDEO_EXTS, MEDIA_AUDIO_EXTS; media/thumbnails.rs: THUMBNAIL_EXTS)
+ * and a test that reads those files keeps them identical: the backend refuses
+ * every other extension for the asset scope and for thumbnails, so a type
+ * listed only here renders as a broken tile.
  */
 export const IMAGE_EXTS = new Set([
   ".jpg",
@@ -19,6 +20,17 @@ export const IMAGE_EXTS = new Set([
   ".avif",
 ]);
 export const VIDEO_EXTS = new Set([".mp4", ".m4v", ".webm", ".mov", ".ogv", ".mkv"]);
+/** Audio, played inline. Voice notes are .m4a, .weba (never .webm: that is video) or .ogg. */
+export const AUDIO_EXTS = new Set([
+  ".m4a",
+  ".weba",
+  ".ogg",
+  ".opus",
+  ".mp3",
+  ".wav",
+  ".aac",
+  ".flac",
+]);
 /** Images the backend can decode into a cached thumbnail; the rest show at full size. */
 export const THUMBNAIL_EXTS = new Set([
   ".jpg",
@@ -57,6 +69,10 @@ export function isVideo(nameOrExt: string): boolean {
   return VIDEO_EXTS.has(fileExtension(nameOrExt));
 }
 
+export function isAudio(nameOrExt: string): boolean {
+  return AUDIO_EXTS.has(fileExtension(nameOrExt));
+}
+
 export function canThumbnail(nameOrExt: string): boolean {
   return THUMBNAIL_EXTS.has(fileExtension(nameOrExt));
 }
@@ -79,14 +95,28 @@ const MEDIA_MIME: Record<string, string> = {
   ".mov": "video/quicktime",
   ".ogv": "video/ogg",
   ".mkv": "video/x-matroska",
+  ".m4a": "audio/mp4",
+  ".weba": "audio/webm",
+  ".ogg": "audio/ogg",
+  ".opus": "audio/ogg",
+  ".mp3": "audio/mpeg",
+  ".wav": "audio/wav",
+  ".aac": "audio/aac",
+  ".flac": "audio/flac",
 };
 
+const FALLBACK_MIME = { image: "image/jpeg", video: "video/mp4", audio: "audio/mp4" } as const;
+
 /**
- * MIME type for a displayable image or video. `kind` decides the fallback for a
- * name without a known extension (Android content:// names often have none).
+ * MIME type for a displayable image, video or audio file. `kind` decides the
+ * fallback for a name without a known extension (Android content:// names
+ * often have none).
  */
-export function mediaMimeFromName(nameOrExt: string, kind: "image" | "video" = "image"): string {
-  return MEDIA_MIME[fileExtension(nameOrExt)] ?? (kind === "video" ? "video/mp4" : "image/jpeg");
+export function mediaMimeFromName(
+  nameOrExt: string,
+  kind: "image" | "video" | "audio" = "image",
+): string {
+  return MEDIA_MIME[fileExtension(nameOrExt)] ?? FALLBACK_MIME[kind];
 }
 
 /**

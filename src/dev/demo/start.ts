@@ -14,8 +14,9 @@ import { getThemeState } from "$lib/theme/theme-store.svelte";
 import App from "../../App.svelte";
 import { DEMO_CLIP, DEMO_PICTURES } from "./assets";
 import { installDemoBackend, type DemoBackend } from "./backend";
+import { withLargeHistory } from "./large";
 import { parseScene, unframed, type Openable, type Scene } from "./scene";
-import { buildDemoWorld, demoFileInfo, MESSAGES, PEERS, type DemoWorld } from "./seed";
+import { buildDemoWorld, demoFileInfo, MESSAGES, PEERS, voiceNote, type DemoWorld } from "./seed";
 
 const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
@@ -195,6 +196,18 @@ async function open(name: Openable, backend: DemoBackend) {
     case "log":
       await click("button[aria-controls]", "Debug log");
       return reveal("#settings-log");
+    case "play":
+      (await find(message("voiceIn")))?.scrollIntoView({ block: "center" });
+      await click(`${message("voiceIn")} button[aria-label^="Play"]`);
+      return wait(1500);
+    case "record":
+      await click('button[aria-label="Record voice message"]');
+      return wait(2600);
+    case "voicedraft": {
+      const note = voiceNote("draft", "48.0 KB");
+      app.drafts.addFile(peer, note.path, demoFileInfo(note.path), note.voice);
+      return tick();
+    }
   }
 }
 
@@ -228,7 +241,7 @@ export function startDemo(target: HTMLElement) {
   }
   applyTheme(scene);
 
-  const world = buildDemoWorld();
+  const world = withLargeHistory(buildDemoWorld(), window.location.search);
   const backend = installDemoBackend({
     world,
     empty: scene.screen === "welcome" || scene.screen === "error",

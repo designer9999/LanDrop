@@ -1,8 +1,8 @@
 <!--
   One message: the bubble and what goes in it, in this order — reply quote,
-  media grid, files, live transfer progress, selectable rich text, and the
-  time/delivery line — with reactions and a failure line beneath, and quick
-  actions beside it. Right-click, long-press or the keyboard menu key opens the
+  media grid, voice notes and other audio, files, live transfer progress,
+  selectable rich text, and the time/delivery line — with reactions and a
+  failure line beneath, and quick actions beside it. Right-click, long-press or the keyboard menu key opens the
   full menu. Each part is its own component in this folder.
 
   A bubble is not a Material component: its measures are the app's own
@@ -15,6 +15,7 @@
 <script lang="ts">
   import { onDestroy } from "svelte";
   import Icon from "$lib/ui/Icon.svelte";
+  import AudioMessage from "./AudioMessage.svelte";
   import DeliveryFailure from "./DeliveryFailure.svelte";
   import FileList from "./FileList.svelte";
   import HoverActions from "./HoverActions.svelte";
@@ -65,6 +66,7 @@
   // Attachments by kind: each kind has its own part below.
   const attachments = $derived(message.attachments ?? []);
   const media = $derived(attachments.filter((a) => a.type === "image" || a.type === "video"));
+  const audio = $derived(attachments.filter((a) => a.type === "audio"));
   const files = $derived(attachments.filter((a) => a.type === "file" || a.type === "folder"));
   const receiving = $derived(message.status === "receiving" && attachments.length === 0);
   const bigEmoji = $derived(
@@ -72,7 +74,16 @@
   );
   /** Nothing follows the media: the time is drawn over its corner. */
   const mediaLast = $derived(
-    media.length > 0 && files.length === 0 && !message.text && !progress && !message.deleted,
+    media.length > 0 &&
+      audio.length === 0 &&
+      files.length === 0 &&
+      !message.text &&
+      !progress &&
+      !message.deleted,
+  );
+  /** Nothing follows the audio: the time sits at the end of its last time row. */
+  const audioLast = $derived(
+    audio.length > 0 && files.length === 0 && !message.text && !progress && !message.deleted,
   );
   const failed = $derived(message.status === "failed" && !message.deleted);
   /** It may have arrived: the bubble keeps its colours, the line under it says so. */
@@ -169,14 +180,25 @@
           </div>
         {/if}
 
-        <!-- Attachments, one part per kind. A voice note or other audio
-             attachment gets its own part here, next to media and files. -->
+        <!-- Attachments, one part per kind. -->
         {#if media.length > 0}
           <div class="media">
             <MediaGrid items={media} onopen={(item) => chat.openMedia(message.id, item.path)} />
             {#if mediaLast}
               <span class="media-meta media-veil">{@render meta()}</span>
             {/if}
+          </div>
+        {/if}
+
+        {#if audio.length > 0}
+          <div class="part part-audio">
+            {#each audio as item, index (item.path)}
+              <AudioMessage
+                attachment={item}
+                key="{message.id}|{item.path}"
+                trailing={audioLast && index === audio.length - 1 ? meta : undefined}
+              />
+            {/each}
           </div>
         {/if}
 
@@ -208,7 +230,7 @@
           <div class="part" class:text-emoji={bigEmoji}>
             <RichText text={message.text} {query} trailing={meta} />
           </div>
-        {:else if !mediaLast}
+        {:else if !mediaLast && !audioLast}
           <div class="part part-meta">{@render meta()}</div>
         {/if}
       {/if}
@@ -386,6 +408,14 @@
     border-radius: var(--md-sys-shape-corner-full);
     /* The veil sets the colour; the meta line follows it. */
     --bubble-meta: currentColor;
+  }
+
+  .part-audio {
+    display: flex;
+    flex-direction: column;
+    gap: var(--md-sys-measurement-space100);
+    /* The play button sits a little closer to the bubble's edge than text. */
+    padding-inline-start: var(--app-bubble-padding-block);
   }
 
   .part-line {

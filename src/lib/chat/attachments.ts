@@ -1,9 +1,10 @@
 /** Build history attachments from outgoing selections and incoming batch details. */
-import type { MessageAttachment, SelectedFile } from "$lib/state/model";
+import type { MessageAttachment, MessageEntry, SelectedFile, VoiceMeta } from "$lib/state/model";
 import {
   fileNameFromPath,
   fileSizeStr,
   getReceivedFolderPath,
+  isAudio,
   isImage,
   isVideo,
   limitHistoryItems,
@@ -15,7 +16,20 @@ const MAX_HISTORY_ITEMS = 100;
 export function attachmentType(name: string): MessageAttachment["type"] {
   if (isImage(name)) return "image";
   if (isVideo(name)) return "video";
+  if (isAudio(name)) return "audio";
   return "file";
+}
+
+/**
+ * The voice metadata a send of this message carries: only a message whose one
+ * attachment, and one sent file, is a voice note. Anything else is sent as
+ * ordinary files (the backend refuses voice metadata for more than one).
+ */
+export function voiceOf(message: MessageEntry): VoiceMeta | undefined {
+  const attachments = message.attachments ?? [];
+  if (attachments.length !== 1 || (message.sendPaths?.length ?? 0) > 1) return undefined;
+  const [only] = attachments;
+  return only.type === "audio" ? only.voice : undefined;
 }
 
 /** Attachments for an outgoing message, before anything is sent. */
@@ -30,6 +44,7 @@ export function attachmentsFromSelection(files: readonly SelectedFile[]): Messag
       type: isFolder ? "folder" : attachmentType(name),
     };
     if (isFolder && file.info?.count) attachment.fileCount = file.info.count;
+    if (file.voice && attachment.type === "audio") attachment.voice = file.voice;
     return attachment;
   });
 }
@@ -38,11 +53,13 @@ export function attachmentsFromSelection(files: readonly SelectedFile[]): Messag
  * Group received files: top-level folders become one folder attachment each.
  * `fileCount` is how many files the receive wrote; the details list only some
  * of a large batch. When they all belong to one folder, that folder counts
- * every file (its size stays that of the listed ones).
+ * every file (its size stays that of the listed ones). `voice` is the
+ * metadata of a received voice note, which is one audio file.
  */
 export function attachmentsFromReceived(
   details: ReadonlyArray<{ name: string; path: string; size: number }>,
   fileCount = details.length,
+  voice?: VoiceMeta,
 ): MessageAttachment[] {
   const folders = new Map<string, Array<{ name: string; path: string; size: number }>>();
   const loose: Array<{ name: string; path: string; size: number }> = [];
@@ -84,5 +101,7 @@ export function attachmentsFromReceived(
       type: attachmentType(entry.name),
     });
   }
+  const [only] = attachments;
+  if (voice && attachments.length === 1 && only.type === "audio") only.voice = voice;
   return attachments;
 }

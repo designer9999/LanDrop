@@ -1,7 +1,8 @@
 /**
  * Decides how the user hears about incoming traffic: the chime, a native
  * notification when the window is not in front, and popping the window up.
- * All three follow the notification settings.
+ * All three follow the notification settings; the chime also waits for no
+ * voice note to be recording or playing.
  */
 import type { AppState } from "$lib/state/app-state.svelte";
 import { errorText } from "$lib/utils/errors";
@@ -20,7 +21,8 @@ export class Notifier {
   messageArrived(peerId: string, body: string) {
     const { settings, logs } = this.#app;
     if (settings.notificationsEnabled) {
-      this.#ports.playSound();
+      // Never over a voice note being recorded (it would be in it) or played.
+      if (!this.#ports.audioBusy()) this.#ports.playSound();
       if (!this.#ports.windowFocused()) {
         this.#ports
           .nativeNotification(this.#alias(peerId, "LanDrop"), body || "New message", {

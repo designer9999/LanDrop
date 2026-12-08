@@ -5,14 +5,21 @@
   and copied files; Enter sends, Shift+Enter adds a line, ↑ edits your last
   message, Esc cancels a reply or edit.
 
+  The action button records a voice note while there is nothing to send:
+  one click starts, and the bar becomes the recording bar until the note is
+  sent or deleted. The recording itself lives in the chat controller, not
+  here, because this component is rebuilt for every conversation.
+
   The field shows its focus by the container's outline, since the field
   itself has none.
 -->
 <script lang="ts">
   import Icon from "$lib/ui/Icon.svelte";
   import IconButton from "$lib/ui/IconButton.svelte";
+  import { tick } from "svelte";
   import AttachmentTray from "./AttachmentTray.svelte";
   import ComposerBanner from "./ComposerBanner.svelte";
+  import RecordingBar from "./RecordingBar.svelte";
   import { getClipboardFiles, saveClipboardImage } from "$lib/platform/clipboard";
   import { getFileInfo } from "$lib/platform/files";
   import { IS_MOBILE } from "$lib/platform/platform";
@@ -34,6 +41,8 @@
   const app = getAppState();
   const draft = app.draft;
   const chat = getChatContext();
+  const voice = chat.controller.voice;
+  const recorder = voice.recorder;
 
   let field: HTMLTextAreaElement | undefined = $state();
   /** Clipboard images that are being saved and are not in the tray yet. */
@@ -47,6 +56,14 @@
   const canSend = $derived(editing ? !!draft.text.trim() : online && pasting === 0 && hasContent);
   const fieldDisabled = $derived(!online && !editing && !draft.text);
   const showTray = $derived((draft.hasFiles || pasting > 0) && !editing);
+  /** A voice note is being recorded (or waits to be sent) in this conversation. */
+  const recordingHere = $derived(recorder.engaged && recorder.peerId === app.activeDeviceId);
+  /** The action slot records while there is nothing to send. */
+  const showRecord = $derived(
+    recorder.available && !editing && !hasContent && pasting === 0 && !recordingHere,
+  );
+
+  let recordingBar: RecordingBar | undefined = $state();
 
   export function focus() {
     field?.focus();
@@ -86,6 +103,28 @@
   function send() {
     if (!canSend) return;
     void chat.controller.sendDraft();
+  }
+
+  /** `fromKeyboard`: the button was pressed with a key (a click without a pointer). */
+  async function startRecording(fromKeyboard: boolean) {
+    const peerId = app.activeDeviceId;
+    if (!peerId || !online) return;
+    const started = voice.start(peerId);
+    await tick();
+    recordingBar?.focus(fromKeyboard);
+    await started;
+  }
+
+  async function discardRecording() {
+    voice.discard();
+    await tick();
+    field?.focus();
+  }
+
+  async function sendRecording() {
+    await voice.send();
+    await tick();
+    if (!IS_MOBILE) field?.focus();
   }
 
   function cancelMode() {
@@ -170,48 +209,66 @@
     {/if}
 
     <div class="bar">
-      {#if !editing}
-        <IconButton
-          title="Attach"
-          aria-label="Attach"
-          aria-haspopup="menu"
-          disabled={!online}
-          onclick={(event) => openAttachMenu(event.currentTarget)}
-        >
-          <Icon name="add" />
-        </IconButton>
+      {#if recordingHere}
+        <RecordingBar
+          bind:this={recordingBar}
+          {recorder}
+          onsend={() => void sendRecording()}
+          ondiscard={() => void discardRecording()}
+        />
+      {:else}
+        {#if !editing}
+          <IconButton
+            title="Attach"
+            aria-label="Attach"
+            aria-haspopup="menu"
+            disabled={!online}
+            onclick={(event) => openAttachMenu(event.currentTarget)}
+          >
+            <Icon name="add" />
+          </IconButton>
+        {/if}
+        <textarea
+          bind:this={field}
+          bind:value={draft.text}
+          class="field type-body-large"
+          class:field-leading={!!editing}
+          rows="1"
+          placeholder={editing
+            ? "Edit your message"
+            : online
+              ? `Message ${peerAlias}`
+              : `${peerAlias} is offline`}
+          disabled={fieldDisabled}
+          onkeydown={handleKeydown}
+          onpaste={handlePaste}
+          aria-label={editing ? "Edit your message" : `Message ${peerAlias}`}
+          spellcheck="true"></textarea>
+        <!-- The action slot at the end of the bar: record while the field is
+             empty and nothing is attached, send once there is something to send. -->
+        <div class="action" data-composer-action>
+          {#if showRecord}
+            <IconButton
+              variant="filled"
+              title="Record voice message"
+              disabled={!online}
+              onclick={(event) => void startRecording(event.detail === 0)}
+            >
+              <Icon name="mic" filled />
+            </IconButton>
+          {:else}
+            <IconButton
+              variant="filled"
+              title={editing ? "Save edit (Enter)" : "Send (Enter)"}
+              aria-label={editing ? "Save edit" : "Send"}
+              disabled={!canSend}
+              onclick={send}
+            >
+              <Icon name={editing ? "check" : "send"} filled />
+            </IconButton>
+          {/if}
+        </div>
       {/if}
-      <textarea
-        bind:this={field}
-        bind:value={draft.text}
-        class="field type-body-large"
-        class:field-leading={!!editing}
-        rows="1"
-        placeholder={editing
-          ? "Edit your message"
-          : online
-            ? `Message ${peerAlias}`
-            : `${peerAlias} is offline`}
-        disabled={fieldDisabled}
-        onkeydown={handleKeydown}
-        onpaste={handlePaste}
-        aria-label={editing ? "Edit your message" : `Message ${peerAlias}`}
-        spellcheck="true"></textarea>
-      <!-- The action slot at the end of the bar. Send is the only action today.
-           A record button for voice notes belongs here: it takes send's place
-           while the field is empty and nothing is attached, and send takes it
-           back once there is something to send. -->
-      <div class="action" data-composer-action>
-        <IconButton
-          variant="filled"
-          title={editing ? "Save edit (Enter)" : "Send (Enter)"}
-          aria-label={editing ? "Save edit" : "Send"}
-          disabled={!canSend}
-          onclick={send}
-        >
-          <Icon name={editing ? "check" : "send"} filled />
-        </IconButton>
-      </div>
     </div>
   </div>
 </div>

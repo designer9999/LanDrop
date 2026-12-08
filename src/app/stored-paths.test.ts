@@ -66,6 +66,55 @@ describe("repairStoredMessagePaths", () => {
     expect(folder.children?.[0].path).toBe("D:\\Downloads\\trip\\a.jpg");
   });
 
+  it("asks nothing about a file the history already places in the receive folder", async () => {
+    const { app, fileExists } = setup([]);
+    received(app, "m1", "a.txt", "D:\\Downloads\\a.txt");
+
+    expect(await repairStoredMessagePaths(app, fileExists)).toBe(0);
+    expect(fileExists).not.toHaveBeenCalled();
+  });
+
+  it("re-links everything it finds in one change to the history", async () => {
+    const { app, fileExists } = setup(["D:\\Downloads\\a.txt", "D:\\Downloads\\b.txt"]);
+    received(app, "m1", "a.txt", "C:\\Old\\a.txt");
+    received(app, "m2", "b.txt", "C:\\Old\\b.txt");
+    const changed = vi.fn();
+    app.messages.onChanged = changed;
+
+    expect(await repairStoredMessagePaths(app, fileExists)).toBe(2);
+    expect(changed).toHaveBeenCalledTimes(1);
+    expect(app.messages.get("m1")?.attachments?.[0].path).toBe("D:\\Downloads\\a.txt");
+    expect(app.messages.get("m2")?.attachments?.[0].path).toBe("D:\\Downloads\\b.txt");
+  });
+
+  it("asks about the newest first, each path once, a few at a time", async () => {
+    const { app } = setup(["D:\\Downloads\\shared.txt"]);
+    for (let index = 0; index < 5; index += 1) {
+      received(app, `m${index}`, `f${index}.txt`, `C:\\Old\\f${index}.txt`);
+    }
+    // The same file shown by two messages.
+    received(app, "m5", "shared.txt", "C:\\Old\\shared.txt");
+    received(app, "m6", "shared.txt", "C:\\Old\\shared.txt");
+    const asked: string[] = [];
+    let inFlight = 0;
+    let most = 0;
+    const fileExists = vi.fn(async (path: string) => {
+      asked.push(path);
+      inFlight += 1;
+      most = Math.max(most, inFlight);
+      await new Promise((resolve) => setTimeout(resolve, 1));
+      inFlight -= 1;
+      return path === "D:\\Downloads\\shared.txt";
+    });
+
+    expect(await repairStoredMessagePaths(app, fileExists, 2)).toBe(2);
+    expect(most).toBeLessThanOrEqual(2);
+    expect(asked[0]).toBe("C:\\Old\\shared.txt");
+    expect(asked.filter((path) => path === "C:\\Old\\shared.txt")).toHaveLength(1);
+    expect(app.messages.get("m5")?.attachments?.[0].path).toBe("D:\\Downloads\\shared.txt");
+    expect(app.messages.get("m6")?.attachments?.[0].path).toBe("D:\\Downloads\\shared.txt");
+  });
+
   it("only looks at received attachments, and only when a receive folder is set", async () => {
     const { app, fileExists } = setup(["D:\\Downloads\\mine.txt"]);
     app.messages.add({

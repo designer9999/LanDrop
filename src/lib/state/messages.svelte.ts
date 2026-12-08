@@ -168,6 +168,23 @@ export class MessagesState {
     this.#commit(replaceAttachmentPath(this.all, id, oldPath, newPath));
   }
 
+  /**
+   * Point many attachments at new paths in one change, however many there
+   * are: `moves` maps a message's ID to its old and new paths.
+   */
+  updateAttachmentPaths(moves: ReadonlyMap<string, ReadonlyMap<string, string>>) {
+    if (moves.size === 0) return;
+    this.#commit(
+      this.all.map((message) => {
+        let moved: readonly MessageEntry[] = [message];
+        for (const [oldPath, newPath] of moves.get(message.id) ?? []) {
+          moved = replaceAttachmentPath(moved, message.id, oldPath, newPath);
+        }
+        return moved[0];
+      }),
+    );
+  }
+
   /** Remove a conversation's messages, keeping the starred ones. */
   clear(peerId: string) {
     this.#commit(this.all.filter((m) => m.peerId !== peerId || m.starred));

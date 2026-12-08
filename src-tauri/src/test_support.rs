@@ -92,6 +92,7 @@ pub(crate) fn v2_meta(id: &str) -> UnitMeta {
         id: Some(id.into()),
         reply_to: Some("earlier".into()),
         reply_preview: Some("the earlier message".into()),
+        voice: None,
     }
 }
 

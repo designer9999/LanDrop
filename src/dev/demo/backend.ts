@@ -18,7 +18,7 @@ import type {
   TransferProgress,
 } from "$lib/platform/types";
 import { fileExtension } from "$lib/utils/file-utils";
-import { DEMO_MEDIA, DEMO_PICTURES } from "./assets";
+import { DEMO_AUDIO, DEMO_MEDIA, DEMO_PICTURES } from "./assets";
 import { demoFileInfo, type DemoWorld } from "./seed";
 
 export interface DemoBackendOptions {
@@ -151,6 +151,25 @@ export function installDemoBackend(options: DemoBackendOptions): DemoBackend {
   };
   let firewall: FirewallStatus = { supported: true, configured: false };
 
+  // Audio by path: the demo's clips, and what the microphone recorded here.
+  const audio = new Map<string, string>(
+    Object.values(DEMO_AUDIO).map((clip) => [clip.path, clip.url]),
+  );
+  let recordings = 0;
+
+  /** What save_voice_note does: keep the bytes, named by what the recorder made. */
+  function saveVoiceNote(body: unknown): string {
+    const bytes = body instanceof Uint8Array ? body : new Uint8Array(body as ArrayBuffer);
+    const head = String.fromCharCode(...bytes.slice(0, 4));
+    const extension = head === "\x1aE\xdf\xa3" ? "weba" : head === "OggS" ? "ogg" : "m4a";
+    const type = { weba: "audio/webm", ogg: "audio/ogg", m4a: "audio/mp4" }[extension];
+    recordings += 1;
+    const stamp = new Date().toISOString().replace(/\D/g, "").slice(0, 14);
+    const path = `C:\\Users\\Sam\\AppData\\Roaming\\com.landrop.app\\voice\\voice-note-${stamp.slice(0, 8)}-${stamp.slice(8)}-demo${recordings}.${extension}`;
+    audio.set(path, URL.createObjectURL(new Blob([bytes.slice()], { type })));
+    return path;
+  }
+
   async function handle(cmd: string, args: Args): Promise<unknown> {
     switch (cmd) {
       // ── The store plugin: one store, kept in memory ──
@@ -240,7 +259,19 @@ export function installDemoBackend(options: DemoBackendOptions): DemoBackend {
         await wait(250);
         return filePreview(args.path as string);
       case "allow_media_paths":
-        return (args.paths as string[]).filter((path) => path in DEMO_MEDIA);
+        return (args.paths as string[]).filter((path) => path in DEMO_MEDIA || audio.has(path));
+      case "save_voice_note":
+        await wait(120);
+        return saveVoiceNote(args);
+      case "delete_history_files":
+        for (const path of (args.paths as string[]) ?? []) {
+          const url = audio.get(path);
+          if (url && path.includes("-demo")) {
+            URL.revokeObjectURL(url);
+            audio.delete(path);
+          }
+        }
+        return null;
       case "get_thumbnail":
         return (args.path as string) in DEMO_MEDIA ? args.path : null;
       case "get_clipboard_files":
@@ -283,7 +314,7 @@ export function installDemoBackend(options: DemoBackendOptions): DemoBackend {
   const internals = (
     window as unknown as { __TAURI_INTERNALS__: { convertFileSrc: (path: string) => string } }
   ).__TAURI_INTERNALS__;
-  internals.convertFileSrc = (path) => DEMO_MEDIA[path] ?? "";
+  internals.convertFileSrc = (path) => DEMO_MEDIA[path] ?? audio.get(path) ?? "";
 
   return { started, emit: send };
 }

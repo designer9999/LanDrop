@@ -840,6 +840,11 @@ export const appMotion = {
   "progress-indeterminate": { easing: "emphasized", duration: "extra-long4" },
   /** One step of the loading indicator's shape sequence. */
   "loading-step": { easing: "emphasized", duration: "extra-long1" },
+  /**
+   * Half a beat of the record indicator, which fades out and back while a
+   * voice note records: a calm one-second breath, not a blink.
+   */
+  "record-pulse": { easing: "standard", duration: "extra-long4" },
 } as const satisfies Record<string, { easing: EasingName; duration: DurationName }>;
 export type AppMotionName = keyof typeof appMotion;
 
@@ -927,6 +932,14 @@ export const appValues = {
   "presence-min-size": dp(8),
   /** How long a message stays marked after a reply quote scrolled to it. */
   "highlight-duration": ms(1600),
+  /**
+   * Messages of a conversation on the page at once (MessageList's render
+   * window): how many it opens with, how many scrolling toward either end adds
+   * at a time, and the most it keeps before the end furthest from view goes.
+   */
+  "timeline-window": 50,
+  "timeline-window-step": 30,
+  "timeline-window-max": 300,
   /** Tallest the debug log and a code block in a bubble grow before they scroll. */
   "log-max-height": dp(320),
   /** The fade at the edge of a code block that scrolls sideways: more code lies that way. */
@@ -936,6 +949,20 @@ export const appValues = {
   /** Widest an empty state or the welcome card grows, and the text inside an empty state. */
   "notice-max-width": dp(480),
   "notice-text-max-width": dp(352),
+
+  // ── Voice notes ──
+  // A waveform is drawn as thin rounded bars with narrow gaps, the way
+  // messengers draw them; the measures are the app's own.
+  /** One bar of a waveform, and the gap between two. */
+  "voice-bar-width": dp(3),
+  "voice-bar-gap": dp(2),
+  /** Height of a voice note's waveform in a bubble, and of the live one while recording. */
+  "voice-waveform-height": ref("md.sys.measurement.space400"),
+  "voice-live-height": ref("md.sys.measurement.space300"),
+  /** Width of a voice note's player in a bubble: room for about forty bars. */
+  "voice-player-width": dp(280),
+  /** The dot that pulses while a voice note records. */
+  "record-indicator-size": ref("md.sys.measurement.space125"),
 } as const satisfies Record<string, TokenValue>;
 export type AppValueName = keyof typeof appValues;
 

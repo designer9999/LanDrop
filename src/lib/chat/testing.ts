@@ -25,9 +25,12 @@ export interface FakeWorld {
   now: number;
   /** An app update is downloading or installing. */
   updating: boolean;
+  /** A voice note is recording or playing. */
+  audioBusy?: boolean;
 }
 
 export function fakePorts(world: FakeWorld = { focused: false, now: 0, updating: false }) {
+  let saved = 0;
   const ports = {
     sendText: vi.fn<ChatPorts["sendText"]>(async () => ({ status: "delivered" })),
     sendFiles: vi.fn<ChatPorts["sendFiles"]>(async () => ({ status: "delivered" })),
@@ -40,6 +43,11 @@ export function fakePorts(world: FakeWorld = { focused: false, now: 0, updating:
     nativeNotification: vi.fn<ChatPorts["nativeNotification"]>(async () => {}),
     now: vi.fn<ChatPorts["now"]>(() => world.now),
     updateInProgress: vi.fn<ChatPorts["updateInProgress"]>(() => world.updating),
+    saveVoiceNote: vi.fn<ChatPorts["saveVoiceNote"]>(
+      async (_data, mime) =>
+        `C:\\data\\voice\\voice-note-${(saved += 1)}.${mime.includes("webm") ? "weba" : "m4a"}`,
+    ),
+    audioBusy: vi.fn<ChatPorts["audioBusy"]>(() => world.audioBusy ?? false),
   } satisfies ChatPorts;
   return { ports, world };
 }

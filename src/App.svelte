@@ -32,6 +32,7 @@
   import { startApp } from "./app/bootstrap";
   import { useQuickSendHotkey } from "./app/hotkeys.svelte";
   import { useReadTracking } from "./app/read-tracking.svelte";
+  import { useVoiceGuard } from "./app/voice-guard.svelte";
   import { createServices } from "./app/services";
   import { startUpdatePolling } from "./app/update-poller";
 
@@ -86,6 +87,7 @@
   useAutosave(autosave, history);
   useQuickSendHotkey(app, notify);
   useReadTracking(app);
+  useVoiceGuard(app, controller.voice);
 
   onMount(() =>
     startApp(services, {

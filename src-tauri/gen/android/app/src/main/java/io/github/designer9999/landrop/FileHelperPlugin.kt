@@ -81,6 +81,7 @@ class FileHelperPlugin(activity: Activity) : Plugin(activity) {
     private fun attachment(path: String): File = authorizedAttachment(path, listOf(
         File(appContext.filesDir, "received"),
         historyRoot,
+        File(appContext.filesDir, "voice"),
         File(appContext.cacheDir, "send_cache")
     ))
 

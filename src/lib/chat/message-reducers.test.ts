@@ -283,6 +283,31 @@ describe("summaries", () => {
     expect(messagePreview(received("a", "alice", "  multi\n line "))).toBe("multi line");
   });
 
+  it("names a voice note with its length, in lists and reply quotes alike", () => {
+    const note = {
+      ...received("a", "alice", ""),
+      attachments: [
+        {
+          name: "voice-note-1.m4a",
+          path: "C:\\voice\\v.m4a",
+          type: "audio" as const,
+          voice: { durationMs: 42_000, waveform: "" },
+        },
+      ],
+    };
+    expect(messagePreview(note)).toBe("Voice message (0:42)");
+    expect(quotedText(note, "stale")).toBe("Voice message (0:42)");
+    // A caption wins, as for pictures.
+    expect(messagePreview({ ...note, text: "Listen" })).toBe("Listen");
+    // An audio file that is not a voice note keeps its name.
+    expect(
+      messagePreview({
+        ...received("a", "alice", ""),
+        attachments: [{ name: "song.mp3", path: "", type: "audio" }],
+      }),
+    ).toBe("song.mp3");
+  });
+
   it("previews message text as plain text, without code fences or backticks", () => {
     expect(
       messagePreview(received("a", "alice", "Here:\n```ts\nconst a = `x`;\n```\nRun `pnpm test`")),

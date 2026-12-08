@@ -13,7 +13,7 @@ use crate::error::AppError;
 use crate::events::LogLevel;
 use crate::wire::conn::{CONTROL_IO_TIMEOUT, Connection, FILE_IDLE_TIMEOUT};
 use crate::wire::frame::{
-    CHUNK_SIZE, ChatEvent, MAX_BATCH_FILES, MAX_TEXT_BYTES, Message, ensure_frame_fits,
+    CHUNK_SIZE, ChatEvent, MAX_BATCH_FILES, MAX_TEXT_BYTES, Message, VoiceMeta, ensure_frame_fits,
 };
 
 /// Result of a send that completed without error.
@@ -37,6 +37,8 @@ pub(crate) struct UnitMeta {
     pub(crate) id: Option<String>,
     pub(crate) reply_to: Option<String>,
     pub(crate) reply_preview: Option<String>,
+    /// A batch only: the one file is a voice note.
+    pub(crate) voice: Option<VoiceMeta>,
 }
 
 /// Refuse, before connecting, a text whose frame cannot be sent. The limit
@@ -325,6 +327,7 @@ where
         id: meta.id.clone(),
         reply_to: meta.reply_to.clone(),
         reply_preview: meta.reply_preview.clone(),
+        voice: meta.voice.clone(),
     })
     .await?;
 
@@ -546,12 +549,14 @@ mod tests {
                 id: Some(id),
                 reply_to,
                 reply_preview,
+                voice,
             }) = connection.recv_message().await.unwrap()
             else {
                 panic!("expected v2 batch");
             };
             assert_eq!(reply_to.as_deref(), Some("earlier"));
             assert_eq!(reply_preview.as_deref(), Some("the earlier message"));
+            assert_eq!(voice, None);
             let files = receive_batch(&mut connection, count, destination.to_str().unwrap(), false)
                 .await
                 .unwrap();
@@ -571,6 +576,57 @@ mod tests {
         assert_eq!(status.unwrap(), super::SendStatus::Delivered);
         std::fs::remove_dir_all(source).unwrap();
         std::fs::remove_dir_all(destination).unwrap();
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_voice_note_batch_carries_its_metadata() {
+        use crate::wire::frame::VoiceMeta;
+        let source = test_directory("voice-source");
+        std::fs::create_dir_all(&source).unwrap();
+        let source_file = source.join("voice-note-1.m4a");
+        std::fs::write(&source_file, b"aac").unwrap();
+        let voice = VoiceMeta {
+            duration_ms: 1800,
+            waveform: "gICA".into(),
+        };
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let expected = voice.clone();
+        let server = async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let (mut connection, _) = Connection::from_incoming(stream, &[2; 16]).await.unwrap();
+            let Some(Message::Batch {
+                count: 1,
+                id: Some(id),
+                voice: Some(received),
+                ..
+            }) = connection.recv_message().await.unwrap()
+            else {
+                panic!("expected a voice batch");
+            };
+            assert_eq!(received, expected);
+            let destination = test_directory("voice-destination");
+            receive_batch(&mut connection, 1, destination.to_str().unwrap(), false)
+                .await
+                .unwrap();
+            send_ack(&mut connection, &id, Ok(())).await.unwrap();
+            std::fs::remove_dir_all(destination).unwrap();
+        };
+        let paths = [source_file.to_string_lossy().into_owned()];
+        let meta = super::UnitMeta {
+            voice: Some(voice),
+            ..v2_meta("m-voice")
+        };
+        let mut progress = SendProgress::new(ProgressSink::default());
+        let client = super::send_files_on_connection(
+            &paths,
+            &meta,
+            &mut progress,
+            connect_at(address, &[1; 16], &[2; 16]),
+        );
+        let ((), status) = tokio::join!(server, client);
+        assert_eq!(status.unwrap(), super::SendStatus::Delivered);
+        std::fs::remove_dir_all(source).unwrap();
     }
 
     #[tokio::test(flavor = "current_thread")]

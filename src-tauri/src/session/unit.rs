@@ -1,18 +1,17 @@
 //! The one unit an admitted session carries: a text, a chat event, a
 //! legacy file or a file batch, from its first frame to its acknowledgement.
 
-use tauri::AppHandle;
-#[cfg(target_os = "android")]
-use tauri::Manager;
+use tauri::{AppHandle, Manager};
 
 use super::ack::{ack_committed_unit, nack_reason, send_ack};
 use super::progress::{ProgressSink, ReceiveProgress};
 use crate::error::AppError;
 use crate::events;
-use crate::receive::files::{self, ReceivedFiles};
+use crate::media::voice::voice_directory;
+use crate::receive::files::{self, BatchTarget, ReceivedFiles};
 use crate::settings::ReceiveDestination;
 use crate::wire::conn::Connection;
-use crate::wire::frame::{ChatEvent, Message, message_kind};
+use crate::wire::frame::{ChatEvent, Message, VoiceMeta, message_kind};
 
 /// A session carries one unit (text, chat event, or file batch), as every
 /// released sender since 1.2 sends it. After the unit only `done` may follow,
@@ -38,6 +37,9 @@ pub(crate) async fn expect_unit_end(
 /// What the Android notification says about a batch that wrote `received`
 /// of the `count` files it announced.
 fn batch_notification_body(received: &ReceivedFiles, count: u32, complete: bool) -> String {
+    if received.is_voice() && complete {
+        return "Voice message".to_string();
+    }
     match (received.total(), received.listed().first(), complete) {
         (1, Some((name, _, _)), true) => format!("Received {name}"),
         (n, _, true) => format!("Received {n} items"),
@@ -84,7 +86,8 @@ impl InboundUnit<'_> {
                 id,
                 reply_to,
                 reply_preview,
-            } => self.batch(count, id, reply_to, reply_preview).await,
+                voice,
+            } => self.batch(count, id, reply_to, reply_preview, voice).await,
             Message::Dir { .. } => Err(AppError::protocol(
                 "Unexpected directory marker outside a batch",
             )),
@@ -213,7 +216,15 @@ impl InboundUnit<'_> {
         id: Option<String>,
         reply_to: Option<String>,
         reply_preview: Option<String>,
+        voice: Option<VoiceMeta>,
     ) -> Result<(), AppError> {
+        // A voice note is one audio file; anything else in a batch that
+        // carried voice metadata is received as ordinary files.
+        let voice_folder = voice
+            .as_ref()
+            .filter(|_| count == 1)
+            .and_then(|_| self.handle.path().app_data_dir().ok())
+            .map(|data_dir| voice_directory(&data_dir));
         let mut received = ReceivedFiles::default();
         let mut progress = ReceiveProgress::new(
             ProgressSink {
@@ -226,8 +237,11 @@ impl InboundUnit<'_> {
         let outcome = files::receive_batch_into(
             self.conn,
             count,
-            &self.destination.folder,
-            self.destination.sort_by_date,
+            BatchTarget {
+                folder: &self.destination.folder,
+                sort_by_date: self.destination.sort_by_date,
+                voice_folder: voice_folder.as_deref(),
+            },
             &mut progress,
             &mut received,
         )
@@ -249,6 +263,7 @@ impl InboundUnit<'_> {
                         id: id.as_deref(),
                         reply_to: reply_to.as_deref(),
                         reply_preview: reply_preview.as_deref(),
+                        voice: voice.as_ref(),
                     },
                 ),
             );
@@ -364,6 +379,9 @@ mod tests {
             batch_notification_body(&received(&["a.txt", "b.txt"]), 3, false),
             "Received 2 of 3 items before the transfer failed"
         );
+        let mut voice = received(&["voice-note-1.m4a"]);
+        voice.mark_voice();
+        assert_eq!(batch_notification_body(&voice, 1, true), "Voice message");
     }
 
     #[tokio::test(flavor = "current_thread")]

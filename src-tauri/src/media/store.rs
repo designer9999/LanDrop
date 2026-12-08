@@ -1,6 +1,7 @@
 //! The files the app writes for itself: Android send staging (and which
 //! staged directories a send still needs), durable history copies, and
-//! pasted media.
+//! pasted media; and the release of history copies and voice notes once no
+//! message shows them.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -91,22 +92,30 @@ pub(crate) async fn save_history_copy(
     Ok(out_path)
 }
 
-/// Delete only files created in LanDrop's own media_history folder.
+/// Delete app-owned files that no message shows any more: only regular files
+/// inside LanDrop's own media_history and voice-note folders, never anything
+/// a path merely names (`..`, a link out of the folder) elsewhere.
 pub(crate) async fn delete_history_copies(data_dir: PathBuf, paths: Vec<String>) {
-    let history_dir = history_directory(data_dir);
-    let history_root = tokio::fs::canonicalize(&history_dir)
-        .await
-        .unwrap_or(history_dir);
+    let mut roots = Vec::new();
+    for directory in [
+        crate::media::voice::voice_directory(&data_dir),
+        history_directory(data_dir),
+    ] {
+        // A folder that was never created holds nothing to delete.
+        if let Ok(root) = tokio::fs::canonicalize(&directory).await {
+            roots.push(root);
+        }
+    }
 
     for path in paths {
         let candidate = PathBuf::from(path);
         let Ok(target) = tokio::fs::canonicalize(candidate).await else {
             continue;
         };
-        if target.starts_with(&history_root) && target.is_file() {
+        if roots.iter().any(|root| target.starts_with(root)) && target.is_file() {
             debug_on_err(
                 tokio::fs::remove_file(target).await,
-                "delete a media history copy",
+                "delete an app-owned attachment copy",
             );
         }
     }
@@ -363,6 +372,44 @@ pub(crate) async fn write_pasted_image(
 mod tests {
     use super::StagedSends;
     use std::path::PathBuf;
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn release_deletes_only_files_inside_the_history_and_voice_folders() {
+        let data_dir = crate::test_support::created_test_directory("release");
+        let history = super::history_directory(data_dir.clone());
+        let voice = crate::media::voice::voice_directory(&data_dir);
+        let elsewhere = data_dir.join("received");
+        for directory in [&history, &voice, &elsewhere] {
+            std::fs::create_dir_all(directory).unwrap();
+        }
+        let copy = history.join("a_photo.jpg");
+        let note = voice.join("voice-note-1.m4a");
+        let received = elsewhere.join("song.mp3");
+        for file in [&copy, &note, &received] {
+            std::fs::write(file, b"x").unwrap();
+        }
+        let sneaky = voice.join("..").join("received").join("song.mp3");
+        let path = |p: &std::path::Path| p.to_string_lossy().into_owned();
+
+        super::delete_history_copies(
+            data_dir.clone(),
+            vec![
+                path(&copy),
+                path(&note),
+                path(&received),
+                path(&sneaky),
+                path(&voice),
+                path(&voice.join("missing.m4a")),
+            ],
+        )
+        .await;
+
+        assert!(!copy.exists());
+        assert!(!note.exists());
+        assert!(received.exists(), "a file outside both folders was deleted");
+        assert!(voice.is_dir(), "the folder itself is never deleted");
+        std::fs::remove_dir_all(data_dir).unwrap();
+    }
 
     #[test]
     fn history_names_are_unique_and_cannot_escape_the_history_directory() {

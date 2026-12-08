@@ -47,13 +47,22 @@ export interface LogEntry {
   time: string;
 }
 
+/** What makes an audio attachment a voice note: how long it plays, and its outline. */
+export interface VoiceMeta {
+  durationMs: number;
+  /** One byte per bar, base64 (src/lib/audio/waveform.ts); empty when unknown. */
+  waveform: string;
+}
+
 export interface MessageAttachment {
   name: string;
   path: string;
   size?: string;
-  type: "image" | "video" | "file" | "folder";
+  type: "image" | "video" | "audio" | "file" | "folder";
   fileCount?: number;
   children?: MessageAttachment[];
+  /** An audio attachment recorded as a voice note. */
+  voice?: VoiceMeta;
 }
 
 /**
@@ -111,6 +120,8 @@ export interface Draft {
 export interface SelectedFile {
   path: string;
   info: FileInfo | null;
+  /** A voice note recorded for this draft (an app-owned file). */
+  voice?: VoiceMeta;
 }
 
 export interface HotkeySettings {

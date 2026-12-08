@@ -28,6 +28,15 @@ describe("a message arrives", () => {
     expect(ports.nativeNotification).not.toHaveBeenCalled();
   });
 
+  it("does not chime over a voice note being recorded or played", () => {
+    const { notifier, ports, world } = setup();
+    world.audioBusy = true;
+    notifier.messageArrived(laptop.id, "hello");
+    expect(ports.playSound).not.toHaveBeenCalled();
+    // The notification itself still comes.
+    expect(ports.nativeNotification).toHaveBeenCalledOnce();
+  });
+
   it("stays silent when notifications are switched off", () => {
     const { app, notifier, ports } = setup();
     app.settings.setNotifications(false);

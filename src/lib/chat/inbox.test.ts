@@ -138,6 +138,43 @@ describe("incoming files", () => {
     );
   });
 
+  it("shows a received voice note with its metadata and says so", () => {
+    const { app, controller, ports } = setupChat();
+    controller.handleFiles({
+      peer_id: laptop.id,
+      id: "m1",
+      files: ["voice-note-1.m4a"],
+      file_details: [{ name: "voice-note-1.m4a", path: "C:\\data\\voice\\v.m4a", size: 2048 }],
+      voice: { duration_ms: 4200, waveform: "gIA=" },
+    });
+    expect(app.messages.get("m1")?.attachments).toEqual([
+      {
+        name: "voice-note-1.m4a",
+        path: "C:\\data\\voice\\v.m4a",
+        size: "2.0 KB",
+        type: "audio",
+        voice: { durationMs: 4200, waveform: "gIA=" },
+      },
+    ]);
+    expect(ports.nativeNotification.mock.calls[0][1]).toBe("Voice message (0:04)");
+  });
+
+  it("plays an audio file without metadata as plain audio", () => {
+    const { app, controller } = setupChat();
+    controller.handleFiles({
+      peer_id: laptop.id,
+      id: "m1",
+      files: ["song.mp3"],
+      file_details: [{ name: "song.mp3", path: "D:\\dl\\song.mp3", size: 2048 }],
+    });
+    expect(app.messages.get("m1")?.attachments?.[0]).toEqual({
+      name: "song.mp3",
+      path: "D:\\dl\\song.mp3",
+      size: "2.0 KB",
+      type: "audio",
+    });
+  });
+
   it("counts a batch of several files", () => {
     const { controller, ports } = setupChat();
     controller.handleFiles({

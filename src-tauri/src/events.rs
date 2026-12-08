@@ -11,7 +11,7 @@ use crate::discovery::registry::DiscoveredPeer;
 use crate::notifications::NotificationActivation;
 use crate::receive::files::ReceivedFiles;
 use crate::session::outbound::SendStatus;
-use crate::wire::frame::ChatEvent;
+use crate::wire::frame::{ChatEvent, VoiceMeta};
 
 pub(crate) const EVENT_LAN_LOG: &str = "lan_log";
 pub(crate) const EVENT_PEER_DISCOVERED: &str = "lan_peer_discovered";
@@ -201,6 +201,9 @@ pub(crate) struct FilesReceived<'a> {
     reply_to: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     reply_preview: Option<&'a str>,
+    /// The one file was stored as a voice note: its validated metadata.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    voice: Option<&'a VoiceMeta>,
 }
 
 /// What a batch header announced, and how the batch ended.
@@ -211,6 +214,8 @@ pub(crate) struct BatchOutcome<'a> {
     pub(crate) id: Option<&'a str>,
     pub(crate) reply_to: Option<&'a str>,
     pub(crate) reply_preview: Option<&'a str>,
+    /// Reported only when the file was stored as a voice note.
+    pub(crate) voice: Option<&'a VoiceMeta>,
 }
 
 impl<'a> FilesReceived<'a> {
@@ -234,6 +239,7 @@ impl<'a> FilesReceived<'a> {
             id: None,
             reply_to: None,
             reply_preview: None,
+            voice: None,
         }
     }
 
@@ -249,6 +255,7 @@ impl<'a> FilesReceived<'a> {
             id: batch.id,
             reply_to: batch.reply_to,
             reply_preview: batch.reply_preview,
+            voice: batch.voice.filter(|_| received.is_voice()),
             ..Self::new(peer_id, received)
         }
     }
@@ -703,6 +710,7 @@ mod tests {
                     id: None,
                     reply_to: None,
                     reply_preview: None,
+                    voice: None,
                 },
             )),
             legacy
@@ -725,9 +733,49 @@ mod tests {
                     id: Some("m1"),
                     reply_to: Some("m0"),
                     reply_preview: Some("earlier text"),
+                    voice: None,
                 },
             )),
             failed
+        );
+    }
+
+    #[test]
+    fn files_received_carries_voice_metadata_only_for_a_stored_voice_note() {
+        let voice = VoiceMeta {
+            duration_ms: 4200,
+            waveform: "AAEC".into(),
+        };
+        let outcome = BatchOutcome {
+            partial: false,
+            expected_files: 1,
+            id: Some("m1"),
+            reply_to: None,
+            reply_preview: None,
+            voice: Some(&voice),
+        };
+        let mut ordinary = ReceivedFiles::default();
+        ordinary.push("a.m4a".into(), "C:/in/a.m4a".into(), 3);
+        let payload = shape(FilesReceived::of_batch(PEER, &ordinary, outcome));
+        assert!(payload.get("voice").is_none(), "{payload}");
+
+        let mut stored = ReceivedFiles::default();
+        stored.push("a.m4a".into(), "C:/data/voice/voice-note-1.m4a".into(), 3);
+        stored.mark_voice();
+        assert_eq!(
+            shape(FilesReceived::of_batch(PEER, &stored, outcome)),
+            json!({
+                "peer_id": PEER,
+                "files": ["a.m4a"],
+                "file_details": [
+                    {"name": "a.m4a", "path": "C:/data/voice/voice-note-1.m4a", "size": 3}
+                ],
+                "file_count": 1,
+                "partial": false,
+                "expected_files": 1,
+                "id": "m1",
+                "voice": {"duration_ms": 4200, "waveform": "AAEC"},
+            })
         );
     }
 

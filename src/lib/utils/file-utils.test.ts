@@ -1,5 +1,8 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
+  AUDIO_EXTS,
   IMAGE_EXTS,
   THUMBNAIL_EXTS,
   VIDEO_EXTS,
@@ -9,6 +12,7 @@ import {
   fileNameFromPath,
   fileSizeStr,
   getReceivedFolderPath,
+  isAudio,
   isImage,
   isVideo,
   joinReceivePath,
@@ -71,30 +75,34 @@ describe("media type detection", () => {
     expect(isVideo("a.png")).toBe(false);
   });
 
-  // The backend refuses anything outside its own lists (fs_info.rs: MEDIA_IMAGE_EXTS,
-  // MEDIA_VIDEO_EXTS, THUMBNAIL_EXTS), so a type listed only here renders as a broken tile.
+  /** A `const NAME: &[&str] = &[...]` list from the Rust source, with dots. */
+  function rustList(file: string, name: string): string[] {
+    const source = readFileSync(resolve(process.cwd(), "src-tauri/src", file), "utf8");
+    const match = new RegExp(`const ${name}: &\\[&str\\] = &\\[([^\\]]*)\\]`).exec(source);
+    if (!match) throw new Error(`${name} not found in ${file}`);
+    return [...match[1].matchAll(/"([^"]+)"/g)].map(([, ext]) => `.${ext}`).sort();
+  }
+
+  // The backend refuses anything outside its own lists, so a type listed only
+  // here renders as a broken tile or a player that never plays.
   it("lists exactly the media types the backend serves", () => {
-    expect([...IMAGE_EXTS].sort()).toEqual(
-      [
-        ".jpg",
-        ".jpeg",
-        ".jpe",
-        ".jfif",
-        ".png",
-        ".apng",
-        ".gif",
-        ".webp",
-        ".bmp",
-        ".ico",
-        ".avif",
-      ].sort(),
+    expect([...IMAGE_EXTS].sort()).toEqual(rustList("media/scope.rs", "MEDIA_IMAGE_EXTS"));
+    expect([...VIDEO_EXTS].sort()).toEqual(rustList("media/scope.rs", "MEDIA_VIDEO_EXTS"));
+    expect([...AUDIO_EXTS].sort()).toEqual(rustList("media/scope.rs", "MEDIA_AUDIO_EXTS"));
+    expect([...THUMBNAIL_EXTS].sort()).toEqual(rustList("media/thumbnails.rs", "THUMBNAIL_EXTS"));
+    // The lists hold what was agreed, not only what the other side holds.
+    expect([...AUDIO_EXTS].sort()).toEqual(
+      [".m4a", ".weba", ".ogg", ".opus", ".mp3", ".wav", ".aac", ".flac"].sort(),
     );
-    expect([...VIDEO_EXTS].sort()).toEqual(
-      [".mp4", ".m4v", ".webm", ".mov", ".ogv", ".mkv"].sort(),
-    );
-    expect([...THUMBNAIL_EXTS].sort()).toEqual(
-      [".jpg", ".jpeg", ".jpe", ".jfif", ".png", ".gif", ".webp", ".bmp", ".ico"].sort(),
-    );
+  });
+
+  it("classifies audio, and keeps WebM as video", () => {
+    expect(isAudio("voice-note-1.M4A")).toBe(true);
+    expect(isAudio("note.weba")).toBe(true);
+    expect(isAudio("song.mp3")).toBe(true);
+    expect(isAudio("clip.webm")).toBe(false);
+    expect(isVideo("clip.webm")).toBe(true);
+    expect(isAudio("a.mp4")).toBe(false);
   });
 
   it("treats formats the backend will not serve as plain files", () => {
@@ -119,12 +127,17 @@ describe("media type detection", () => {
     expect(mediaMimeFromName("clip.MOV")).toBe("video/quicktime");
     expect(mediaMimeFromName("VID_1.mp4")).toBe("video/mp4");
     expect(mediaMimeFromName("clip.mkv")).toBe("video/x-matroska");
+    expect(mediaMimeFromName("voice.m4a")).toBe("audio/mp4");
+    expect(mediaMimeFromName("voice.weba")).toBe("audio/webm");
+    expect(mediaMimeFromName("voice.ogg")).toBe("audio/ogg");
+    expect(mediaMimeFromName("song.MP3")).toBe("audio/mpeg");
   });
 
   it("falls back to the stated kind when the name has no known extension", () => {
     expect(mediaMimeFromName("content-1234", "video")).toBe("video/mp4");
     expect(mediaMimeFromName("content-1234", "image")).toBe("image/jpeg");
     expect(mediaMimeFromName("content-1234")).toBe("image/jpeg");
+    expect(mediaMimeFromName("content-1234", "audio")).toBe("audio/mp4");
   });
 });
 

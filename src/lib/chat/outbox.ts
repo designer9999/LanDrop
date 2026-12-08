@@ -5,10 +5,10 @@
  */
 import type { ChatEventPayload, PreparedSendPath, SendOutcome } from "$lib/platform/types";
 import type { AppState } from "$lib/state/app-state.svelte";
-import type { DiscoveredDevice, MessageEntry } from "$lib/state/model";
+import type { DiscoveredDevice, MessageEntry, SelectedFile } from "$lib/state/model";
 import { errorCode } from "$lib/platform/bridge";
 import { errorText } from "$lib/utils/errors";
-import { attachmentsFromSelection } from "./attachments";
+import { attachmentsFromSelection, voiceOf } from "./attachments";
 import { sendFailureText } from "./delivery";
 import { messagePreview } from "./message-reducers";
 import type { ChatPorts } from "./ports";
@@ -76,6 +76,41 @@ export class Outbox {
     await this.#deliver(message, device);
   }
 
+  /**
+   * Send a voice note straight from the recorder, as a reply when its
+   * conversation's draft is replying. When it cannot go now (the device is
+   * offline, an update is installing) it waits in the draft instead, so
+   * nothing recorded is lost.
+   */
+  async sendVoiceNote(peerId: string, file: SelectedFile): Promise<void> {
+    const app = this.#app;
+    const device = app.devices.get(peerId);
+    const blocked = this.#ports.updateInProgress()
+      ? "Wait for the app update to finish before sending. Your voice message is in the draft."
+      : !device?.online
+        ? `${device?.alias ?? "This device"} is offline. Your voice message is in the draft.`
+        : null;
+    if (!device || blocked) {
+      app.drafts.addFile(peerId, file.path, file.info, file.voice);
+      this.#ports.notice(blocked ?? "Your voice message is in the draft.");
+      return;
+    }
+    const replyTo = app.drafts.get(peerId).replyTo;
+    if (replyTo) app.drafts.update(peerId, (draft) => ({ ...draft, replyTo: undefined }));
+    const quoted = app.messages.get(replyTo);
+    const message = app.messages.add({
+      peerId,
+      direction: "sent",
+      text: "",
+      attachments: attachmentsFromSelection([file]),
+      status: "sending",
+      replyTo,
+      replyPreview: quoted ? messagePreview(quoted).slice(0, 200) || undefined : undefined,
+      sendPaths: [file.path],
+    });
+    await this.#deliver(message, device);
+  }
+
   /** Resend a failed message with the same ID so the peer merges rather than duplicates. */
   async retry(messageId: string): Promise<void> {
     const message = this.#app.messages.get(messageId);
@@ -127,6 +162,8 @@ export class Outbox {
       replyTo: message.replyTo,
       replyPreview: message.replyPreview,
     };
+    // A voice note (sent, retried or forwarded) carries its metadata.
+    const voice = voiceOf(message);
     this.#transfers.sendStarted();
     const outcomes: SendOutcome[] = [];
     // Android sends from a private copy and keeps a durable one for history.
@@ -137,9 +174,14 @@ export class Outbox {
       }
       if (message.sendPaths?.length) {
         outcomes.push(
-          await this.#ports.sendFiles(device.id, message.sendPaths, options, (files) => {
-            durable = files.filter((file) => file.historyPath !== file.originalPath);
-          }),
+          await this.#ports.sendFiles(
+            device.id,
+            message.sendPaths,
+            { ...options, voice },
+            (files) => {
+              durable = files.filter((file) => file.historyPath !== file.originalPath);
+            },
+          ),
         );
         // Sent: history now points at the durable copy.
         for (const file of durable) {

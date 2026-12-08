@@ -3,7 +3,8 @@
  * Everything here validates untrusted JSON (Tauri Store snapshots, legacy
  * localStorage, attachments named by a peer) into the typed model.
  */
-import { fileNameFromPath, isImage, isVideo } from "$lib/utils/file-utils";
+import { sanitizeVoiceMeta } from "$lib/audio/voice";
+import { fileNameFromPath, isAudio, isImage, isVideo } from "$lib/utils/file-utils";
 import { PEER_COLORS, placeholderDevice } from "$lib/state/model";
 import type {
   DiscoveredDevice,
@@ -23,7 +24,13 @@ function isMessageDirection(value: unknown): value is MessageEntry["direction"] 
 }
 
 function isAttachmentType(value: unknown): value is MessageAttachment["type"] {
-  return value === "image" || value === "video" || value === "file" || value === "folder";
+  return (
+    value === "image" ||
+    value === "video" ||
+    value === "audio" ||
+    value === "file" ||
+    value === "folder"
+  );
 }
 
 function stringValue(value: unknown, fallback = ""): string {
@@ -52,6 +59,7 @@ export function sanitizeAttachment(raw: unknown, depth = 0): MessageAttachment |
   // and .avi as media, which the backend never serves (they showed a broken tile).
   if (type === "image" && !isImage(name) && !isImage(path)) type = "file";
   if (type === "video" && !isVideo(name) && !isVideo(path)) type = "file";
+  if (type === "audio" && !isAudio(name) && !isAudio(path)) type = "file";
 
   const attachment: MessageAttachment = {
     name,
@@ -64,6 +72,11 @@ export function sanitizeAttachment(raw: unknown, depth = 0): MessageAttachment |
 
   const fileCount = numberValue(raw.fileCount);
   if (fileCount !== undefined) attachment.fileCount = fileCount;
+
+  if (type === "audio") {
+    const voice = sanitizeVoiceMeta(raw.voice);
+    if (voice) attachment.voice = voice;
+  }
 
   if (type === "folder" && depth < 1) {
     const children = rawChildren

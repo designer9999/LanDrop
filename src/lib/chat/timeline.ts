@@ -15,20 +15,35 @@ function dayKey(date: Date): string {
   return `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`;
 }
 
+/**
+ * Date and time formats in the user's locale, made once: `toLocale…String`
+ * builds a new formatter on every call, and every bubble on the page formats
+ * its time.
+ */
+const formats = new Map<string, Intl.DateTimeFormat>();
+function format(date: Date, options: Intl.DateTimeFormatOptions): string {
+  const key = JSON.stringify(options);
+  let formatter = formats.get(key);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat(undefined, options);
+    formats.set(key, formatter);
+  }
+  return formatter.format(date);
+}
+
 export function dateLabel(date: Date, now: Date = new Date()): string {
   const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
   const day = new Date(date.getFullYear(), date.getMonth(), date.getDate());
   const diffDays = Math.round((today.getTime() - day.getTime()) / 86_400_000);
   if (diffDays === 0) return "Today";
   if (diffDays === 1) return "Yesterday";
-  if (diffDays > 1 && diffDays < 7) {
-    return date.toLocaleDateString(undefined, { weekday: "long" });
-  }
-  return date.toLocaleDateString(undefined, {
-    day: "numeric",
-    month: "long",
-    year: date.getFullYear() === now.getFullYear() ? undefined : "numeric",
-  });
+  if (diffDays > 1 && diffDays < 7) return format(date, { weekday: "long" });
+  return format(
+    date,
+    date.getFullYear() === now.getFullYear()
+      ? { day: "numeric", month: "long" }
+      : { day: "numeric", month: "long", year: "numeric" },
+  );
 }
 
 function joins(a: MessageEntry | undefined, b: MessageEntry | undefined): boolean {
@@ -41,13 +56,33 @@ function joins(a: MessageEntry | undefined, b: MessageEntry | undefined): boolea
   return Math.abs(tb - ta) <= GROUP_GAP_MS;
 }
 
+/** A received message newer than the last-read time. */
+function isUnread(message: MessageEntry, unreadAfter: string | undefined): boolean {
+  return (
+    unreadAfter !== undefined && message.direction === "received" && message.timestamp > unreadAfter
+  );
+}
+
+/** Index of the first unread message, -1 when there is none. */
+export function firstUnreadIndex(
+  messages: readonly MessageEntry[],
+  unreadAfter: string | undefined,
+): number {
+  return unreadAfter ? messages.findIndex((message) => isUnread(message, unreadAfter)) : -1;
+}
+
 /**
  * Build the rendered timeline. `unreadAfter` is the conversation's last-read
  * time when it was opened; the divider sits before the first newer message.
+ *
+ * `start` and `end` lay out only that run of the list (the render window).
+ * Its edges are grouped with the messages around it, its first message gets
+ * the separator of its day, and the divider counts the unread messages of the
+ * whole list but is placed only when the first of them is in the run.
  */
 export function buildTimeline(
   messages: readonly MessageEntry[],
-  options: { unreadAfter?: string; now?: Date } = {},
+  options: { unreadAfter?: string; now?: Date; start?: number; end?: number } = {},
 ): TimelineItem[] {
   const items: TimelineItem[] = [];
   const now = options.now ?? new Date();
@@ -56,14 +91,18 @@ export function buildTimeline(
   const separatorsPerDay = new Map<string, number>();
   let lastDay = "";
   const { unreadAfter } = options;
-  const isUnread = (message: MessageEntry) =>
-    unreadAfter !== undefined &&
-    message.direction === "received" &&
-    message.timestamp > unreadAfter;
-  const unreadTotal = unreadAfter ? messages.filter(isUnread).length : 0;
-  let unreadPlaced = unreadTotal === 0;
+  const firstUnread = firstUnreadIndex(messages, unreadAfter);
+  let unreadTotal = 0;
+  if (firstUnread >= 0) {
+    for (let index = firstUnread; index < messages.length; index += 1) {
+      if (isUnread(messages[index], unreadAfter)) unreadTotal += 1;
+    }
+  }
+  const start = Math.max(0, options.start ?? 0);
+  const end = Math.min(messages.length, options.end ?? messages.length);
 
-  messages.forEach((message, index) => {
+  for (let index = start; index < end; index += 1) {
+    const message = messages[index];
     const at = new Date(message.timestamp);
     const valid = Number.isFinite(at.getTime());
     const key = valid ? dayKey(at) : "";
@@ -77,9 +116,8 @@ export function buildTimeline(
       });
       lastDay = key;
     }
-    if (!unreadPlaced && isUnread(message)) {
+    if (index === firstUnread) {
       items.push({ kind: "unread", key: "unread", count: unreadTotal });
-      unreadPlaced = true;
     }
     const prev = messages[index - 1];
     const next = messages[index + 1];
@@ -88,9 +126,37 @@ export function buildTimeline(
     const position: BubblePosition =
       withPrev && withNext ? "middle" : withPrev ? "last" : withNext ? "first" : "solo";
     items.push({ kind: "message", key: message.id, message, position });
-  });
+  }
 
   return items;
+}
+
+function sameItem(a: TimelineItem, b: TimelineItem): boolean {
+  if (a.kind === "message" && b.kind === "message") {
+    return a.message === b.message && a.position === b.position;
+  }
+  if (a.kind === "date" && b.kind === "date") return a.label === b.label;
+  if (a.kind === "unread" && b.kind === "unread") return a.count === b.count;
+  return false;
+}
+
+/**
+ * `next`, with the item from `previous` in place of every one that is the
+ * same: the same message at the same grouping, the same day, the same count.
+ * A row whose item is the very same object is left alone when the timeline is
+ * built again, so a change (an arrival, a step of the render window) updates
+ * the rows it touched and not every row on the page.
+ */
+export function keepUnchanged(
+  previous: readonly TimelineItem[],
+  next: TimelineItem[],
+): TimelineItem[] {
+  if (previous.length === 0) return next;
+  const byKey = new Map(previous.map((item) => [item.key, item]));
+  return next.map((item) => {
+    const earlier = byKey.get(item.key);
+    return earlier && sameItem(earlier, item) ? earlier : item;
+  });
 }
 
 /** What a message list contained the last time it was looked at. */
@@ -119,7 +185,7 @@ export function trackArrivals(
 export function formatTime(timestamp: string): string {
   const date = new Date(timestamp);
   if (!Number.isFinite(date.getTime())) return "";
-  return date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  return format(date, { hour: "2-digit", minute: "2-digit" });
 }
 
 /** Compact relative time for conversation lists: "14:05", "Yesterday", "Mon", "12 Mar". */
@@ -130,6 +196,6 @@ export function formatListTime(timestamp: string, now: Date = new Date()): strin
   if (label === "Today") return formatTime(timestamp);
   if (label === "Yesterday") return label;
   const diffDays = (now.getTime() - date.getTime()) / 86_400_000;
-  if (diffDays < 7) return date.toLocaleDateString(undefined, { weekday: "short" });
-  return date.toLocaleDateString(undefined, { day: "numeric", month: "short" });
+  if (diffDays < 7) return format(date, { weekday: "short" });
+  return format(date, { day: "numeric", month: "short" });
 }

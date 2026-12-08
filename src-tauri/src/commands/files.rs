@@ -1,12 +1,13 @@
-//! File commands: staging for a send, history copies, pasted media, the
-//! clipboard's and the file manager's file lists, Android content URIs.
+//! File commands: staging for a send, history copies, pasted media, voice
+//! notes, the clipboard's and the file manager's file lists, Android content
+//! URIs.
 
 use tauri::ipc::{Request, Response};
 use tauri::{AppHandle, Manager};
 
-use super::ipc_body::{request_bytes, request_file_name, request_header};
+use super::ipc_body::{request_bytes, request_bytes_up_to, request_file_name, request_header};
 use crate::error::AppError;
-use crate::media::{content_uri, store};
+use crate::media::{content_uri, store, voice};
 use crate::platform::{clipboard, shell};
 use crate::service::LanService;
 
@@ -40,7 +41,8 @@ pub(crate) async fn save_history_file(
     Ok(path.to_string_lossy().to_string())
 }
 
-/// Delete only files created in LanDrop's own media_history folder.
+/// Delete app-owned copies no message shows any more: only files inside
+/// LanDrop's own media_history and voice-note folders.
 #[tauri::command]
 pub(crate) async fn delete_history_files(
     paths: Vec<String>,
@@ -78,6 +80,22 @@ pub(crate) async fn save_clipboard_image(
     let mime = request_header(&request, "x-mime").unwrap_or_default();
     let cache_dir = app.path().app_cache_dir()?;
     let path = store::write_pasted_image(&cache_dir, &bytes, &mime).await?;
+    Ok(path.to_string_lossy().to_string())
+}
+
+/// Store a recorded voice note in the app's voice-note folder and return its
+/// path. Raw request body = the recording, at most 32 MiB; header `x-mime` =
+/// the recorder's MIME type (AAC in MP4, Opus in WebM or Ogg).
+#[tauri::command]
+pub(crate) async fn save_voice_note(
+    request: Request<'_>,
+    app: AppHandle,
+) -> Result<String, AppError> {
+    let limit = usize::try_from(voice::MAX_VOICE_NOTE_BYTES).unwrap_or(usize::MAX);
+    let bytes = request_bytes_up_to(&request, limit)?;
+    let mime = request_header(&request, "x-mime").unwrap_or_default();
+    let data_dir = app.path().app_data_dir()?;
+    let path = voice::save_recording(&data_dir, &mime, &bytes).await?;
     Ok(path.to_string_lossy().to_string())
 }
 

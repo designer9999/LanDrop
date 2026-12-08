@@ -1,6 +1,14 @@
 import { describe, expect, it } from "vitest";
 import type { MessageEntry } from "$lib/state/model";
-import { buildTimeline, dateLabel, trackArrivals } from "./timeline";
+import {
+  buildTimeline,
+  dateLabel,
+  firstUnreadIndex,
+  formatListTime,
+  formatTime,
+  keepUnchanged,
+  trackArrivals,
+} from "./timeline";
 
 function msg(
   id: string,
@@ -60,6 +68,80 @@ describe("buildTimeline", () => {
   });
 });
 
+describe("buildTimeline over a window of the list", () => {
+  const list = [
+    msg("a", at(23, 9)),
+    msg("b", at(24, 9)),
+    msg("c", at(24, 9, 2)),
+    msg("d", at(24, 9, 3)),
+    msg("e", at(24, 9, 4)),
+  ];
+  const describeItems = (items: ReturnType<typeof buildTimeline>) =>
+    items.map((item) =>
+      item.kind === "message"
+        ? `${item.message.id}:${item.position}`
+        : item.kind === "date"
+          ? item.label
+          : `unread:${item.count}`,
+    );
+
+  it("lays out only the window, grouping its edges with the messages around it", () => {
+    expect(describeItems(buildTimeline(list, { now, start: 2, end: 4 }))).toEqual([
+      "Today",
+      "c:middle",
+      "d:middle",
+    ]);
+  });
+
+  it("counts the unread across the whole list, and marks the first only where it is shown", () => {
+    const unreadAfter = at(24, 9, 1);
+    expect(describeItems(buildTimeline(list, { now, unreadAfter, start: 2 }))).toEqual([
+      "Today",
+      "unread:3",
+      "c:middle",
+      "d:middle",
+      "e:last",
+    ]);
+    expect(describeItems(buildTimeline(list, { now, unreadAfter, start: 3 }))).toEqual([
+      "Today",
+      "d:middle",
+      "e:last",
+    ]);
+  });
+
+  it("finds the first unread message", () => {
+    expect(firstUnreadIndex(list, at(24, 9, 1))).toBe(2);
+    expect(firstUnreadIndex(list, at(24, 12))).toBe(-1);
+    expect(firstUnreadIndex(list, undefined)).toBe(-1);
+    expect(firstUnreadIndex([msg("s", at(24, 10), "sent")], at(24, 9))).toBe(-1);
+  });
+});
+
+describe("keepUnchanged", () => {
+  const list = [msg("a", at(24, 9)), msg("b", at(24, 9, 1)), msg("c", at(24, 11))];
+
+  it("hands back the earlier item for every row that did not change", () => {
+    const before = buildTimeline(list, { now, start: 1 });
+    const after = keepUnchanged(before, buildTimeline(list, { now }));
+    expect(after).toHaveLength(4);
+    expect(after[2]).toBe(before[1]);
+    expect(after[3]).toBe(before[2]);
+    expect(after[0]).toBe(before[0]);
+  });
+
+  it("takes the new item for a row whose message, grouping or count changed", () => {
+    const before = buildTimeline(list, { now, unreadAfter: at(24, 10) });
+    const edited = { ...list[2], text: "edited" };
+    const grown = [list[0], list[1], edited, msg("d", at(24, 11, 1))];
+    const after = keepUnchanged(before, buildTimeline(grown, { now, unreadAfter: at(24, 10) }));
+    const byKey = new Map(before.map((item) => [item.key, item]));
+    expect(after.find((item) => item.key === "a")).toBe(byKey.get("a"));
+    expect(after.find((item) => item.key === "c")).not.toBe(byKey.get("c"));
+    expect(after.find((item) => item.key === "unread")).toMatchObject({ count: 2 });
+    expect(after.find((item) => item.key === "unread")).not.toBe(byKey.get("unread"));
+  });
+});
+
 describe("buildTimeline keys", () => {
   it("keeps every key unique when the clock went backwards between messages", () => {
     const items = buildTimeline(
@@ -110,6 +192,24 @@ describe("trackArrivals", () => {
     expect(cleared.added).toEqual([]);
     const d = msg("d", at(24, 12));
     expect(trackArrivals(cleared.state, [a, b, c, d], false).added).toEqual([d]);
+  });
+});
+
+describe("formatTime and formatListTime", () => {
+  it("read as the locale's own date and time strings", () => {
+    const time = new Date(2026, 9, 24, 14, 5).toISOString();
+    expect(formatTime(time)).toBe(
+      new Date(time).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+    );
+    expect(formatTime("not a time")).toBe("");
+    const older = new Date(2026, 8, 3, 9);
+    expect(formatListTime(older.toISOString(), now)).toBe(
+      older.toLocaleDateString(undefined, { day: "numeric", month: "short" }),
+    );
+    const lastYear = new Date(2025, 0, 2);
+    expect(dateLabel(lastYear, now)).toBe(
+      lastYear.toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" }),
+    );
   });
 });
 

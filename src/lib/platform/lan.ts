@@ -1,4 +1,5 @@
 /** The LAN service: discovery control and everything that is sent to a peer. */
+import { voiceMetaToWire } from "$lib/audio/voice";
 import { invokeCommand } from "./bridge";
 import { cleanupSendCache, prepareSendPaths, stagedSendPaths } from "./android";
 import { IS_MOBILE } from "./platform";
@@ -41,7 +42,8 @@ export async function lanSendText(
 /**
  * Send files or folders. `onPrepared` is told, before anything is sent, which
  * path each file is sent from and which copy history should keep (they differ
- * from the picked path only on Android).
+ * from the picked path only on Android). `options.voice` marks the one audio
+ * file as a voice note.
  */
 export async function lanSendFiles(
   peerId: string,
@@ -63,6 +65,7 @@ export async function lanSendFiles(
       messageId: options.messageId,
       replyTo: options.replyTo,
       replyPreview: options.replyPreview,
+      voice: options.voice ? voiceMetaToWire(options.voice) : undefined,
     });
   } finally {
     // Always remove this batch's temporary Android copies, including after a failed send.

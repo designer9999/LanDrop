@@ -102,3 +102,102 @@ export const DEMO_MEDIA: Readonly<Record<string, string>> = {
 
 export const DEMO_PICTURES = Object.keys(DEMO_MEDIA).filter((path) => path.endsWith(".jpg"));
 export const DEMO_CLIP = `${FOLDER}\\harbour-timelapse.mp4`;
+
+// ── Voice ──
+
+/** A deterministic stream of numbers in [0, 1), so a clip is the same every time. */
+function random(seed: number): () => number {
+  let state = seed >>> 0 || 1;
+  return () => {
+    state = (Math.imul(state, 1_664_525) + 1_013_904_223) >>> 0;
+    return state / 2 ** 32;
+  };
+}
+
+const VOICE_RATE = 8000;
+/** Levels per second, as the recorder samples them. */
+const VOICE_LEVEL_RATE = 10;
+
+/**
+ * Something that sounds like a voice at a distance: syllables of a few
+ * harmonics on a wandering pitch, with short gaps and the odd pause, as 8-bit
+ * mono WAV. Its loudness per tenth of a second comes with it, for the
+ * waveform the recorder would have drawn.
+ */
+function voiceClip(seconds: number, seed: number): { url: string; levels: number[] } {
+  const next = random(seed);
+  const total = Math.round(seconds * VOICE_RATE);
+  const envelope = new Float32Array(total);
+  let at = Math.round(0.15 * VOICE_RATE);
+  while (at < total) {
+    const syllable = Math.round((0.12 + next() * 0.2) * VOICE_RATE);
+    const loud = 0.35 + next() * 0.65;
+    for (let i = 0; i < syllable && at + i < total; i += 1) {
+      envelope[at + i] = loud * Math.sin((Math.PI * i) / syllable) ** 0.6;
+    }
+    at +=
+      syllable +
+      Math.round((next() < 0.12 ? 0.35 + next() * 0.3 : 0.03 + next() * 0.08) * VOICE_RATE);
+  }
+  const samples = new Uint8Array(total);
+  let phase = 0;
+  let pitch = 140;
+  for (let i = 0; i < total; i += 1) {
+    if (i % 400 === 0) pitch = Math.min(190, Math.max(105, pitch + (next() - 0.5) * 18));
+    phase += (2 * Math.PI * pitch) / VOICE_RATE;
+    const voiced =
+      Math.sin(phase) * 0.6 +
+      Math.sin(2 * phase) * 0.3 +
+      Math.sin(3 * phase) * 0.18 +
+      Math.sin(5 * phase) * 0.08;
+    const value = envelope[i] * (voiced + (next() - 0.5) * 0.12) * 0.7;
+    samples[i] = Math.max(0, Math.min(255, Math.round(128 + value * 127)));
+  }
+  const levels: number[] = [];
+  const span = VOICE_RATE / VOICE_LEVEL_RATE;
+  for (let start = 0; start + span <= total; start += span) {
+    let sum = 0;
+    for (let i = start; i < start + span; i += 1) sum += ((samples[i] - 128) / 128) ** 2;
+    levels.push(Math.sqrt(sum / span));
+  }
+  const header = new DataView(new ArrayBuffer(44));
+  const text = (offset: number, value: string) =>
+    [...value].forEach((char, index) => header.setUint8(offset + index, char.charCodeAt(0)));
+  text(0, "RIFF");
+  header.setUint32(4, 36 + total, true);
+  text(8, "WAVE");
+  text(12, "fmt ");
+  header.setUint32(16, 16, true);
+  header.setUint16(20, 1, true);
+  header.setUint16(22, 1, true);
+  header.setUint32(24, VOICE_RATE, true);
+  header.setUint32(28, VOICE_RATE, true);
+  header.setUint16(32, 1, true);
+  header.setUint16(34, 8, true);
+  text(36, "data");
+  header.setUint32(40, total, true);
+  const blob = new Blob([header.buffer, samples], { type: "audio/wav" });
+  return { url: URL.createObjectURL(blob), levels };
+}
+
+const VOICE_FOLDER = "C:\\Users\\Sam\\AppData\\Roaming\\com.landrop.app\\voice";
+
+/** Voice notes and a plain audio file, each with a made-up path and the audio for it. */
+export const DEMO_AUDIO = {
+  /** From the Pixel, 23 seconds. */
+  received: {
+    path: `${VOICE_FOLDER}\\voice-note-20261208-091203-5c1e7a20.m4a`,
+    ...voiceClip(23, 7),
+  },
+  /** To the Pixel, 8 seconds. */
+  sent: { path: `${VOICE_FOLDER}\\voice-note-20261208-091544-a03b9d41.m4a`, ...voiceClip(8, 11) },
+  /** From the Galaxy Tab, 12 seconds. */
+  tablet: {
+    path: `${VOICE_FOLDER}\\voice-note-20261208-094410-7d2f0c18.m4a`,
+    ...voiceClip(12, 23),
+  },
+  /** Recorded and left in a draft, 6 seconds. */
+  draft: { path: `${VOICE_FOLDER}\\voice-note-20261208-101530-e1c4b762.m4a`, ...voiceClip(6, 31) },
+  /** An ordinary audio file, sent without voice metadata. */
+  file: { path: `C:\\Users\\Sam\\Downloads\\LanDrop\\harbour-ambience.mp3`, ...voiceClip(14, 43) },
+} as const;

@@ -1,6 +1,7 @@
 //! Receiving file bodies: one file into its part file and then its final
 //! name, a batch file by file, and the minimum-progress rule for both.
 
+use std::path::Path;
 #[cfg(not(target_os = "android"))]
 use std::path::PathBuf;
 use std::time::Duration;
@@ -10,6 +11,7 @@ use tokio::time;
 use super::part_file::{create_partial_file, finalize_partial_file};
 use super::routing::{check_disk_space, ensure_receive_directory, resolve_receive_base_dir};
 use crate::error::AppError;
+use crate::media::voice::received_voice_name;
 use crate::platform::paths::sanitize_relative_path;
 #[cfg(test)]
 use crate::session::progress::ProgressSink;
@@ -39,6 +41,8 @@ pub(crate) const MAX_EVENT_FILES: usize = 200;
 pub(crate) struct ReceivedFiles {
     listed: Vec<(String, String, u64)>,
     total: u32,
+    /// The one file was stored as a voice note.
+    voice: bool,
 }
 
 impl ReceivedFiles {
@@ -61,6 +65,15 @@ impl ReceivedFiles {
 
     pub(crate) fn is_empty(&self) -> bool {
         self.total == 0
+    }
+
+    /// The batch's one file was stored in the voice-note folder.
+    pub(crate) fn is_voice(&self) -> bool {
+        self.voice
+    }
+
+    pub(crate) fn mark_voice(&mut self) {
+        self.voice = true;
     }
 }
 
@@ -224,13 +237,28 @@ pub(crate) async fn receive_batch(
     receive_batch_into(
         conn,
         count,
-        out_folder,
-        sort_by_date,
+        BatchTarget {
+            folder: out_folder,
+            sort_by_date,
+            voice_folder: None,
+        },
         &mut progress,
         &mut files,
     )
     .await?;
     Ok(files.listed)
+}
+
+/// Where the files of a batch go.
+#[derive(Clone, Copy)]
+pub(crate) struct BatchTarget<'a> {
+    /// The receive folder; empty for the platform default.
+    pub(crate) folder: &'a str,
+    pub(crate) sort_by_date: bool,
+    /// For a batch that carried voice metadata: the voice-note folder. Its
+    /// file goes there if the batch holds exactly one, and that one qualifies
+    /// (`received_voice_name`); otherwise the batch is ordinary files.
+    pub(crate) voice_folder: Option<&'a Path>,
 }
 
 /// Receive a batch, pushing each finalized file into `files` as soon as it is on
@@ -239,8 +267,7 @@ pub(crate) async fn receive_batch(
 pub(crate) async fn receive_batch_into(
     conn: &mut Connection,
     count: u32,
-    out_folder: &str,
-    sort_by_date: bool,
+    target: BatchTarget<'_>,
     progress: &mut ReceiveProgress<'_>,
     files: &mut ReceivedFiles,
 ) -> Result<(), AppError> {
@@ -287,16 +314,38 @@ pub(crate) async fn receive_batch_into(
         };
 
         progress.begin_file(size);
-        let path = receive_file(
-            conn,
-            &name,
-            size,
-            out_folder,
-            sort_by_date,
-            Some(&mut *progress),
-        )
-        .await?;
+        let voice = target
+            .voice_folder
+            .filter(|_| count == 1)
+            .and_then(|folder| Some((folder, received_voice_name(&name, size)?)));
+        let path = match &voice {
+            Some((folder, stored_name)) => {
+                receive_file(
+                    conn,
+                    stored_name,
+                    size,
+                    &folder.to_string_lossy(),
+                    false,
+                    Some(&mut *progress),
+                )
+                .await?
+            }
+            None => {
+                receive_file(
+                    conn,
+                    &name,
+                    size,
+                    target.folder,
+                    target.sort_by_date,
+                    Some(&mut *progress),
+                )
+                .await?
+            }
+        };
         progress.finish_file(&name);
+        if voice.is_some() {
+            files.mark_voice();
+        }
         files.push(name, path, size);
     }
 
@@ -764,6 +813,109 @@ mod tests {
             "an abandoned receive left its part file behind"
         );
         assert!(!directory.join("album").join("movie.mkv").exists());
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    /// Send one batch of `(name, body)` files and receive it with a voice folder.
+    async fn receive_voice_batch(
+        files: &[(&str, &[u8])],
+        downloads: &std::path::Path,
+        voice: &std::path::Path,
+    ) -> super::ReceivedFiles {
+        use crate::session::progress::{ProgressSink, ReceiveProgress};
+        let (mut client, server) = tcp_pair().await;
+        let mut connection = Connection::from_stream(server);
+        let count = u32::try_from(files.len()).unwrap();
+        let send = async {
+            for (name, body) in files {
+                write_frame(
+                    &mut client,
+                    &Message::File {
+                        name: (*name).into(),
+                        size: body.len() as u64,
+                    },
+                )
+                .await;
+                client.write_all(body).await.unwrap();
+            }
+            write_frame(&mut client, &Message::Done).await;
+        };
+        let mut received = super::ReceivedFiles::default();
+        let mut progress = ReceiveProgress::new(ProgressSink::default(), count);
+        let folder = downloads.to_string_lossy().into_owned();
+        let receive = super::receive_batch_into(
+            &mut connection,
+            count,
+            super::BatchTarget {
+                folder: &folder,
+                sort_by_date: true,
+                voice_folder: Some(voice),
+            },
+            &mut progress,
+            &mut received,
+        );
+        let (result, ()) = tokio::join!(receive, send);
+        result.unwrap();
+        received
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_voice_batch_stores_its_audio_file_in_the_voice_folder() {
+        let directory = test_directory("voice-batch");
+        let downloads = directory.join("Downloads");
+        let voice = directory.join("voice");
+        let received =
+            receive_voice_batch(&[("voice-note-1.m4a", b"aac bytes")], &downloads, &voice).await;
+        assert!(received.is_voice());
+        let (name, path, size) = &received.listed()[0];
+        assert_eq!((name.as_str(), *size), ("voice-note-1.m4a", 9));
+        let path = PathBuf::from(path);
+        assert_eq!(
+            path.parent()
+                .map(std::fs::canonicalize)
+                .transpose()
+                .unwrap(),
+            Some(std::fs::canonicalize(&voice).unwrap())
+        );
+        let stored = path.file_name().unwrap().to_string_lossy().into_owned();
+        assert!(stored.starts_with("voice-note-") && stored.ends_with(".m4a"));
+        assert_eq!(std::fs::read(&path).unwrap(), b"aac bytes");
+        assert!(!downloads.exists(), "nothing went to the receive folder");
+        assert_no_partial_files(&voice);
+
+        // The same file again: a new name, nothing is overwritten.
+        let again =
+            receive_voice_batch(&[("voice-note-1.m4a", b"second")], &downloads, &voice).await;
+        assert_ne!(again.listed()[0].1, received.listed()[0].1);
+        assert_eq!(std::fs::read(&path).unwrap(), b"aac bytes");
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_voice_batch_that_does_not_qualify_is_received_as_ordinary_files() {
+        let directory = test_directory("voice-ordinary");
+        let downloads = directory.join("Downloads");
+        let voice = directory.join("voice");
+        for files in [
+            // Not audio.
+            &[("notes.txt", b"text".as_slice())][..],
+            // Inside a folder.
+            &[("album/track.mp3", b"mp3".as_slice())][..],
+            // More than one file.
+            &[("a.m4a", b"a".as_slice()), ("b.m4a", b"b".as_slice())][..],
+        ] {
+            let received = receive_voice_batch(files, &downloads, &voice).await;
+            assert!(!received.is_voice(), "{files:?}");
+            for (_, path, _) in received.listed() {
+                assert!(
+                    std::fs::canonicalize(path)
+                        .unwrap()
+                        .starts_with(std::fs::canonicalize(&downloads).unwrap()),
+                    "{path}"
+                );
+            }
+        }
+        assert!(!voice.exists(), "nothing went to the voice folder");
         std::fs::remove_dir_all(directory).unwrap();
     }
 

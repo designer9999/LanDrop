@@ -40,9 +40,45 @@ describe("sending files on Android", () => {
       messageId: undefined,
       replyTo: undefined,
       replyPreview: undefined,
+      voice: undefined,
     });
     expect(mocks.invoke).toHaveBeenCalledWith("cleanup_send_cache", {
       paths: ["/cache/send/1/b.jpg"],
+    });
+  });
+});
+
+describe("sending a voice note", () => {
+  it("carries the metadata in the wire's form", async () => {
+    vi.stubGlobal("navigator", { userAgent: "Windows" });
+    mocks.invoke.mockResolvedValue({ status: "delivered" });
+    const { lanSendFiles } = await import("./lan");
+    await lanSendFiles("laptop", ["C:\\data\\voice\\v.m4a"], {
+      messageId: "m1",
+      voice: { durationMs: 4200.2, waveform: "gIA=" },
+    });
+    expect(mocks.invoke).toHaveBeenCalledWith("lan_send_files", {
+      peerId: "laptop",
+      paths: ["C:\\data\\voice\\v.m4a"],
+      peerIp: undefined,
+      messageId: "m1",
+      replyTo: undefined,
+      replyPreview: undefined,
+      voice: { duration_ms: 4200, waveform: "gIA=" },
+    });
+  });
+
+  it("is saved from the recorder's bytes with its type in a header", async () => {
+    vi.stubGlobal("navigator", { userAgent: "Windows" });
+    mocks.invoke.mockResolvedValue("C:\\data\\voice\\voice-note-1.weba");
+    const { saveVoiceNote } = await import("./files");
+    const path = await saveVoiceNote(
+      new Blob([new Uint8Array([1, 2, 3])]),
+      "audio/webm;codecs=opus",
+    );
+    expect(path).toBe("C:\\data\\voice\\voice-note-1.weba");
+    expect(mocks.invoke).toHaveBeenCalledWith("save_voice_note", new Uint8Array([1, 2, 3]), {
+      headers: { "x-mime": "audio/webm;codecs=opus" },
     });
   });
 });

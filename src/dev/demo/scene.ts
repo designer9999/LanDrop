@@ -14,6 +14,7 @@
  *   &mica=<0–100>              translucent window backdrop at that opacity
  *   &legacy                    the shared transfer bar of a LanDrop 1.8 peer
  *   &update=<phase>            available | none: what Settings → About finds
+ *   &scene=large               ten thousand older messages with the Pixel (large.ts)
  *   &frame=<size>              show the demo in a frame of that window size:
  *                              compact (520×720), min (420×550), wide (1100×760) or <w>x<h>
  */
@@ -57,6 +58,11 @@ export const OPENABLE = [
   "theme",
   "about",
   "log",
+  // Voice notes: one playing, recording (needs a microphone; a fake one in
+  // Chrome with --use-fake-device-for-media-stream), and one left in the draft.
+  "play",
+  "record",
+  "voicedraft",
 ] as const;
 export type Openable = (typeof OPENABLE)[number];
 

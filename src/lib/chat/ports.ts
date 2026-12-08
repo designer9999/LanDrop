@@ -40,6 +40,12 @@ export interface ChatPorts {
   playSound(): void;
   nativeNotification(title: string, body: string, target: NotificationTarget): Promise<void>;
 
+  // ── Voice notes ──
+  /** Keep a recording in the app's voice-note folder; resolves with its path. */
+  saveVoiceNote(data: Blob, mime: string): Promise<string>;
+  /** A voice note is being recorded or played: a chime now would sound over it. */
+  audioBusy(): boolean;
+
   // ── Clock and app lifecycle ──
   /** Monotonic milliseconds, for transfer rates. */
   now(): number;

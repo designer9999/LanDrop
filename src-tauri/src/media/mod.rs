@@ -1,11 +1,13 @@
 //! Media and the files the app keeps: what the webview may load,
-//! thumbnails, file previews, the app's own copies, Android content URIs.
+//! thumbnails, file previews, the app's own copies, voice notes, Android
+//! content URIs.
 
 pub(crate) mod content_uri;
 pub(crate) mod preview;
 pub(crate) mod scope;
 pub(crate) mod store;
 pub(crate) mod thumbnails;
+pub(crate) mod voice;
 
 use std::path::Path;
 

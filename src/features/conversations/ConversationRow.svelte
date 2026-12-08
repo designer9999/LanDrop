@@ -9,6 +9,7 @@
   import Icon from "$lib/ui/Icon.svelte";
   import ListItem from "$lib/ui/ListItem.svelte";
   import PeerAvatar from "../peers/PeerAvatar.svelte";
+  import { voiceLabel } from "$lib/audio/voice";
   import { messagePreview } from "$lib/chat/message-reducers";
   import { plainText } from "$lib/chat/rich-text";
   import { formatListTime } from "$lib/chat/timeline";
@@ -33,6 +34,8 @@
     const text = plainText(draft.text);
     if (text) return text;
     const count = draft.files.length;
+    const [only] = draft.files;
+    if (count === 1 && only.voice) return voiceLabel(only.voice.durationMs);
     return count ? `${count} attachment${count === 1 ? "" : "s"}` : "";
   });
   const preview = $derived.by(() => {

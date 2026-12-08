@@ -5,6 +5,7 @@
  * otherwise, so callers can skip reactive writes for no-op events.
  */
 import type { MessageAttachment, MessageEntry, MessageStatus } from "$lib/state/model";
+import { voiceLabel } from "$lib/audio/voice";
 import { plainText } from "./rich-text";
 
 export interface IncomingText {
@@ -354,6 +355,7 @@ export function messagePreview(message: MessageEntry | undefined): string {
     const [only] = attachments;
     if (only.type === "image") return "Photo";
     if (only.type === "video") return "Video";
+    if (only.type === "audio" && only.voice) return voiceLabel(only.voice.durationMs);
     return only.name;
   }
   const images = attachments.filter((a) => a.type === "image").length;

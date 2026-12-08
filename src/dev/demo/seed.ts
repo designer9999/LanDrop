@@ -4,6 +4,7 @@
  * right. One conversation (the Pixel) holds every kind of message and every
  * state the app can draw. Pure data: nothing here touches the app.
  */
+import { encodeWaveform, levelFromRms, reduceLevels } from "$lib/audio/waveform";
 import type { DiscoveredPeer, FileInfo, TransferProgress } from "$lib/platform/types";
 import type {
   DiscoveredDevice,
@@ -12,7 +13,7 @@ import type {
   PersistedAppState,
 } from "$lib/state/model";
 import { DEFAULT_HOTKEYS, PERSISTED_STATE_VERSION } from "$lib/state/model";
-import { DEMO_CLIP, DEMO_PICTURES } from "./assets";
+import { DEMO_AUDIO, DEMO_CLIP, DEMO_PICTURES } from "./assets";
 
 export const PEERS = {
   pixel: "7f3a9c1e-51d2-4c8b-9a41-0d5e7b2c1a01",
@@ -38,6 +39,9 @@ export const MESSAGES = {
   receiving: "demo-receiving",
   question: "demo-question",
   firstUnread: "demo-unread-1",
+  voiceIn: "demo-voice-in",
+  voiceOut: "demo-voice-out",
+  audioFile: "demo-audio-file",
 } as const;
 
 const DOWNLOADS = "C:\\Users\\Sam\\Downloads\\LanDrop";
@@ -68,6 +72,21 @@ function image(path: string, size: string): MessageAttachment {
 
 function file(name: string, size: string, folder = DOWNLOADS): MessageAttachment {
   return { name, path: `${folder}\\${name}`, size, type: "file" };
+}
+
+/** A voice note of the demo, with the waveform its recorder would have drawn. */
+export function voiceNote(clip: keyof typeof DEMO_AUDIO, size: string): MessageAttachment {
+  const { path, levels } = DEMO_AUDIO[clip];
+  return {
+    name: path.split("\\").pop() ?? path,
+    path,
+    size,
+    type: "audio",
+    voice: {
+      durationMs: levels.length * 100,
+      waveform: encodeWaveform(reduceLevels(levels.map(levelFromRms))),
+    },
+  };
 }
 
 export interface DemoWorld {
@@ -196,6 +215,12 @@ export function buildDemoWorld(now: Date = new Date()): DemoWorld {
         { name: "harbour-timelapse.mp4", path: DEMO_CLIP, size: "48.6 MB", type: "video" },
       ],
     }),
+    // An audio file sent as a file: no voice metadata, a plain track.
+    received(MESSAGES.audioFile, 88 * MINUTE, "", {
+      attachments: [
+        { name: "harbour-ambience.mp3", path: DEMO_AUDIO.file.path, size: "1.1 MB", type: "audio" },
+      ],
+    }),
     received(MESSAGES.file, 80 * MINUTE, "Final numbers attached", {
       attachments: [file("Q4-report.pdf", "2.4 MB")],
     }),
@@ -211,6 +236,19 @@ export function buildDemoWorld(now: Date = new Date()): DemoWorld {
         file("release-notes.md", "6.1 KB", "C:\\Users\\Sam\\Projects"),
         file("tokens.ts", "38.4 KB", "C:\\Users\\Sam\\Projects"),
       ],
+    }),
+    // Voice notes both ways, and a reply that quotes one.
+    received(MESSAGES.voiceIn, 46 * MINUTE, "", {
+      attachments: [voiceNote("received", "184.2 KB")],
+    }),
+    sent("p-voice-reply", 45 * MINUTE, "Sounds good — I'll bring the drive", {
+      replyTo: MESSAGES.voiceIn,
+      replyPreview: "Voice message (0:23)",
+    }),
+    sent(MESSAGES.voiceOut, 43 * MINUTE, "", {
+      attachments: [voiceNote("sent", "64.0 KB")],
+      sendPaths: [DEMO_AUDIO.sent.path],
+      reactions: { theirs: "👍" },
     }),
     received(MESSAGES.question, 40 * MINUTE, "See you at 6?", { reactions: { mine: "👍" } }),
     // Sent, but the receipt never came back.
@@ -252,6 +290,7 @@ export function buildDemoWorld(now: Date = new Date()): DemoWorld {
     other(PEERS.studio, "s2", "sent", DAY + 420 * MINUTE, "", {
       attachments: [image(night, "2.2 MB")],
     }),
+
     other(PEERS.anna, "a1", "sent", 3 * DAY, "Slides are almost done"),
     other(
       PEERS.anna,
@@ -269,6 +308,9 @@ export function buildDemoWorld(now: Date = new Date()): DemoWorld {
       attachments: [file("backup-2026-11-30.tar", "14.2 GB", "D:\\Backups")],
     }),
     other(PEERS.tablet, "g1", "received", 21 * DAY, "Reading list for the flight ✈️"),
+    other(PEERS.tablet, "g2", "received", 150 * MINUTE, "", {
+      attachments: [voiceNote("tablet", "96.0 KB")],
+    }),
   ];
 
   const messages = [...pixel, ...others].sort((a, b) => a.timestamp.localeCompare(b.timestamp));

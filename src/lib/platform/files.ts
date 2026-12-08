@@ -53,9 +53,9 @@ export async function getExplorerSelection(): Promise<string[]> {
 }
 
 /**
- * Delete app-owned copies of sent media that no message shows any more. Best
- * effort: the backend only ever deletes inside its own media-history folder,
- * never in Downloads or Pictures.
+ * Delete app-owned copies of sent media, and voice notes, that no message
+ * shows any more. Best effort: the backend only ever deletes inside its own
+ * media-history and voice-note folders, never in Downloads or Pictures.
  */
 export async function deleteHistoryFiles(paths: string[]): Promise<void> {
   if (paths.length === 0) return;
@@ -64,6 +64,15 @@ export async function deleteHistoryFiles(paths: string[]): Promise<void> {
   } catch {
     // Nothing to do about it; the copy stays until the next cleanup.
   }
+}
+
+/**
+ * Keep a recorded voice note: the backend writes it to its voice-note folder
+ * and returns the path. `mime` is the recorder's type, which names the file.
+ */
+export async function saveVoiceNote(data: Blob, mime: string): Promise<string> {
+  const bytes = new Uint8Array(await data.arrayBuffer());
+  return invokeCommand<string>("save_voice_note", bytes, { headers: { "x-mime": mime } });
 }
 
 async function pick(options: { multiple: boolean; directory: boolean }): Promise<string[] | null> {

@@ -64,13 +64,18 @@ export function createServices(): AppServices {
   // Every change to the message list, as it happens.
   app.messages.onChanged = (previous, next) => history.record(previous, next);
 
-  // App-owned copies of sent media go when the last message showing them does.
+  // App-owned copies of sent media, and voice notes, go when the last message
+  // showing them does; a recording removed from a draft unsent goes at once.
   app.messages.onFilesUnreferenced = (paths) => void deleteHistoryFiles(paths);
+  app.drafts.onFilesDiscarded = (paths) => app.messages.releaseUnshown(paths);
 
   updater.connect({
     blockedReason: () => {
       if (controller.transfers.busy) {
         return "Wait for file and message transfers to finish before updating.";
+      }
+      if (controller.voice.recorder.engaged) {
+        return "Send or delete your voice message before updating.";
       }
       if (app.drafts.hasAny) return "Send or clear your drafts and attached files before updating.";
       return "";

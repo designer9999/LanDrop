@@ -80,6 +80,42 @@ describe("sanitizeAttachment", () => {
     ).toBe("video");
   });
 
+  it("keeps a voice note's audio type and metadata", () => {
+    const note = {
+      name: "voice-note-1.m4a",
+      path: "C:\\data\\voice\\voice-note-1.m4a",
+      size: "21.0 KB",
+      type: "audio",
+      voice: { durationMs: 4200, waveform: "gIA=" },
+    };
+    expect(sanitizeAttachment(note)).toEqual(note);
+    // An audio file without metadata (an older peer, a plain file) stays audio.
+    const { voice: _voice, ...plain } = note;
+    expect(sanitizeAttachment(plain)).toEqual(plain);
+  });
+
+  it("repairs or drops voice metadata it cannot trust", () => {
+    const note = { name: "v.weba", path: "/data/voice/v.weba", type: "audio" };
+    expect(
+      sanitizeAttachment({ ...note, voice: { durationMs: 9e12, waveform: "<script>" } })?.voice,
+    ).toEqual({ durationMs: 3_600_000, waveform: "" });
+    expect(sanitizeAttachment({ ...note, voice: { durationMs: "long" } })).toEqual(note);
+    // Voice metadata belongs to audio only; audio needs an audio extension.
+    expect(
+      sanitizeAttachment({
+        name: "a.pdf",
+        path: "/dl/a.pdf",
+        type: "audio",
+        voice: { durationMs: 10, waveform: "" },
+      }),
+    ).toEqual({ name: "a.pdf", path: "/dl/a.pdf", type: "file" });
+  });
+
+  it("leaves an older build's audio file typed as a file", () => {
+    const old = { name: "song.mp3", path: "/dl/song.mp3", size: "3.1 MB", type: "file" };
+    expect(sanitizeAttachment(old)).toEqual(old);
+  });
+
   it("rejects non-records and fully empty entries", () => {
     expect(sanitizeAttachment(null)).toBeNull();
     expect(sanitizeAttachment("nope")).toBeNull();

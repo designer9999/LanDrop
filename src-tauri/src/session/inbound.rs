@@ -469,6 +469,7 @@ mod tests {
             id: id.map(str::to_string),
             reply_to: None,
             reply_preview: None,
+            voice: None,
         };
         assert_eq!(unit_id(&batch(Some("b1"))), Some("b1"));
         assert_eq!(unit_id(&batch(None)), None);

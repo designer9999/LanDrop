@@ -113,3 +113,41 @@ pub(crate) fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Erro
 
     Ok(())
 }
+
+/// What the webview may use when a page asks: the microphone, for voice
+/// notes. Everything else keeps the platform's default (WebView2's prompt,
+/// WebKit's refusal).
+#[cfg(desktop)]
+pub(crate) fn webview_permission(
+    kind: tauri::webview::PermissionKind,
+) -> tauri::webview::PermissionResponse {
+    use tauri::webview::{PermissionKind, PermissionResponse};
+    match kind {
+        PermissionKind::Microphone => PermissionResponse::Allow,
+        _ => PermissionResponse::Default,
+    }
+}
+
+#[cfg(all(test, desktop))]
+mod tests {
+    use tauri::webview::{PermissionKind, PermissionResponse};
+
+    #[test]
+    fn the_webview_may_use_the_microphone_and_nothing_else_is_granted() {
+        assert!(matches!(
+            super::webview_permission(PermissionKind::Microphone),
+            PermissionResponse::Allow
+        ));
+        for kind in [
+            PermissionKind::Camera,
+            PermissionKind::Geolocation,
+            PermissionKind::Notifications,
+            PermissionKind::DisplayCapture,
+        ] {
+            assert!(matches!(
+                super::webview_permission(kind),
+                PermissionResponse::Default
+            ));
+        }
+    }
+}

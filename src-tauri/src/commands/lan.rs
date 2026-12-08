@@ -5,9 +5,10 @@ use std::collections::HashMap;
 use tauri::State;
 
 use crate::error::AppError;
+use crate::media::scope::is_audio_name;
 use crate::service::LanService;
 use crate::session::outbound::{SendStatus, UnitMeta};
-use crate::wire::frame::ChatEvent;
+use crate::wire::frame::{ChatEvent, VoiceMeta};
 
 #[derive(Serialize)]
 pub(crate) struct ReceiveFolderSettingsResponse {
@@ -57,6 +58,27 @@ fn unit_meta(
             .and(non_empty(reply_preview))
             .map(|text| text.chars().take(MAX_REPLY_PREVIEW_CHARS).collect()),
         reply_to,
+        voice: None,
+    }
+}
+
+/// Voice metadata for a send of `paths`: only one audio file can be a voice
+/// note, and the metadata must be within its wire bounds.
+fn voice_for_send(
+    paths: &[String],
+    voice: Option<VoiceMeta>,
+) -> Result<Option<VoiceMeta>, AppError> {
+    let Some(voice) = voice else {
+        return Ok(None);
+    };
+    match paths {
+        [path] if is_audio_name(path) && voice.is_within_bounds() => Ok(Some(voice)),
+        [path] if is_audio_name(path) => Err(AppError::invalid_input(
+            "Voice note metadata exceeds its limits",
+        )),
+        _ => Err(AppError::invalid_input(
+            "A voice note is exactly one audio file",
+        )),
     }
 }
 
@@ -81,7 +103,13 @@ pub(crate) async fn lan_send_text(
     Ok(SendOutcome { status })
 }
 
+/// `voice` (`{ duration_ms, waveform }`) marks the one audio file in `paths`
+/// as a voice note.
 #[tauri::command]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a command's arguments are the frontend's contract"
+)]
 pub(crate) async fn lan_send_files(
     peer_id: String,
     paths: Vec<String>,
@@ -89,15 +117,15 @@ pub(crate) async fn lan_send_files(
     message_id: Option<String>,
     reply_to: Option<String>,
     reply_preview: Option<String>,
+    voice: Option<VoiceMeta>,
     state: State<'_, LanService>,
 ) -> Result<SendOutcome, AppError> {
+    let meta = UnitMeta {
+        voice: voice_for_send(&paths, voice)?,
+        ..unit_meta(message_id, reply_to, reply_preview)
+    };
     let status = state
-        .send_files(
-            &peer_id,
-            peer_ip.as_deref(),
-            &paths,
-            unit_meta(message_id, reply_to, reply_preview),
-        )
+        .send_files(&peer_id, peer_ip.as_deref(), &paths, meta)
         .await?;
     Ok(SendOutcome { status })
 }
@@ -217,9 +245,10 @@ pub(crate) async fn get_status(state: State<'_, LanService>) -> Result<StatusRes
 mod tests {
     use super::{
         DeviceIdentityResponse, ReceiveFolderSettingsResponse, SendOutcome, StatusResponse,
-        unit_meta,
+        unit_meta, voice_for_send,
     };
     use crate::session::outbound::SendStatus;
+    use crate::wire::frame::VoiceMeta;
     use serde_json::json;
     use std::collections::HashMap;
 
@@ -286,6 +315,28 @@ mod tests {
             long.reply_preview.map(|text| text.chars().count()),
             Some(200)
         );
+    }
+
+    #[test]
+    fn voice_metadata_is_sent_only_with_one_audio_file_within_bounds() {
+        let voice = |duration_ms: u32| VoiceMeta {
+            duration_ms,
+            waveform: "gIA=".into(),
+        };
+        let one = |name: &str| vec![format!("C:\\data\\voice\\{name}")];
+        assert_eq!(voice_for_send(&one("a.m4a"), None).unwrap(), None);
+        assert_eq!(
+            voice_for_send(&one("a.m4a"), Some(voice(1200))).unwrap(),
+            Some(voice(1200))
+        );
+        assert!(voice_for_send(&one("a.txt"), Some(voice(1200))).is_err());
+        assert!(voice_for_send(&one("a.m4a"), Some(voice(u32::MAX))).is_err());
+        let two = [one("a.m4a"), one("b.m4a")].concat();
+        assert!(voice_for_send(&two, Some(voice(1200))).is_err());
+        // The frontend sends the wire shape.
+        let parsed: VoiceMeta =
+            serde_json::from_value(json!({"duration_ms": 1200, "waveform": "gIA="})).unwrap();
+        assert_eq!(parsed, voice(1200));
     }
 
     #[test]

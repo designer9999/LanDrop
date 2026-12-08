@@ -10,6 +10,7 @@ import type {
   TransferProgress,
 } from "$lib/platform/types";
 import type { AppState } from "$lib/state/app-state.svelte";
+import { voiceLabel, voiceMetaFromWire } from "$lib/audio/voice";
 import { attachmentsFromReceived } from "./attachments";
 import { messagePreview } from "./message-reducers";
 import { plainText } from "./rich-text";
@@ -51,7 +52,12 @@ export class Inbox {
     const files = event.files ?? [];
     // The event lists at most 200 files; file_count is how many were written.
     const count = Math.max(event.file_count ?? 0, files.length);
-    const attachments = attachmentsFromReceived(event.file_details ?? [], count);
+    const attachments = attachmentsFromReceived(
+      event.file_details ?? [],
+      count,
+      voiceMetaFromWire(event.voice),
+    );
+    const voice = attachments.length === 1 ? attachments[0].voice : undefined;
     if (attachments.length > 0) {
       this.#app.messages.receiveFiles({
         peerId: event.peer_id,
@@ -65,9 +71,11 @@ export class Inbox {
     if (event.id) this.#transfers.forget(event.id);
     const body = event.partial
       ? `Received ${count} of ${event.expected_files ?? count} items (interrupted)`
-      : count === 1 && files.length === 1
-        ? `Received ${files[0]}`
-        : `Received ${count} items`;
+      : voice
+        ? voiceLabel(voice.durationMs)
+        : count === 1 && files.length === 1
+          ? `Received ${files[0]}`
+          : `Received ${count} items`;
     this.#arrived(event.peer_id, body);
   }
 

@@ -39,7 +39,11 @@ pub(crate) const QUIT_CLEANUP_GRACE: Duration = Duration::from_secs(2);
 /// Every folder a receive may have written a part file into: the platform
 /// default, the configured default and the per-peer folders.
 fn receive_roots(settings: &ReceiveSettings, data_dir: &Path) -> Vec<PathBuf> {
-    let mut roots = vec![default_receive_root(data_dir)];
+    // Voice notes are received into their own folder.
+    let mut roots = vec![
+        default_receive_root(data_dir),
+        crate::media::voice::voice_directory(data_dir),
+    ];
     roots.extend(
         std::iter::once(&settings.default_out_folder)
             .chain(settings.peer_folders.values())
@@ -639,17 +643,19 @@ mod tests {
             sort_by_date: true,
         };
         let roots = receive_roots(&settings, &data_dir);
-        assert_eq!(roots.len(), 3, "{roots:?}");
+        assert_eq!(roots.len(), 4, "{roots:?}");
         assert_eq!(
             roots[0],
             crate::receive::routing::default_receive_root(&data_dir)
         );
+        // Received voice notes are written to their own folder.
+        assert!(roots.contains(&crate::media::voice::voice_directory(&data_dir)));
         assert!(roots.contains(&PathBuf::from("D:\\Inbox")));
         assert!(roots.contains(&PathBuf::from("E:\\FromA")));
-        // Nothing configured: the platform default only.
+        // Nothing configured: the platform default and the voice-note folder.
         assert_eq!(
             receive_roots(&ReceiveSettings::default(), &data_dir).len(),
-            1
+            2
         );
     }
 

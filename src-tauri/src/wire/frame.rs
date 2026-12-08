@@ -13,8 +13,12 @@ pub(crate) const MDNS_SERVICE_TYPE: &str = "_landrop._tcp.local.";
 pub(crate) const CAP_ACK: &str = "ack";
 /// Peer understands `chat` frames (edit/delete/react).
 pub(crate) const CAP_CHAT: &str = "chat2";
-/// Capabilities this build advertises in mDNS TXT (`caps=ack,chat2`) and identity.
-pub(crate) const LOCAL_CAPS: &[&str] = &[CAP_ACK, CAP_CHAT];
+/// Peer stores a `batch` with `voice` metadata as a voice note. Informational:
+/// a sender attaches the metadata whatever the peer advertises, and a peer
+/// without it receives an ordinary audio file.
+pub(crate) const CAP_VOICE: &str = "voice1";
+/// Capabilities this build advertises in mDNS TXT (`caps=ack,chat2,voice1`) and identity.
+pub(crate) const LOCAL_CAPS: &[&str] = &[CAP_ACK, CAP_CHAT, CAP_VOICE];
 /// Bounds applied to capability lists received from the network.
 pub(crate) const MAX_CAPS: usize = 16;
 pub(crate) const MAX_CAP_BYTES: usize = 32;
@@ -83,6 +87,14 @@ pub(crate) enum Message {
         reply_to: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reply_preview: Option<String>,
+        /// The batch is a voice note. Read leniently: a value a peer got wrong
+        /// is clamped or dropped, it never fails the batch.
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "untrusted_voice"
+        )]
+        voice: Option<VoiceMeta>,
     },
     #[serde(rename = "done")]
     Done,
@@ -106,6 +118,75 @@ pub(crate) enum Message {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         emoji: Option<String>,
     },
+}
+
+/// Longest voice note the metadata may describe: one hour.
+pub(crate) const MAX_VOICE_DURATION_MS: u32 = 60 * 60 * 1000;
+/// Longest waveform, in base64 characters (96 one-byte bars; LanDrop sends 48).
+pub(crate) const MAX_VOICE_WAVEFORM_CHARS: usize = 128;
+
+/// What makes a one-file audio batch a voice note: how long it plays and a
+/// coarse waveform, one byte per bar, in standard base64. The same shape is
+/// accepted from the frontend (`lan_send_files`) and reported to it
+/// (`lan_files_received`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct VoiceMeta {
+    pub(crate) duration_ms: u32,
+    pub(crate) waveform: String,
+}
+
+impl VoiceMeta {
+    /// Within the bounds a sender may put on the wire.
+    pub(crate) fn is_within_bounds(&self) -> bool {
+        self.duration_ms <= MAX_VOICE_DURATION_MS && is_waveform(&self.waveform)
+    }
+
+    /// Metadata a peer sent, made safe: a duration that is not a non-negative
+    /// number means there is no usable metadata; one beyond the limit is
+    /// clamped to it; a waveform that is too long or not base64 is dropped
+    /// (the player then draws a plain track).
+    fn from_untrusted(value: &serde_json::Value) -> Option<Self> {
+        let duration = value.get("duration_ms")?;
+        let duration_ms = match duration.as_u64() {
+            Some(ms) => ms,
+            None => {
+                let ms = duration
+                    .as_f64()
+                    .filter(|ms| ms.is_finite() && *ms >= 0.0)?;
+                // Saturating float-to-int conversion; the value is non-negative.
+                ms.round() as u64
+            }
+        };
+        let duration_ms = u32::try_from(duration_ms.min(u64::from(MAX_VOICE_DURATION_MS))).ok()?;
+        let waveform = value
+            .get("waveform")
+            .and_then(serde_json::Value::as_str)
+            .filter(|waveform| is_waveform(waveform))
+            .unwrap_or_default()
+            .to_string();
+        Some(Self {
+            duration_ms,
+            waveform,
+        })
+    }
+}
+
+/// Standard base64 alphabet and padding, within the length bound.
+fn is_waveform(waveform: &str) -> bool {
+    waveform.len() <= MAX_VOICE_WAVEFORM_CHARS
+        && waveform
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'+' | b'/' | b'='))
+}
+
+/// `batch.voice` as a peer sent it: any JSON value is accepted here and
+/// becomes either usable metadata or none.
+fn untrusted_voice<'de, D>(deserializer: D) -> Result<Option<VoiceMeta>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = Option::<serde_json::Value>::deserialize(deserializer)?;
+    Ok(value.as_ref().and_then(VoiceMeta::from_untrusted))
 }
 
 /// Chat event as accepted from the frontend (`lan_send_chat_event`) and as
@@ -253,6 +334,9 @@ pub(crate) fn validate_message(msg: &Message) -> Result<(), AppError> {
         Message::Batch { count, .. } if *count > MAX_BATCH_FILES => {
             format!("Batch contains too many files: {count} (maximum {MAX_BATCH_FILES})")
         }
+        Message::Batch {
+            voice: Some(voice), ..
+        } if !voice.is_within_bounds() => "Voice note metadata exceeds its limits".to_string(),
         Message::Ack { id, error, .. }
             if id_too_long(Some(id))
                 || error
@@ -316,7 +400,7 @@ pub(crate) fn message_kind(message: &Message) -> &'static str {
 
 #[cfg(test)]
 mod tests {
-    use super::{ChatEvent, Message, parse_caps};
+    use super::{ChatEvent, Message, VoiceMeta, parse_caps};
 
     #[test]
     fn legacy_1_8_frames_still_parse() {
@@ -351,11 +435,13 @@ mod tests {
             id,
             reply_to,
             reply_preview,
+            voice,
         } = serde_json::from_str(frames[5]).unwrap()
         else {
             panic!("expected batch");
         };
         assert_eq!((count, id, reply_to, reply_preview), (2, None, None, None));
+        assert_eq!(voice, None);
     }
 
     #[test]
@@ -376,11 +462,126 @@ mod tests {
             id: None,
             reply_to: None,
             reply_preview: None,
+            voice: None,
         };
         assert_eq!(
             serde_json::to_string(&batch).unwrap(),
             r#"{"type":"batch","count":2}"#
         );
+        // A v2 batch without voice metadata is the 2.0.x frame, byte for byte.
+        let v2 = Message::Batch {
+            count: 1,
+            id: Some("m1".into()),
+            reply_to: Some("m0".into()),
+            reply_preview: Some("earlier text".into()),
+            voice: None,
+        };
+        assert_eq!(
+            serde_json::to_string(&v2).unwrap(),
+            r#"{"type":"batch","count":1,"id":"m1","reply_to":"m0","reply_preview":"earlier text"}"#
+        );
+    }
+
+    #[test]
+    fn a_voice_batch_adds_one_field_after_the_v2_fields() {
+        let voice = VoiceMeta {
+            duration_ms: 4200,
+            waveform: "AAEC/w==".into(),
+        };
+        let batch = Message::Batch {
+            count: 1,
+            id: Some("m1".into()),
+            reply_to: None,
+            reply_preview: None,
+            voice: Some(voice.clone()),
+        };
+        let json = serde_json::to_string(&batch).unwrap();
+        assert_eq!(
+            json,
+            r#"{"type":"batch","count":1,"id":"m1","voice":{"duration_ms":4200,"waveform":"AAEC/w=="}}"#
+        );
+        let Message::Batch {
+            count,
+            id,
+            voice: parsed,
+            ..
+        } = serde_json::from_str(&json).unwrap()
+        else {
+            panic!("expected batch");
+        };
+        assert_eq!((count, id.as_deref(), parsed), (1, Some("m1"), Some(voice)));
+        assert!(super::validate_message(&batch).is_ok());
+    }
+
+    #[test]
+    fn voice_metadata_from_a_peer_is_clamped_and_never_fails_the_batch() {
+        let voice_of = |voice: &str| {
+            let frame = format!(r#"{{"type":"batch","count":1,"id":"m1","voice":{voice}}}"#);
+            let message: Message =
+                serde_json::from_str(&frame).unwrap_or_else(|e| panic!("{frame}: {e}"));
+            assert!(super::validate_message(&message).is_ok(), "{frame}");
+            let Message::Batch { count, voice, .. } = message else {
+                panic!("expected batch");
+            };
+            assert_eq!(count, 1);
+            voice
+        };
+        let meta = |duration_ms: u32, waveform: &str| {
+            Some(VoiceMeta {
+                duration_ms,
+                waveform: waveform.into(),
+            })
+        };
+        assert_eq!(
+            voice_of(r#"{"duration_ms":1500,"waveform":"gIA="}"#),
+            meta(1500, "gIA=")
+        );
+        // Longer than an hour: clamped to the hour.
+        assert_eq!(
+            voice_of(r#"{"duration_ms":99999999999,"waveform":""}"#),
+            meta(super::MAX_VOICE_DURATION_MS, "")
+        );
+        assert_eq!(
+            voice_of(r#"{"duration_ms":1e300,"waveform":""}"#),
+            meta(super::MAX_VOICE_DURATION_MS, "")
+        );
+        // A fractional duration is rounded; extra fields are ignored.
+        assert_eq!(
+            voice_of(r#"{"duration_ms":2500.6,"waveform":"AA==","peaks":[1,2]}"#),
+            meta(2501, "AA==")
+        );
+        // A waveform that is too long, not base64 or not a string is dropped.
+        let long = "A".repeat(super::MAX_VOICE_WAVEFORM_CHARS + 1);
+        assert_eq!(
+            voice_of(&format!(r#"{{"duration_ms":10,"waveform":"{long}"}}"#)),
+            meta(10, "")
+        );
+        assert_eq!(
+            voice_of(r#"{"duration_ms":10,"waveform":"<svg onload=x>"}"#),
+            meta(10, "")
+        );
+        assert_eq!(
+            voice_of(r#"{"duration_ms":10,"waveform":[1,2]}"#),
+            meta(10, "")
+        );
+        assert_eq!(voice_of(r#"{"duration_ms":10}"#), meta(10, ""));
+        // Without a usable duration there is no voice note, only the file.
+        for voice in [
+            r#"{"duration_ms":-5,"waveform":"AA=="}"#,
+            r#"{"duration_ms":"long","waveform":"AA=="}"#,
+            r#"{"waveform":"AA=="}"#,
+            r#""voice""#,
+            "[1,2,3]",
+            "null",
+            "true",
+        ] {
+            assert_eq!(voice_of(voice), None, "{voice}");
+        }
+    }
+
+    #[test]
+    fn advertises_the_voice_capability() {
+        assert_eq!(super::local_caps(), vec!["ack", "chat2", "voice1"]);
     }
 
     #[test]
@@ -463,7 +664,10 @@ mod tests {
 
 #[cfg(test)]
 mod validation_tests {
-    use super::{MAX_BATCH_FILES, MAX_TEXT_BYTES, Message, validate_message};
+    use super::{
+        MAX_BATCH_FILES, MAX_TEXT_BYTES, MAX_VOICE_DURATION_MS, Message, VoiceMeta,
+        validate_message,
+    };
 
     #[test]
     fn control_frames_are_encoded_as_one_length_prefixed_buffer() {
@@ -481,9 +685,25 @@ mod validation_tests {
                 id: None,
                 reply_to: None,
                 reply_preview: None,
+                voice: None,
             })
             .is_err()
         );
+        // Voice metadata beyond its bounds is never sent.
+        let voice_batch = |duration_ms: u32, waveform: &str| Message::Batch {
+            count: 1,
+            id: Some("m1".into()),
+            reply_to: None,
+            reply_preview: None,
+            voice: Some(VoiceMeta {
+                duration_ms,
+                waveform: waveform.into(),
+            }),
+        };
+        assert!(validate_message(&voice_batch(MAX_VOICE_DURATION_MS, &"A".repeat(128))).is_ok());
+        assert!(validate_message(&voice_batch(MAX_VOICE_DURATION_MS + 1, "")).is_err());
+        assert!(validate_message(&voice_batch(1000, &"A".repeat(129))).is_err());
+        assert!(validate_message(&voice_batch(1000, "not base64!")).is_err());
         assert!(
             validate_message(&Message::Text {
                 text: "x".repeat(MAX_TEXT_BYTES + 1),

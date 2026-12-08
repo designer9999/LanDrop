@@ -2,6 +2,7 @@
  * Payload and result types of the Rust backend's commands and events. The
  * shapes are the contract with `src-tauri`; nothing here runs.
  */
+import type { VoiceMeta } from "$lib/state/model";
 
 export interface StatusResponse {
   ok: boolean;
@@ -95,6 +96,8 @@ export interface SendOptions {
   messageId?: string;
   replyTo?: string;
   replyPreview?: string;
+  /** Files only: the one audio file is a voice note. */
+  voice?: VoiceMeta;
 }
 
 /** delivered: the peer confirmed it; sent: written, but the peer cannot confirm (1.8 peers). */
@@ -131,6 +134,8 @@ export interface FilesReceivedEvent {
   /** True when the batch failed after these files were already saved. */
   partial?: boolean;
   expected_files?: number;
+  /** Present when the one file was stored as a voice note (2.1 and later). */
+  voice?: { duration_ms: number; waveform: string } | null;
 }
 
 export interface TransferProgress {
@@ -152,7 +157,7 @@ export interface TransferProgress {
 export interface MediaHint {
   /** Display name; content:// URIs rarely carry an extension themselves. */
   name?: string;
-  kind?: "image" | "video";
+  kind?: "image" | "video" | "audio";
 }
 
 /** Where a click on a native notification leads. */

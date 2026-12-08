@@ -54,7 +54,7 @@ with these TXT properties:
 | `id` | device UUID |
 | `alias` | user-visible name |
 | `dtype` | `desktop` or `mobile` |
-| `caps` | comma-separated capabilities, currently `ack,chat2` (absent on 1.8.x) |
+| `caps` | comma-separated capabilities, currently `ack,chat2,voice1` (absent on 1.8.x) |
 
 The record carries the local address chosen when the service started. Changing the
 alias re-registers the record. If no usable local address exists, or the mDNS daemon
@@ -120,7 +120,7 @@ without framing, for exactly `size` bytes. File data is written in chunks of up 
 | `discover` | none | Initiator asks what is listening |
 | `identity` | `app`, `alias`, `device_type`, `caps` (default `[]`) | Answer to `discover`; `app` is `"LanDrop"` |
 | `text` | `text`, optional `id`, `reply_to`, `reply_preview`, `sent_at` | A text message |
-| `batch` | `count`, optional `id`, `reply_to`, `reply_preview` | Announces `count` files |
+| `batch` | `count`, optional `id`, `reply_to`, `reply_preview`, `voice` | Announces `count` files; `voice` (`{ duration_ms, waveform }`) marks a voice note |
 | `dir` | `name` | Sent before a file that lies in a subfolder |
 | `file` | `name`, `size` | Header for the raw bytes that follow |
 | `done` | none | Ends the unit |
@@ -128,7 +128,8 @@ without framing, for exactly `size` bytes. File data is written in chunks of up 
 | `chat` | `kind`, `id`, optional `text`, `emoji` | Edit, delete or react; `kind` is `edit`, `delete` or `react` |
 
 Optional fields are omitted when unset. A `text` or `batch` frame without the version 2
-fields is byte-for-byte the frame 1.8.x sends, and a test pins that.
+fields is byte-for-byte the frame 1.8.x sends, and a `batch` without `voice` is
+byte-for-byte the frame 2.0.x sends; tests pin both.
 
 Limits enforced on both send and receive:
 
@@ -143,6 +144,13 @@ Limits enforced on both send and receive:
 | `ack.error` | 1,024 bytes |
 | `chat.kind` / `chat.emoji` | 32 / 64 bytes |
 | `identity` | `app` and `device_type` 32 bytes, `alias` 256 bytes, 64 capabilities of 64 bytes |
+| `batch.voice` | `duration_ms` at most 3,600,000 (one hour); `waveform` at most 128 standard base64 characters |
+
+`batch.voice` is the one field that is clamped on receipt rather than enforced: a
+duration beyond the hour is cut to it, a waveform that is too long or not base64 is
+dropped, and a `voice` without a usable non-negative `duration_ms` (or not an object)
+is ignored. The batch itself is never refused for it. A sender never sends values
+outside the bounds.
 
 `sent_at` is the sender's clock in Unix milliseconds. It is only set when the unit has
 an `id`.
@@ -153,6 +161,7 @@ an `id`.
 | --- | --- |
 | `ack` | The device sends `ack` frames |
 | `chat2` | The device understands `chat` frames |
+| `voice1` | The device stores a `batch` with `voice` metadata as a voice note |
 
 Capabilities are advertised in the mDNS `caps` property and in `identity`. Received
 lists are de-duplicated, entries longer than 32 bytes are dropped, and at most 16 are
@@ -161,6 +170,8 @@ handshake the list is unknown until an identity probe answers; the result is cac
 on the device entry.
 
 Only `chat2` gates behaviour: a `chat` frame is never sent to a device without it.
+`voice1` is informational: `voice` is sent regardless, and a 2.0.x or 1.8.x device
+ignores the field and receives an ordinary audio file.
 `id` and the other optional fields are sent regardless of `ack`, relying on old
 receivers ignoring unknown fields.
 
@@ -260,6 +271,15 @@ The current sender produces neither.
   file.
 - **Partial batches.** Files completed before a batch failed stay on disk and are
   still reported, flagged as partial.
+- **Voice notes.** A batch is received as a voice note only if it carries `voice`,
+  announces exactly one file, and that file is not inside a folder, has an audio
+  extension (`m4a`, `weba`, `ogg`, `opus`, `mp3`, `wav`, `aac`, `flac`) and is at
+  most 32 MiB. It is then written to the app's own `voice/` folder under the app
+  data directory (under `files/` on Android) with a new name
+  (`voice-note-<date>-<time>-<random>.<ext>`), never to the receive folder, and
+  `lan_files_received` carries the clamped `voice` metadata. Anything else is
+  received as ordinary files and the event has no `voice`. Part files of a voice
+  note live in `voice/` too, which the startup sweep covers.
 
 ## Acknowledgement and delivery state
 
@@ -347,7 +367,7 @@ that fails rejects with a plain string.
 | `stop_lan_service` | none | Stops them and reports every device as lost |
 | `refresh_lan_discovery` | none | Stops and starts the service (the **Rescan** button) |
 | `lan_send_text` | `peerId`, `text`, `peerIp?`, `messageId?`, `replyTo?`, `replyPreview?` | `SendOutcome` |
-| `lan_send_files` | `peerId`, `paths`, `peerIp?`, `messageId?`, `replyTo?`, `replyPreview?` | `SendOutcome` |
+| `lan_send_files` | `peerId`, `paths`, `peerIp?`, `messageId?`, `replyTo?`, `replyPreview?`, `voice?` | `SendOutcome`; `voice` (`{ duration_ms, waveform }`) is refused unless `paths` is one audio file and the values are within bounds |
 | `lan_send_chat_event` | `peerId`, `event`, `peerIp?` | `SendOutcome` |
 | `lan_cancel_transfer` | `messageId` | `true` if an in-flight send was cancelled |
 | `get_device_identity` | none | `{ id, alias, device_type }` |
@@ -373,8 +393,9 @@ nothing was sent.
 
 | Area | Commands |
 | --- | --- |
-| Media | `allow_media_paths` (adds exact image or video files to the asset-protocol scope; never directories), `get_thumbnail` (path of a cached thumbnail, 64 to 1,024 px, default 320), `read_file_bytes` (raw response body), `read_file_preview` (at most 256 KiB of text), `get_file_info` |
-| Clipboard and staging | `save_clipboard_image` (raw request body, MIME type in the `x-mime` header), `get_clipboard_files`, `save_temp_for_send`, `save_history_file`, `delete_history_files`, `cleanup_send_cache` |
+| Media | `allow_media_paths` (adds exact image, video or audio files to the asset-protocol scope; never directories), `get_thumbnail` (path of a cached thumbnail, 64 to 1,024 px, default 320), `read_file_bytes` (raw response body), `read_file_preview` (at most 256 KiB of text), `get_file_info` |
+| Clipboard and staging | `save_clipboard_image` (raw request body, MIME type in the `x-mime` header), `get_clipboard_files`, `save_temp_for_send`, `save_history_file`, `delete_history_files` (only files inside the app's `media_history/` and `voice/` folders), `cleanup_send_cache` |
+| Voice notes | `save_voice_note` (raw request body of at most 32 MiB, the recorder's MIME type in the `x-mime` header: `audio/mp4` → `.m4a`, `audio/webm` → `.weba`, `audio/ogg` → `.ogg`; anything else is refused). Writes a new file to the app data `voice/` folder and returns its path |
 | Shell | `open_file`, `open_url`, `open_chat_link`, `show_in_explorer`, `get_explorer_selection` |
 | Platform | `get_status`, `get_platform_info`, `set_mica` |
 | Windows Firewall | `firewall_status`, `allow_through_firewall` |
@@ -387,7 +408,7 @@ nothing was sent.
 | `lan_peer_discovered` | `{ id, alias, device_type, ip, port, network, lan_ip, tailscale_ip, caps }`; `network` is `"lan"` or `"tailscale"`. Emitted for new devices and for every change to an existing one |
 | `lan_peer_lost` | `{ id }` |
 | `lan_text_received` | `{ peer_id, text, id?, reply_to?, reply_preview?, sent_at? }` |
-| `lan_files_received` | `{ peer_id, files, file_details: [{ name, path, size }], id?, reply_to?, reply_preview?, partial, expected_files }`; the legacy single-file shape carries only the first three |
+| `lan_files_received` | `{ peer_id, files, file_details: [{ name, path, size }], id?, reply_to?, reply_preview?, partial, expected_files, voice? }`; the legacy single-file shape carries only the first three; `voice` only when the file was stored as a voice note |
 | `lan_chat_event` | `{ peer_id, kind, id, text?, emoji? }` |
 | `lan_transfer_progress` | see below |
 | `tailscale_status` | `{ state: "available" \| "unavailable" \| "stopped", message }` |
