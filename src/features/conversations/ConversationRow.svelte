@@ -1,14 +1,19 @@
 <!--
   One conversation in the list: who it is with, its newest message (or an
-  unsent draft), when that was, and how many messages are unread.
+  unsent draft), when that was, and how many messages are unread. An
+  expressive list item (Components/Lists.txt) with the avatar leading and the
+  time above the unread badge trailing.
 -->
 <script lang="ts">
+  import Badge from "$lib/ui/Badge.svelte";
   import Icon from "$lib/ui/Icon.svelte";
+  import ListItem from "$lib/ui/ListItem.svelte";
   import PeerAvatar from "../peers/PeerAvatar.svelte";
   import { messagePreview } from "$lib/chat/message-reducers";
+  import { plainText } from "../chat/plain-text";
   import { formatListTime } from "$lib/chat/timeline";
   import type { Conversation, Draft } from "$lib/state/model";
-  import { peerRouteLabel } from "$lib/utils/peer-utils";
+  import { peerRouteDescription, peerRouteLabel } from "$lib/utils/peer-utils";
 
   interface Props {
     conversation: Conversation;
@@ -21,151 +26,100 @@
   let { conversation, selected, draft, onselect }: Props = $props();
 
   const device = $derived(conversation.device);
+  const last = $derived(conversation.last);
+  const unread = $derived(conversation.unread);
+  const draftText = $derived.by(() => {
+    if (!draft || selected) return "";
+    const text = plainText(draft.text);
+    if (text) return text;
+    const count = draft.files.length;
+    return count ? `${count} attachment${count === 1 ? "" : "s"}` : "";
+  });
   const preview = $derived.by(() => {
-    const { last } = conversation;
-    if (!last) return device.online ? peerRouteLabel(device) : "";
-    const text = messagePreview(last);
+    if (!last) return device.online ? `Ready · ${peerRouteLabel(device)}` : "No messages yet";
+    const text = plainText(messagePreview(last));
     return last.direction === "sent" ? `You: ${text}` : text;
   });
+  /** Everything the row shows, for a screen reader: it is one button. */
+  const name = $derived(
+    [
+      device.alias,
+      peerRouteDescription(device),
+      unread > 0 ? `${unread} unread` : "",
+      draftText ? `Draft: ${draftText}` : preview,
+    ]
+      .filter(Boolean)
+      .join(", "),
+  );
 </script>
 
-<button
-  class="item"
-  class:item-selected={selected}
+<ListItem
+  lines={2}
+  {selected}
+  aria-label={name}
   onclick={onselect}
-  aria-current={selected ? "true" : undefined}
+  class="conversation {selected ? 'conversation-selected' : ''}"
 >
-  <PeerAvatar
-    name={device.alias}
-    color={device.color}
-    icon={device.avatarIcon}
-    size="xl"
-    {selected}
-    online={device.online}
-  />
-  <span class="body">
-    <span class="line">
-      <span class="name">{device.alias}</span>
-      {#if conversation.last}
-        <span class="time" class:time-unread={conversation.unread > 0}>
-          {formatListTime(conversation.last.timestamp)}
-        </span>
+  {#snippet leading()}
+    <PeerAvatar
+      name={device.alias}
+      color={device.color}
+      icon={device.avatarIcon}
+      {selected}
+      online={device.online}
+    />
+  {/snippet}
+  <span class:type-body-large-emphasized={unread > 0}>{device.alias}</span>
+  {#snippet supporting()}
+    {#if draftText}
+      <span class="conversation-draft">Draft:</span>
+      {draftText}
+    {:else}
+      {preview}
+    {/if}
+  {/snippet}
+  {#snippet trailing()}
+    <span class="conversation-trailing">
+      {#if last}
+        <time class="type-label-small" class:conversation-time-unread={unread > 0}>
+          {formatListTime(last.timestamp)}
+        </time>
       {/if}
-    </span>
-    <span class="line">
-      {#if draft && (draft.text.trim() || draft.files.length) && !selected}
-        <span class="preview">
-          <span class="draft">Draft:</span>
-          {draft.text.trim() ||
-            `${draft.files.length} attachment${draft.files.length === 1 ? "" : "s"}`}
-        </span>
-      {:else}
-        <span class="preview">{preview}</span>
-      {/if}
-      {#if conversation.unread > 0}
-        <span class="badge" aria-label="{conversation.unread} unread">
-          {conversation.unread > 99 ? "99+" : conversation.unread}
-        </span>
+      {#if unread > 0}
+        <Badge value={unread} max={99} />
       {:else if device.online && device.network}
-        <span class="route" title={peerRouteLabel(device)}>
-          <Icon name={device.network === "tailscale" ? "vpn_lock" : "lan"} size={14} />
-        </span>
+        <Icon name={device.network === "tailscale" ? "vpn_lock" : "lan"} size={20} />
       {/if}
     </span>
-  </span>
-</button>
+  {/snippet}
+</ListItem>
 
 <style>
-  .item {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    width: 100%;
-    padding: 10px 12px;
-    border: none;
-    border-radius: 24px;
-    background: transparent;
-    color: var(--md-sys-color-on-surface);
-    font: inherit;
-    text-align: left;
-    cursor: pointer;
-    --avatar-ring: var(--md-sys-color-surface-container-low);
-    transition: background-color 150ms ease-out;
+  /* The presence mark is cut out of the avatar in the colour of the row. */
+  :global(.conversation) {
+    --avatar-ring: var(--md-sys-color-surface);
   }
-  .item:hover {
-    background: color-mix(in srgb, var(--md-sys-color-on-surface) 6%, transparent);
-  }
-  .item-selected,
-  .item-selected:hover {
-    background: var(--md-sys-color-secondary-container);
-    color: var(--md-sys-color-on-secondary-container);
+  :global(.conversation-selected) {
     --avatar-ring: var(--md-sys-color-secondary-container);
   }
-  .body {
-    flex: 1;
-    min-width: 0;
+  .conversation-draft {
+    color: var(--md-sys-color-error);
+    font-weight: var(--md-ref-typeface-weight-medium);
+  }
+  .conversation-trailing {
     display: flex;
     flex-direction: column;
-    gap: 2px;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: var(--md-sys-measurement-space50);
+    /* Two lines tall, like the text beside it. */
+    min-block-size: calc(
+      var(--md-sys-typescale-body-large-line-height) +
+        var(--md-sys-typescale-body-medium-line-height)
+    );
   }
-  .line {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    min-width: 0;
-  }
-  .name {
-    flex: 1;
-    min-width: 0;
-    font-size: 15px;
-    font-weight: 600;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  .time {
-    flex-shrink: 0;
-    font-size: 12px;
-    color: var(--md-sys-color-on-surface-variant);
-  }
-  .time-unread {
+  .conversation-time-unread {
     color: var(--md-sys-color-primary);
-    font-weight: 600;
-  }
-  .preview {
-    flex: 1;
-    min-width: 0;
-    font-size: 13px;
-    color: var(--md-sys-color-on-surface-variant);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  .item-selected .preview,
-  .item-selected .time {
-    color: inherit;
-    opacity: 0.8;
-  }
-  .draft {
-    color: var(--md-sys-color-error);
-    font-weight: 500;
-  }
-  .badge {
-    flex-shrink: 0;
-    min-width: 22px;
-    height: 22px;
-    padding: 0 7px;
-    border-radius: 11px;
-    font-size: 12px;
-    font-weight: 700;
-    line-height: 22px;
-    text-align: center;
-    background: var(--md-sys-color-primary);
-    color: var(--md-sys-color-on-primary);
-  }
-  .route {
-    display: flex;
-    color: var(--md-sys-color-on-surface-variant);
-    opacity: 0.8;
+    font-weight: var(--md-ref-typeface-weight-semibold);
   }
 </style>

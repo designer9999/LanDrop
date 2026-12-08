@@ -3,6 +3,7 @@ import {
   applyThemeToDOM,
   applyTransparencyToDOM,
   backdropOpacity,
+  schemeStyle,
   THEME_BOOT_KEY,
   THEME_TRANSPARENT_KEY,
 } from "./apply-theme";
@@ -10,7 +11,6 @@ import type { ThemeColorTokens } from "./color-roles";
 
 const properties = new Map<string, string>();
 const attributes = new Map<string, string>();
-const bodyClasses = new Set<string>();
 const style = {
   colorScheme: "",
   background: "",
@@ -27,7 +27,6 @@ beforeEach(() => {
   style.setProperty.mockClear();
   properties.clear();
   attributes.clear();
-  bodyClasses.clear();
   stored.clear();
   vi.stubGlobal("document", {
     documentElement: {
@@ -35,12 +34,6 @@ beforeEach(() => {
       setAttribute: (name: string, value: string) => attributes.set(name, value),
       toggleAttribute: (name: string, force: boolean) =>
         force ? attributes.set(name, "") : attributes.delete(name),
-    },
-    body: {
-      classList: {
-        toggle: (name: string, force: boolean) =>
-          force ? bodyClasses.add(name) : bodyClasses.delete(name),
-      },
     },
   });
   vi.stubGlobal("localStorage", {
@@ -98,7 +91,6 @@ describe("applyTransparencyToDOM", () => {
     applyTransparencyToDOM(true, 70);
     expect(style.background).toBe("transparent");
     expect(attributes.has("data-transparent")).toBe(true);
-    expect(bodyClasses.has("mica-active")).toBe(true);
     expect(Number(properties.get("--app-backdrop-opacity"))).toBeCloseTo(0.575);
     expect(stored.get(THEME_TRANSPARENT_KEY)).toBe("1");
   });
@@ -108,7 +100,6 @@ describe("applyTransparencyToDOM", () => {
     applyTransparencyToDOM(false);
     expect(style.background).toBe("");
     expect(attributes.has("data-transparent")).toBe(false);
-    expect(bodyClasses.has("mica-active")).toBe(false);
     expect(properties.has("--app-backdrop-opacity")).toBe(false);
     expect(stored.has(THEME_TRANSPARENT_KEY)).toBe(false);
   });
@@ -121,6 +112,15 @@ describe("applyTransparencyToDOM", () => {
     });
     expect(() => applyTransparencyToDOM(true, 70)).not.toThrow();
     expect(style.background).toBe("transparent");
+  });
+});
+
+describe("schemeStyle", () => {
+  it("writes every role as a custom property, with the scheme native controls follow", () => {
+    expect(schemeStyle({ surface: "#141218", success: "#61dcb0" }, true)).toBe(
+      "--md-sys-color-surface:#141218;--app-color-success:#61dcb0;color-scheme:dark",
+    );
+    expect(schemeStyle({}, false)).toBe("color-scheme:light");
   });
 });
 

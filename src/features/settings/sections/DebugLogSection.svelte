@@ -1,9 +1,12 @@
 <!--
-  The session's log of backend events and transfers, newest at the bottom.
+  The session's log of backend events and transfers, newest at the bottom,
+  behind a row that shows and hides it.
 -->
 <script lang="ts">
   import Button from "$lib/ui/Button.svelte";
   import Icon from "$lib/ui/Icon.svelte";
+  import ListItem from "$lib/ui/ListItem.svelte";
+  import SettingsBlock from "../SettingsBlock.svelte";
   import SettingsSection from "../SettingsSection.svelte";
   import { copyToClipboard } from "$lib/platform/clipboard";
   import { getAppState } from "$lib/state/app-state.svelte";
@@ -11,8 +14,11 @@
   import { errorText } from "$lib/utils/errors";
 
   const { logs } = getAppState();
+  const uid = $props.id();
   let open = $state(false);
   let logEl: HTMLDivElement | undefined = $state();
+
+  const count = $derived(logs.entries.length);
 
   // Keep the newest entry in view while the log is open.
   $effect(() => {
@@ -37,101 +43,121 @@
   }
 </script>
 
-<SettingsSection icon="bug_report" title="Debug Log" collapsible bind:open bodyClass="gap-2 mt-3">
-  {#snippet badge()}
-    {#if logs.entries.length > 0}
-      <span
-        class="text-[10px] px-1.5 py-0.5 rounded-full bg-surface-container-high text-on-surface-variant"
-      >
-        {logs.entries.length}
-      </span>
-    {/if}
-  {/snippet}
-
-  <p class="text-xs text-on-surface-variant">Real-time log of backend events and transfers.</p>
-  <div bind:this={logEl} class="debug-log">
-    {#if logs.entries.length === 0}
-      <div class="text-xs text-on-surface-variant opacity-40 text-center py-4">
-        No log entries yet
+<SettingsSection title="Troubleshooting" id="settings-log">
+  <ListItem
+    supportingText={count === 0
+      ? "Nothing logged yet"
+      : `${count} ${count === 1 ? "entry" : "entries"} from this session`}
+    aria-expanded={open}
+    aria-controls="{uid}-log"
+    onclick={() => (open = !open)}
+  >
+    {#snippet leading()}<Icon name="bug_report" />{/snippet}
+    Debug log
+    {#snippet trailing()}
+      <span class="chevron" class:chevron-open={open}><Icon name="expand_more" /></span>
+    {/snippet}
+  </ListItem>
+  {#if open}
+    <SettingsBlock>
+      <div id="{uid}-log" bind:this={logEl} class="log" role="log" aria-label="Debug log">
+        {#if count === 0}
+          <p class="log-empty type-body-medium">
+            Events and transfers of this session show up here.
+          </p>
+        {:else}
+          {#each logs.entries as log (log)}
+            <div class="entry entry-{log.level}">
+              <span class="entry-time">{log.time}</span>
+              <span class="entry-level">{log.level.toUpperCase()}</span>
+              <span class="entry-text">{log.text}</span>
+            </div>
+          {/each}
+        {/if}
       </div>
-    {:else}
-      {#each logs.entries as log (log)}
-        <div
-          class="debug-entry"
-          class:debug-error={log.level === "error"}
-          class:debug-warn={log.level === "warn"}
-          class:debug-success={log.level === "success"}
-        >
-          <span class="debug-time">{log.time}</span>
-          <span class="debug-level">{log.level.toUpperCase()}</span>
-          <span class="debug-text">{log.text}</span>
-        </div>
-      {/each}
-    {/if}
-  </div>
-  <div class="flex gap-2">
-    <Button variant="elevated" onclick={() => logs.clear()}>
-      <Icon name="delete_sweep" size={16} />
-      Clear log
-    </Button>
-    <Button variant="elevated" onclick={copyLog}>
-      <Icon name="content_copy" size={16} />
-      Copy log
-    </Button>
-  </div>
+      <div class="actions">
+        <Button variant="text" onclick={copyLog} disabled={count === 0}>
+          <Icon name="content_copy" />
+          Copy
+        </Button>
+        <Button variant="text" onclick={() => logs.clear()} disabled={count === 0}>
+          <Icon name="delete_sweep" />
+          Clear
+        </Button>
+      </div>
+    </SettingsBlock>
+  {/if}
 </SettingsSection>
 
 <style>
-  .debug-log {
-    max-height: 300px;
+  .chevron {
+    display: inline-flex;
+    transition: rotate var(--app-motion-spring-fast-spatial);
+  }
+  .chevron-open {
+    rotate: 180deg;
+  }
+
+  .log {
+    max-block-size: var(--app-log-max-height);
     overflow-y: auto;
-    border-radius: 8px;
-    background: var(--md-sys-color-surface-container-lowest);
-    border: 1px solid var(--md-sys-color-outline-variant);
-    padding: 4px 0;
-    scrollbar-width: thin;
-    scrollbar-color: color-mix(in srgb, var(--md-sys-color-outline) 30%, transparent) transparent;
+    padding-block: var(--md-sys-measurement-space100);
+    border-radius: var(--md-sys-shape-corner-small);
+    background-color: var(--md-sys-color-surface-container-highest);
   }
-  .debug-entry {
-    display: flex;
-    gap: 6px;
-    padding: 2px 8px;
-    font-family: var(--font-mono);
-    font-size: 10px;
-    line-height: 1.5;
-    align-items: baseline;
-  }
-  .debug-entry:hover {
-    background: color-mix(in srgb, var(--md-sys-color-on-surface) 4%, transparent);
-  }
-  .debug-time {
+  .log-empty {
+    margin: 0;
+    padding: var(--md-sys-measurement-space200);
+    text-align: center;
     color: var(--md-sys-color-on-surface-variant);
-    opacity: 0.5;
+  }
+  /* Log lines: body-small in the monospace face, so columns line up. */
+  .entry {
+    display: flex;
+    align-items: baseline;
+    gap: var(--md-sys-measurement-space100);
+    padding: var(--md-sys-measurement-space25) var(--md-sys-measurement-space150);
+    font: var(--md-sys-typescale-body-small);
+    font-family: var(--app-font-mono);
+    letter-spacing: var(--md-sys-typescale-body-small-tracking);
+  }
+  .entry-time {
     flex-shrink: 0;
     white-space: nowrap;
-  }
-  .debug-level {
-    flex-shrink: 0;
-    width: 48px;
-    font-weight: 600;
     color: var(--md-sys-color-on-surface-variant);
   }
-  .debug-error .debug-level {
+  .entry-level {
+    flex-shrink: 0;
+    inline-size: 7ch;
+    font-weight: var(--md-ref-typeface-weight-semibold);
+    color: var(--md-sys-color-on-surface-variant);
+  }
+  .entry-error .entry-level,
+  .entry-error .entry-text {
     color: var(--md-sys-color-error);
   }
-  .debug-warn .debug-level {
+  .entry-warn .entry-level {
     color: var(--md-sys-color-tertiary);
   }
-  .debug-success .debug-level {
-    color: #4caf50;
+  .entry-success .entry-level {
+    color: var(--app-color-success);
   }
-  .debug-text {
+  .entry-text {
+    min-inline-size: 0;
     color: var(--md-sys-color-on-surface);
     white-space: pre-wrap;
-    word-break: break-all;
-    min-width: 0;
+    overflow-wrap: anywhere;
   }
-  .debug-error .debug-text {
-    color: var(--md-sys-color-error);
+
+  .actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: var(--md-sys-measurement-space100);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .chevron {
+      transition: none;
+    }
   }
 </style>

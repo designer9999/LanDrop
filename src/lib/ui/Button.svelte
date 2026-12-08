@@ -11,6 +11,10 @@
   Pressed: the container morphs toward the size's pressed shape on the fast
   spatial spring. Disabled: on-surface at 10% behind content at 38%, for
   every style.
+
+  `inherit` is for a text or outlined button inside a coloured container (a
+  chat bubble, a banner): the label takes the colour of the text around it,
+  which the container already pairs with its own colour, instead of primary.
 -->
 <script lang="ts">
   import type { Snippet } from "svelte";
@@ -23,6 +27,8 @@
     disabled?: boolean;
     /** Fill the width of the container. */
     full?: boolean;
+    /** Text and outlined styles: take the surrounding text colour instead of the scheme's. */
+    inherit?: boolean;
     class?: string;
     children: Snippet;
   }
@@ -33,6 +39,7 @@
     shape = "round",
     disabled = false,
     full = false,
+    inherit = false,
     type = "button",
     class: className = "",
     children,
@@ -40,17 +47,12 @@
   }: Props = $props();
 </script>
 
-<!--
-  bg-surface-container-low and shadow-level1 on the elevated style are
-  DEPRECATED hooks: App.svelte's translucent-window styles select on them.
--->
 <button
   {...rest}
   class="btn btn-{variant} btn-{size} state-layer touch-target {className}"
   class:btn-square={shape === "square"}
   class:btn-full={full}
-  class:bg-surface-container-low={variant === "elevated"}
-  class:shadow-level1={variant === "elevated"}
+  class:btn-inherit={inherit}
   {type}
   {disabled}
 >
@@ -196,6 +198,13 @@
     --_container: var(--md-sys-color-error);
     --_label: var(--md-sys-color-on-error);
     --_shadow-hover: var(--app-shadow-level1);
+  }
+  .btn-inherit.btn-text,
+  .btn-inherit.btn-outlined {
+    --_label: currentColor;
+  }
+  .btn-inherit.btn-outlined {
+    --_outline: currentColor;
   }
 
   /* States */

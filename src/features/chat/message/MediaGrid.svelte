@@ -1,7 +1,8 @@
 <!--
-  The images and videos of a message, as a grid of up to four tiles; the last
-  tile counts the rest. The modifier selectors below look at classes set on the
-  bubble (MessageBubble).
+  The pictures and videos of a message, as a grid of up to four tiles; the
+  last tile counts the rest. One tile takes the picture's own shape; two sit
+  side by side; three put the first one tall beside the other two; four make a
+  square. The grid fills the bubble's width and the bubble clips its corners.
 -->
 <script lang="ts">
   import MediaThumb from "./MediaThumb.svelte";
@@ -18,13 +19,13 @@
   const hidden = $derived(items.length - visible.length);
 </script>
 
-<div class="media media-{Math.min(visible.length, 4)}">
+<div class="grid grid-{visible.length}">
   {#each visible as item, index (item.path + index)}
-    <div class="media-cell">
+    <div class="cell">
       <MediaThumb
         attachment={item}
         large={visible.length === 1}
-        overlay={index === visible.length - 1 && hidden > 0 ? `+${hidden}` : undefined}
+        more={index === visible.length - 1 ? hidden : 0}
         onopen={() => onopen(item)}
       />
     </div>
@@ -32,40 +33,21 @@
 </div>
 
 <style>
-  .media {
+  .grid {
     display: grid;
-    gap: 2px;
-    margin: -8px -12px 6px;
-    border-radius: inherit;
-    overflow: hidden;
+    gap: var(--app-bubble-media-gap);
+    grid-template-columns: 1fr 1fr;
+    grid-auto-rows: var(--app-bubble-media-row-height);
   }
-  :global(.bubble-media) .media {
-    margin: 0;
-  }
-  .media-1 {
+  .grid-1 {
     grid-template-columns: 1fr;
+    grid-auto-rows: auto;
   }
-  .media-2 {
-    grid-template-columns: 1fr 1fr;
-    grid-auto-rows: 150px;
-  }
-  .media-3 {
-    grid-template-columns: 1fr 1fr;
-    grid-auto-rows: 120px;
-  }
-  .media-3 .media-cell:first-child {
+  .grid-3 .cell:first-child {
     grid-row: span 2;
   }
-  .media-4 {
-    grid-template-columns: 1fr 1fr;
-    grid-auto-rows: 120px;
-  }
-  .media-cell {
-    min-width: 0;
-    min-height: 0;
-  }
-  :global(.bubble:not(.bubble-media)) .media {
-    width: calc(100% + 24px);
-    min-width: 240px;
+  .cell {
+    min-inline-size: 0;
+    min-block-size: 0;
   }
 </style>

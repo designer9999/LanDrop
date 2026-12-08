@@ -1,15 +1,19 @@
 <!--
-  The attachments queued in the draft: media as thumbnails, everything else as
-  cards, each with a remove button. A placeholder stands in for clipboard
-  images that are still being saved.
+  The attachments queued in the draft, as a row inside the composer: pictures
+  and videos as tiles, everything else as file cards, each with a remove
+  button. A placeholder stands in for clipboard images that are still being
+  saved.
 -->
 <script lang="ts">
   import Icon from "$lib/ui/Icon.svelte";
+  import IconButton from "$lib/ui/IconButton.svelte";
+  import LoadingIndicator from "$lib/ui/LoadingIndicator.svelte";
   import FileCard from "../message/FileCard.svelte";
   import MediaThumb from "../message/MediaThumb.svelte";
+  import { fileIcon, fileSummary } from "../message/file-icon";
   import { attachmentType } from "$lib/chat/attachments";
   import type { SelectedFile } from "$lib/state/model";
-  import { fileExtensionLabel, fileNameFromPath, fileSizeStr } from "$lib/utils/file-utils";
+  import { fileNameFromPath, fileSizeStr } from "$lib/utils/file-utils";
 
   interface Props {
     files: readonly SelectedFile[];
@@ -21,6 +25,7 @@
 
   let { files, pending = false, onopen, onremove }: Props = $props();
 
+  const nameOf = (file: SelectedFile) => file.info?.name ?? fileNameFromPath(file.path, "file");
   const media = $derived(
     files.filter((f) => {
       const type = attachmentType(f.info?.name ?? f.path);
@@ -30,96 +35,96 @@
   const others = $derived(files.filter((f) => !media.includes(f)));
 </script>
 
-<div class="tray" aria-label="Attachments">
+<ul class="tray" aria-label="Attachments to send">
   {#each media as file (file.path)}
-    {@const name = file.info?.name ?? fileNameFromPath(file.path, "file")}
-    <div class="tray-media">
+    {@const name = nameOf(file)}
+    <li class="tile enter-rise">
       <MediaThumb
         attachment={{ name, path: file.path, type: attachmentType(name) }}
         onopen={() => onopen(file.path)}
       />
-      <button class="tray-remove" onclick={() => onremove(file.path)} aria-label="Remove {name}">
-        <Icon name="close" size={14} />
-      </button>
-    </div>
+      <span class="tile-remove">
+        <IconButton
+          size="xsmall"
+          variant="tonal"
+          title="Remove"
+          aria-label="Remove {name}"
+          onclick={() => onremove(file.path)}
+        >
+          <Icon name="close" size={20} />
+        </IconButton>
+      </span>
+    </li>
   {/each}
   {#each others as file (file.path)}
-    {@const name = file.info?.name ?? fileNameFromPath(file.path, "file")}
-    <FileCard
-      compact
-      icon={file.info?.type === "folder" ? "folder" : "draft"}
-      {name}
-      size={file.info?.size_bytes ? fileSizeStr(file.info.size_bytes) : undefined}
-      badge={file.info?.type === "folder" ? "FOLDER" : fileExtensionLabel(name)}
-      onclick={() => onopen(file.path)}
-    >
-      {#snippet action()}
-        <button
-          class="tray-remove tray-remove-card"
-          onclick={(event) => {
-            event.stopPropagation();
-            onremove(file.path);
-          }}
-          aria-label="Remove {name}"
-        >
-          <Icon name="close" size={14} />
-        </button>
-      {/snippet}
-    </FileCard>
+    {@const name = nameOf(file)}
+    {@const folder = file.info?.type === "folder"}
+    <li class="card enter-rise">
+      <FileCard
+        icon={fileIcon(name, folder)}
+        {name}
+        summary={fileSummary(
+          name,
+          file.info?.size_bytes ? fileSizeStr(file.info.size_bytes) : undefined,
+          folder ? { fileCount: file.info?.count ?? undefined } : undefined,
+        )}
+        verb={folder ? "Open folder" : "Preview"}
+        onclick={() => onopen(file.path)}
+      >
+        {#snippet action()}
+          <IconButton
+            size="xsmall"
+            title="Remove"
+            aria-label="Remove {name}"
+            onclick={() => onremove(file.path)}
+          >
+            <Icon name="close" size={20} />
+          </IconButton>
+        {/snippet}
+      </FileCard>
+    </li>
   {/each}
   {#if pending}
-    <div class="tray-media tray-pending"><Icon name="hourglass_top" size={20} /></div>
+    <li class="tile tile-pending">
+      <LoadingIndicator size={32} aria-label="Adding the pasted image" />
+    </li>
   {/if}
-</div>
+</ul>
 
 <style>
   .tray {
     display: flex;
-    gap: 8px;
+    align-items: stretch;
+    gap: var(--md-sys-measurement-space100);
+    margin: 0;
+    padding: 0 var(--md-sys-measurement-space150) var(--md-sys-measurement-space50);
+    list-style: none;
     overflow-x: auto;
-    padding: 4px 2px 6px;
-    scrollbar-width: thin;
   }
-  .tray-media {
+  .tile,
+  .card {
     position: relative;
     flex-shrink: 0;
-    width: 76px;
-    height: 76px;
-    border-radius: 16px;
+    block-size: var(--app-attachment-tile-size);
+    border-radius: var(--md-sys-shape-corner-medium);
     overflow: hidden;
-    animation: rise var(--md-spring-fast-spatial-dur) var(--md-spring-fast-spatial);
   }
-  @keyframes rise {
-    from {
-      opacity: 0;
-      transform: translateY(8px);
-    }
+  .tile {
+    inline-size: var(--app-attachment-tile-size);
   }
-  .tray-pending {
+  .card {
+    inline-size: var(--app-attachment-card-width);
+  }
+  .tile-pending {
     display: flex;
     align-items: center;
     justify-content: center;
-    background: var(--md-sys-color-surface-container-high);
-    color: var(--md-sys-color-on-surface-variant);
+    background-color: var(--md-sys-color-surface-container-highest);
   }
-  .tray-remove {
+  .tile-remove {
     position: absolute;
-    top: 4px;
-    right: 4px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    width: 22px;
-    height: 22px;
-    border: none;
-    border-radius: 11px;
-    background: color-mix(in srgb, var(--md-sys-color-scrim) 65%, transparent);
-    color: white;
-    cursor: pointer;
-    z-index: 1;
-  }
-  .tray-remove-card {
-    background: var(--md-sys-color-surface-container-highest);
-    color: var(--md-sys-color-on-surface-variant);
+    inset-block-start: var(--md-sys-measurement-space50);
+    inset-inline-end: var(--md-sys-measurement-space50);
+    display: inline-flex;
   }
 </style>

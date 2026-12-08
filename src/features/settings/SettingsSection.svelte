@@ -1,95 +1,54 @@
 <!--
-  One card of the settings page: an icon and a title, and either a body that
-  is always shown or one that opens and closes under the header.
+  One group of the settings page: a heading and a segmented list under it
+  (Components/Lists.txt): rows 2dp apart, the group's large corners clipping
+  the outer corners of its first and last row. Rows are ListItems, or
+  SettingsBlocks for content a list item has no slot for. `note` is a line of
+  explanation under the group.
 -->
 <script lang="ts">
   import type { Snippet } from "svelte";
-  import Card from "$lib/ui/Card.svelte";
-  import Icon from "$lib/ui/Icon.svelte";
 
   interface Props {
-    icon: string;
     title: string;
-    /** The header opens and closes the body. Without it the body is always shown. */
-    collapsible?: boolean;
-    open?: boolean;
-    /** Gap and top margin of the body of a collapsible section. */
-    bodyClass?: string;
-    bodyStyle?: string;
-    /** Pull the header two pixels into the card's padding, as every section but About does. */
-    tight?: boolean;
-    /** Shown after the title (the debug log's entry count). */
-    badge?: Snippet;
+    id?: string;
+    note?: Snippet;
     children: Snippet;
   }
 
-  let {
-    icon,
-    title,
-    collapsible = false,
-    open = $bindable(false),
-    bodyClass = "gap-4 mt-4",
-    bodyStyle,
-    tight = true,
-    badge,
-    children,
-  }: Props = $props();
+  const uid = $props.id();
+  let { title, id = uid, note, children }: Props = $props();
 </script>
 
-<Card variant="elevated">
-  {#if collapsible}
-    <button
-      class={[
-        "w-full flex items-center gap-2 text-on-surface text-sm font-medium",
-        "cursor-pointer border-none bg-transparent p-0",
-        tight && "-my-0.5",
-      ]}
-      onclick={() => (open = !open)}
-    >
-      <span class="text-primary"><Icon name={icon} size={20} /></span>
-      {title}
-      {@render badge?.()}
-      <span class="flex-1"></span>
-      <span class="text-on-surface-variant section-arrow" class:section-arrow-open={open}>
-        <Icon name="expand_more" size={20} />
-      </span>
-    </button>
-
-    {#if open}
-      <div class="flex flex-col {bodyClass} section-enter" style={bodyStyle}>
-        {@render children()}
-      </div>
-    {/if}
-  {:else}
-    <div class="flex items-center gap-2 text-on-surface text-sm font-medium">
-      <span class="text-primary"><Icon name={icon} size={20} /></span>
-      {title}
-    </div>
-    {@render children()}
+<section class="section" aria-labelledby="{id}-title" {id}>
+  <h2 id="{id}-title" class="section-title type-title-small">{title}</h2>
+  <div class="section-rows">{@render children()}</div>
+  {#if note}
+    <div class="section-note type-body-small">{@render note()}</div>
   {/if}
-</Card>
+</section>
 
 <style>
-  .section-arrow {
+  .section {
     display: flex;
-    align-items: center;
-    justify-content: center;
-    transition: transform var(--md-spring-fast-spatial-dur) var(--md-spring-fast-spatial);
+    flex-direction: column;
   }
-  .section-arrow-open {
-    transform: rotate(180deg);
+  .section-title {
+    margin: 0;
+    padding: var(--md-sys-measurement-space100) var(--md-sys-measurement-space200);
+    color: var(--md-sys-color-primary);
   }
-  .section-enter {
-    animation: section-slide var(--md-spring-fast-spatial-dur) var(--md-spring-fast-spatial) both;
+  .section-rows {
+    display: flex;
+    flex-direction: column;
+    gap: var(--md-comp-list-segmented-gap);
+    border-radius: var(--md-comp-list-container-shape);
+    overflow: hidden;
   }
-  @keyframes section-slide {
-    from {
-      opacity: 0;
-      transform: translateY(-8px);
-    }
-    to {
-      opacity: 1;
-      transform: translateY(0);
-    }
+  .section-note {
+    padding: var(--md-sys-measurement-space100) var(--md-sys-measurement-space200) 0;
+    color: var(--md-sys-color-on-surface-variant);
+  }
+  .section-note :global(p) {
+    margin: 0;
   }
 </style>

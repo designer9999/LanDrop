@@ -36,7 +36,7 @@
   import IconButton from "$lib/ui/IconButton.svelte";
   import ListItem from "$lib/ui/ListItem.svelte";
   import LoadingIndicator from "$lib/ui/LoadingIndicator.svelte";
-  import { menu, type MenuEntry } from "$lib/ui/menu-state.svelte";
+  import { menu, MENU_DIVIDER, type MenuEntry, type MenuItem } from "$lib/ui/menu-state.svelte";
   import Overlay from "$lib/ui/Overlay.svelte";
   import ProgressIndicator from "$lib/ui/ProgressIndicator.svelte";
   import Slider from "$lib/ui/Slider.svelte";
@@ -95,6 +95,7 @@
   let volume = $state(40);
   let quality = $state(2);
   let selectedConversation = $state("pixel");
+  let galleryDisclosure = $state(false);
   let cardClicks = $state(0);
   let sortBy = $state("name");
 
@@ -125,19 +126,32 @@
   }
 
   function menuEntries(): MenuEntry[] {
+    const item = (label: string, icon: string, more: Partial<MenuItem> = {}): MenuItem => ({
+      kind: "item",
+      label,
+      icon,
+      onselect: () => {},
+      ...more,
+    });
     return [
-      { reactions: ["👍", "❤️", "😂", "😮", "🎉"], selected: "❤️", onreact: () => {} },
-      "divider",
-      { label: "Reply", icon: "reply", onselect: () => {} },
-      { label: "Copy", icon: "content_copy", hint: "Ctrl+C", onselect: () => {} },
-      { label: "Forward", icon: "forward", disabled: true, onselect: () => {} },
-      "divider",
-      { label: "Delete", icon: "delete", danger: true, onselect: () => {} },
+      {
+        kind: "reactions",
+        reactions: ["👍", "❤️", "😂", "😮", "🎉"],
+        selected: "❤️",
+        onreact: () => {},
+      },
+      MENU_DIVIDER,
+      item("Reply", "reply"),
+      item("Copy", "content_copy", { hint: "Ctrl+C" }),
+      item("Forward", "forward", { disabled: true }),
+      MENU_DIVIDER,
+      item("Delete", "delete", { danger: true }),
     ];
   }
 
   function sortEntries(): MenuEntry[] {
     return (["name", "date", "size"] as const).map((key) => ({
+      kind: "item",
       label: `Sort by ${key}`,
       icon: "sort",
       selected: sortBy === key,
@@ -398,6 +412,18 @@
       <ListItem position="first" onclick={() => {}}>
         {#snippet leading()}<Icon name="wifi" />{/snippet}
         Network
+      </ListItem>
+      <Divider inset="start" />
+      <ListItem
+        supportingText={galleryDisclosure ? "Shown below" : "Hidden"}
+        aria-expanded={galleryDisclosure}
+        onclick={() => (galleryDisclosure = !galleryDisclosure)}
+      >
+        {#snippet leading()}<Icon name="bug_report" />{/snippet}
+        {#snippet trailing()}<Icon
+            name={galleryDisclosure ? "expand_less" : "expand_more"}
+          />{/snippet}
+        Shows and hides (aria-expanded)
       </ListItem>
       <Divider inset="start" />
       <ListItem position="last" href="#lists">

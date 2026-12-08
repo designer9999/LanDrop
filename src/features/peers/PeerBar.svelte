@@ -1,13 +1,19 @@
 <!--
-  Peer bar — horizontal scrollable chip row of auto-discovered devices
+  The device strip of the compact title bar: every device that is reachable
+  now, as a row of avatars to switch between. It scrolls sideways when there
+  are more than fit, with a button at each end that has more behind it, and
+  ends with the rescan button.
 -->
 <script lang="ts">
+  import { onMount } from "svelte";
+  import { refreshLanDiscovery } from "$lib/platform/lan";
   import { getAppState } from "$lib/state/app-state.svelte";
   import { notify } from "$lib/state/snackbar.svelte";
-  import { refreshLanDiscovery } from "$lib/platform/lan";
   import Icon from "$lib/ui/Icon.svelte";
+  import IconButton from "$lib/ui/IconButton.svelte";
+  import LoadingIndicator from "$lib/ui/LoadingIndicator.svelte";
+  import { smoothScroll } from "$lib/ui/motion";
   import PeerChip from "./PeerChip.svelte";
-  import { onMount } from "svelte";
 
   interface Props {
     onedit: (id: string) => void;
@@ -16,41 +22,45 @@
   let { onedit }: Props = $props();
 
   const app = getAppState();
-  const visibleDevices = $derived(app.devices.online);
+  const devices = $derived(app.devices.online);
+  const unreadByPeer = $derived(
+    new Map(app.conversations.map((conversation) => [conversation.device.id, conversation.unread])),
+  );
 
-  let scrollEl: HTMLDivElement | undefined = $state();
-  let canScrollLeft = $state(false);
-  let canScrollRight = $state(false);
+  let scroller: HTMLDivElement | undefined = $state();
+  let canScrollBack = $state(false);
+  let canScrollOn = $state(false);
 
-  function checkScroll() {
-    if (!scrollEl) return;
-    canScrollLeft = scrollEl.scrollLeft > 2;
-    canScrollRight = scrollEl.scrollLeft < scrollEl.scrollWidth - scrollEl.clientWidth - 2;
+  function measure() {
+    if (!scroller) return;
+    canScrollBack = scroller.scrollLeft > 2;
+    canScrollOn = scroller.scrollLeft < scroller.scrollWidth - scroller.clientWidth - 2;
   }
 
-  function scrollBy(dir: number) {
-    scrollEl?.scrollBy({ left: dir * 120, behavior: "smooth" });
+  function scrollBy(direction: number) {
+    if (!scroller) return;
+    scroller.scrollBy({ left: direction * scroller.clientWidth * 0.8, behavior: smoothScroll() });
   }
 
   onMount(() => {
-    const observer = new ResizeObserver(checkScroll);
-    if (scrollEl) observer.observe(scrollEl);
+    const observer = new ResizeObserver(measure);
+    if (scroller) observer.observe(scroller);
     return () => observer.disconnect();
   });
 
   $effect(() => {
-    // Re-measure the scroll affordances whenever the chip row changes length.
-    if (visibleDevices.length === 0) {
-      canScrollLeft = false;
-      canScrollRight = false;
+    // Re-measure whenever the row changes length.
+    if (devices.length === 0) {
+      canScrollBack = false;
+      canScrollOn = false;
       return;
     }
-    const frame = requestAnimationFrame(checkScroll);
+    const frame = requestAnimationFrame(measure);
     return () => cancelAnimationFrame(frame);
   });
 
   let refreshing = $state(false);
-  async function handleRefresh() {
+  async function refresh() {
     if (refreshing) return;
     refreshing = true;
     try {
@@ -67,153 +77,86 @@
   }
 </script>
 
-<div class="peer-bar-outer">
-  {#if canScrollLeft}
-    <button
-      class="scroll-arrow scroll-arrow-left"
-      aria-label="Scroll devices left"
-      onclick={() => scrollBy(-1)}
-    >
-      <Icon name="chevron_left" size={18} />
-    </button>
+<div class="strip" data-no-drag>
+  {#if canScrollBack}
+    <IconButton size="xsmall" width="narrow" title="Earlier devices" onclick={() => scrollBy(-1)}>
+      <Icon name="chevron_left" size={20} />
+    </IconButton>
   {/if}
 
-  <div bind:this={scrollEl} class="peer-bar" onscroll={checkScroll}>
-    {#each visibleDevices as device (device.id)}
-      <PeerChip
-        {device}
-        selected={device.id === app.activeDeviceId}
-        onclick={() => {
-          if (device.id === app.activeDeviceId) {
-            onedit(device.id);
-          } else {
-            app.setActiveDevice(device.id);
-          }
-        }}
-      />
-    {/each}
-
-    {#if visibleDevices.length === 0}
-      <div class="discovering" role="status">
-        <Icon name="radar" size={16} />
-        <span>
-          {app.devices.discoveryError ? "Discovery unavailable" : "Searching for devices..."}
-        </span>
-      </div>
-    {/if}
-  </div>
-
-  {#if canScrollRight}
-    <button
-      class="scroll-arrow scroll-arrow-right"
-      aria-label="Scroll devices right"
-      onclick={() => scrollBy(1)}
+  {#if devices.length > 0}
+    <div
+      bind:this={scroller}
+      class="strip-row"
+      role="toolbar"
+      aria-label="Devices online"
+      onscroll={measure}
     >
-      <Icon name="chevron_right" size={18} />
-    </button>
+      {#each devices as device (device.id)}
+        <PeerChip
+          {device}
+          selected={device.id === app.activeDeviceId}
+          unread={unreadByPeer.get(device.id) ?? 0}
+          onclick={() => {
+            if (device.id === app.activeDeviceId) onedit(device.id);
+            else app.setActiveDevice(device.id);
+          }}
+        />
+      {/each}
+    </div>
+  {:else}
+    <div class="strip-empty type-body-small" role="status">
+      {app.devices.discoveryError ? "Can't look for devices" : "Looking for devices…"}
+    </div>
   {/if}
 
-  <button
-    class="refresh-btn"
-    class:refreshing
-    onclick={handleRefresh}
-    title="Rescan for devices"
-    aria-label="Rescan LAN and Tailscale devices"
-    disabled={refreshing}
-  >
-    <Icon name="refresh" size={16} />
-  </button>
+  {#if canScrollOn}
+    <IconButton size="xsmall" width="narrow" title="More devices" onclick={() => scrollBy(1)}>
+      <Icon name="chevron_right" size={20} />
+    </IconButton>
+  {/if}
+
+  {#if refreshing}
+    <span class="strip-busy"><LoadingIndicator size={24} aria-label="Looking for devices" /></span>
+  {:else}
+    <IconButton title="Rescan for devices" onclick={refresh}>
+      <Icon name="refresh" />
+    </IconButton>
+  {/if}
 </div>
 
 <style>
-  .peer-bar-outer {
-    position: relative;
-    width: 100%;
-    overflow: hidden;
+  .strip {
     display: flex;
     align-items: center;
-    gap: 4px;
+    min-inline-size: 0;
   }
-  .refresh-btn {
-    flex-shrink: 0;
+  .strip-row {
     display: flex;
     align-items: center;
-    justify-content: center;
-    width: 28px;
-    height: 28px;
-    border-radius: 50%;
-    border: none;
-    background: transparent;
-    color: var(--md-sys-color-on-surface-variant);
-    cursor: pointer;
-    transition: background var(--md-spring-fast-effects-dur) var(--md-spring-fast-effects);
-  }
-  .refresh-btn:hover {
-    background: color-mix(in srgb, var(--md-sys-color-on-surface) 8%, transparent);
-  }
-  .refresh-btn.refreshing {
-    animation: spin 0.8s linear infinite;
-    color: var(--md-sys-color-primary);
-  }
-  @keyframes spin {
-    to {
-      transform: rotate(360deg);
-    }
-  }
-  .peer-bar {
-    min-width: 0;
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    padding: 0 2px;
+    gap: var(--md-sys-measurement-space50);
+    min-inline-size: 0;
+    /* Room for the chips' rings, badges and focus indicators inside the clip. */
+    padding: var(--md-sys-measurement-space50);
     overflow-x: auto;
     overflow-y: hidden;
     scrollbar-width: none;
-    scroll-behavior: smooth;
   }
-  .peer-bar::-webkit-scrollbar {
+  .strip-row::-webkit-scrollbar {
     display: none;
   }
-  .scroll-arrow {
-    position: absolute;
-    top: 0;
-    bottom: 0;
-    width: 32px;
-    z-index: 2;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    border: none;
-    cursor: pointer;
-    color: var(--md-sys-color-on-surface);
-    animation: fade-in var(--md-spring-fast-effects-dur) var(--md-spring-fast-effects) both;
-  }
-  .scroll-arrow-left {
-    left: 0;
-    background: linear-gradient(to right, var(--md-sys-color-surface) 60%, transparent);
-    padding-right: 8px;
-  }
-  .scroll-arrow-right {
-    right: 32px;
-    background: linear-gradient(to left, var(--md-sys-color-surface) 60%, transparent);
-    padding-left: 8px;
-  }
-  .discovering {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    padding: 4px 8px;
-    font-size: 12px;
+  .strip-empty {
+    padding-inline: var(--md-sys-measurement-space100);
     color: var(--md-sys-color-on-surface-variant);
     white-space: nowrap;
-    opacity: 0.7;
   }
-  @keyframes fade-in {
-    from {
-      opacity: 0;
-    }
-    to {
-      opacity: 1;
-    }
+  /* The loading indicator stands where the rescan button was, in its box. */
+  .strip-busy {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    inline-size: var(--md-comp-icon-button-small-container-height);
+    block-size: var(--md-comp-icon-button-small-container-height);
   }
 </style>

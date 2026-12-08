@@ -3,14 +3,16 @@ import App from "./App.svelte";
 import { mount } from "svelte";
 
 const target = document.getElementById("app")!;
+const params = new URLSearchParams(window.location.search);
 
-// The design-system gallery: development only, at `?gallery`. The condition
-// is false in a production build, which therefore leaves the gallery out.
-if (import.meta.env.DEV && new URLSearchParams(window.location.search).has("gallery")) {
-  // Tells the stylesheet this is the primitives on their own, so the
-  // reduced-motion behaviour shown is theirs and not the app's legacy rule.
-  document.documentElement.setAttribute("data-design-preview", "");
+// Two development-only pages. Each condition is false in a production build,
+// which therefore leaves the page and everything only it imports out.
+//   ?gallery  the design-system gallery: every primitive on its own
+//   ?demo     the app on a made-up backend with seeded conversations
+if (import.meta.env.DEV && params.has("gallery")) {
   void import("./dev/Gallery.svelte").then(({ default: Gallery }) => mount(Gallery, { target }));
+} else if (import.meta.env.DEV && params.has("demo")) {
+  void import("./dev/demo/start").then(({ startDemo }) => startDemo(target));
 } else {
   mount(App, { target });
 }

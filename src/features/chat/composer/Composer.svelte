@@ -1,11 +1,16 @@
 <!--
-  Composer for the open conversation: reply/edit banner, attachment tray,
+  Composer for the open conversation, as one container: the reply/edit banner
+  and the attachment tray on top when there are any, then attach, the
   auto-growing field and the action button. Paste accepts any mix of images
   and copied files; Enter sends, Shift+Enter adds a line, ↑ edits your last
   message, Esc cancels a reply or edit.
+
+  The field shows its focus by the container's outline, since the field
+  itself has none.
 -->
 <script lang="ts">
   import Icon from "$lib/ui/Icon.svelte";
+  import IconButton from "$lib/ui/IconButton.svelte";
   import AttachmentTray from "./AttachmentTray.svelte";
   import ComposerBanner from "./ComposerBanner.svelte";
   import { getClipboardFiles, saveClipboardImage } from "$lib/platform/clipboard";
@@ -40,6 +45,8 @@
   const hasContent = $derived(!!draft.text.trim() || draft.hasFiles);
   // An edit is applied on this device first, so it can be saved while the peer is offline.
   const canSend = $derived(editing ? !!draft.text.trim() : online && pasting === 0 && hasContent);
+  const fieldDisabled = $derived(!online && !editing && !draft.text);
+  const showTray = $derived((draft.hasFiles || pasting > 0) && !editing);
 
   export function focus() {
     field?.focus();
@@ -134,172 +141,151 @@
   function openAttachMenu(anchor: HTMLElement) {
     menu.openAt(anchor, [
       {
+        kind: "item",
         label: IS_MOBILE ? "Photos, videos & files" : "Files",
         icon: "attach_file",
         onselect: onpickfiles,
       },
-      { label: "Folder", icon: "create_new_folder", onselect: onpickfolder },
+      { kind: "item", label: "Folder", icon: "create_new_folder", onselect: onpickfolder },
     ]);
   }
 </script>
 
 <div class="composer">
-  {#if editing || replying}
-    <ComposerBanner {editing} {replying} {peerAlias} oncancel={cancelMode} />
-  {/if}
-
-  {#if draft.hasFiles && !editing}
-    <AttachmentTray
-      files={draft.files}
-      pending={pasting > 0}
-      onopen={(path) => chat.openFilePreview(path)}
-      onremove={(path) => draft.removeFile(path)}
-    />
-  {/if}
-
-  <div class="bar">
-    {#if !editing}
-      <button
-        class="attach"
-        onclick={(event) => openAttachMenu(event.currentTarget)}
-        disabled={!online}
-        aria-label="Attach files"
-        title="Attach files"
-      >
-        <Icon name="add" size={24} />
-      </button>
+  <div class="box">
+    {#if editing || replying || showTray}
+      <div class="above">
+        {#if editing || replying}
+          <ComposerBanner {editing} {replying} {peerAlias} oncancel={cancelMode} />
+        {/if}
+        {#if showTray}
+          <AttachmentTray
+            files={draft.files}
+            pending={pasting > 0}
+            onopen={(path) => chat.openFilePreview(path)}
+            onremove={(path) => draft.removeFile(path)}
+          />
+        {/if}
+      </div>
     {/if}
-    <div class="field-wrap">
+
+    <div class="bar">
+      {#if !editing}
+        <IconButton
+          title="Attach"
+          aria-label="Attach"
+          aria-haspopup="menu"
+          disabled={!online}
+          onclick={(event) => openAttachMenu(event.currentTarget)}
+        >
+          <Icon name="add" />
+        </IconButton>
+      {/if}
       <textarea
         bind:this={field}
         bind:value={draft.text}
-        class="field"
+        class="field type-body-large"
+        class:field-leading={!!editing}
         rows="1"
         placeholder={editing
           ? "Edit your message"
           : online
             ? `Message ${peerAlias}`
             : `${peerAlias} is offline`}
-        disabled={!online && !editing && !draft.text}
+        disabled={fieldDisabled}
         onkeydown={handleKeydown}
         onpaste={handlePaste}
-        aria-label="Message"
+        aria-label={editing ? "Edit your message" : `Message ${peerAlias}`}
         spellcheck="true"></textarea>
+      <!-- The action slot at the end of the bar. Send is the only action today.
+           A record button for voice notes belongs here: it takes send's place
+           while the field is empty and nothing is attached, and send takes it
+           back once there is something to send. -->
+      <div class="action" data-composer-action>
+        <IconButton
+          variant="filled"
+          title={editing ? "Save edit (Enter)" : "Send (Enter)"}
+          aria-label={editing ? "Save edit" : "Send"}
+          disabled={!canSend}
+          onclick={send}
+        >
+          <Icon name={editing ? "check" : "send"} filled />
+        </IconButton>
+      </div>
     </div>
-    <!-- The action slot at the end of the bar. Send is the only action today; a
-         record button for voice notes belongs here, beside send (shown in its
-         place while there is nothing to send). -->
-    <button
-      class="send"
-      class:send-ready={canSend}
-      disabled={!canSend}
-      onclick={send}
-      aria-label={editing ? "Save edit" : "Send"}
-      title={editing ? "Save edit (Enter)" : "Send (Enter)"}
-    >
-      <Icon name={editing ? "check" : "send"} size={22} />
-    </button>
   </div>
 </div>
 
 <style>
   .composer {
+    flex-shrink: 0;
+    box-sizing: border-box;
+    inline-size: 100%;
+    max-inline-size: var(--app-content-max-width);
+    margin-inline: auto;
+    padding: var(--md-sys-measurement-space50) var(--md-spec-layout-margin-compact)
+      var(--md-sys-measurement-space150);
+  }
+  /* One container: as tall as a text field, and as round as a field of that
+     height is when fully rounded, so it keeps that corner when it grows. */
+  .box {
+    --_height: var(--md-comp-outlined-text-field-container-height);
     display: flex;
     flex-direction: column;
-    gap: 6px;
-    padding: 6px 12px 12px;
-    max-width: 920px;
-    width: 100%;
-    margin: 0 auto;
-    box-sizing: border-box;
+    border-radius: calc(var(--_height) / 2);
+    background-color: var(--md-sys-color-surface-container-high);
+    color: var(--md-sys-color-on-surface);
+    outline: var(--md-comp-outlined-text-field-outline-width) solid transparent;
+    outline-offset: calc(-1 * var(--md-comp-outlined-text-field-outline-width));
+    transition: outline-color var(--app-motion-spring-fast-effects);
+  }
+  .box:has(.field:focus-visible) {
+    outline-color: var(--md-sys-color-primary);
+  }
+  /* What sits on top of the bar: the banner, then the tray. */
+  .above {
+    display: flex;
+    flex-direction: column;
+    gap: var(--md-sys-measurement-space100);
+    padding-block-start: var(--md-sys-measurement-space150);
   }
   .bar {
     display: flex;
     align-items: flex-end;
-    gap: 8px;
-  }
-  .attach {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    flex-shrink: 0;
-    width: 48px;
-    height: 48px;
-    border: none;
-    border-radius: 16px;
-    background: var(--md-sys-color-secondary-container);
-    color: var(--md-sys-color-on-secondary-container);
-    cursor: pointer;
-    transition: border-radius var(--md-spring-fast-spatial-dur) var(--md-spring-fast-spatial);
-  }
-  .attach:hover:not(:disabled) {
-    border-radius: 24px;
-  }
-  .attach:disabled {
-    opacity: 0.38;
-    cursor: default;
-  }
-  .field-wrap {
-    flex: 1;
-    min-width: 0;
-    display: flex;
-    border-radius: 24px;
-    background: var(--md-sys-color-surface-container-high);
-    transition: box-shadow 160ms ease-out;
-  }
-  .field-wrap:focus-within {
-    box-shadow: inset 0 0 0 2px var(--md-sys-color-primary);
+    gap: var(--md-sys-measurement-space50);
+    min-block-size: var(--_height);
+    padding: var(--md-sys-measurement-space100);
+    box-sizing: border-box;
   }
   .field {
     flex: 1;
-    min-height: 48px;
-    max-height: 200px;
+    box-sizing: border-box;
+    min-inline-size: 0;
+    min-block-size: var(--md-comp-icon-button-small-container-height);
+    max-block-size: var(--app-composer-field-max-height);
     field-sizing: content;
-    padding: 13px 18px;
-    border: none;
+    margin: 0;
+    padding: var(--md-sys-measurement-space100) var(--md-sys-measurement-space50);
+    border: 0;
     outline: none;
     resize: none;
-    background: transparent;
+    background-color: transparent;
     color: var(--md-sys-color-on-surface);
-    font: inherit;
-    font-size: 14.5px;
-    line-height: 22px;
+    caret-color: var(--md-sys-color-primary);
     user-select: text;
+  }
+  /* No attach button before it (editing): the text takes the field's own inset. */
+  .field-leading {
+    padding-inline-start: var(--md-sys-measurement-space150);
   }
   .field::placeholder {
     color: var(--md-sys-color-on-surface-variant);
   }
-  .field:focus-visible {
-    outline: none;
+  .field:disabled {
+    cursor: not-allowed;
   }
-  .send {
+  .action {
     display: flex;
-    align-items: center;
-    justify-content: center;
     flex-shrink: 0;
-    width: 48px;
-    height: 48px;
-    border: none;
-    border-radius: 24px;
-    background: var(--md-sys-color-surface-container-highest);
-    color: var(--md-sys-color-on-surface-variant);
-    cursor: default;
-    transition:
-      border-radius var(--md-spring-fast-spatial-dur) var(--md-spring-fast-spatial),
-      background-color var(--md-spring-fast-effects-dur) var(--md-spring-fast-effects),
-      color var(--md-spring-fast-effects-dur) var(--md-spring-fast-effects),
-      transform var(--md-spring-fast-spatial-dur) var(--md-spring-fast-spatial);
-  }
-  .send-ready {
-    border-radius: 16px;
-    background: var(--md-sys-color-primary);
-    color: var(--md-sys-color-on-primary);
-    cursor: pointer;
-  }
-  .send-ready:hover {
-    border-radius: 24px;
-  }
-  .send-ready:active {
-    transform: scale(0.92);
   }
 </style>

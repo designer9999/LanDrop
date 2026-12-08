@@ -9,18 +9,6 @@ const SRC = fileURLToPath(new URL("../../", import.meta.url));
 /** The generated token file is the one place raw values belong. */
 const GENERATED = "lib/design/tokens.css";
 
-/**
- * Files not yet migrated to the design system, as paths under src/ (a
- * trailing slash covers a folder). Their violations are tolerated; everything
- * else must have none.
- *
- * The feature migration shrinks this list: replace a folder by the files in
- * it that still have violations, delete each entry when its last violation is
- * gone, and finish with the list empty. An entry that no longer covers a
- * violation fails the suite, so the list cannot go stale.
- */
-const NOT_YET_MIGRATED: readonly string[] = ["App.svelte", "app/", "features/"];
-
 function rules(source: string): string[] {
   return findViolations(source).map((violation) => violation.rule);
 }
@@ -129,19 +117,11 @@ describe("the source tree", () => {
     .filter((file) => /\.(svelte|css)$/.test(file) && file !== GENERATED)
     .sort();
 
-  const violationsByFile = new Map<string, string[]>();
-  for (const file of files) {
-    const found = findViolations(readFileSync(join(SRC, file), "utf8"));
-    if (found.length > 0) {
-      violationsByFile.set(
-        file,
-        found.map(({ line, rule, text }) => `src/${file}:${line}  [${rule}]  ${text}`),
-      );
-    }
-  }
-  const covers = (entry: string, file: string) =>
-    entry.endsWith("/") ? file.startsWith(entry) : file === entry;
-  const tolerated = (file: string) => NOT_YET_MIGRATED.some((entry) => covers(entry, file));
+  const offending = files.flatMap((file) =>
+    findViolations(readFileSync(join(SRC, file), "utf8")).map(
+      ({ line, rule, text }) => `src/${file}:${line}  [${rule}]  ${text}`,
+    ),
+  );
 
   it("scans the components and stylesheets", () => {
     expect(files).toContain("app.css");
@@ -149,17 +129,7 @@ describe("the source tree", () => {
     expect(files).not.toContain(GENERATED);
   });
 
-  it("takes every value from a token, outside the files not yet migrated", () => {
-    const offending = [...violationsByFile]
-      .filter(([file]) => !tolerated(file))
-      .flatMap(([, lines]) => lines);
+  it("takes every value from a token", () => {
     expect(offending, offending.join("\n")).toEqual([]);
-  });
-
-  it("lists no file as unmigrated that has nothing left to migrate", () => {
-    const stale = NOT_YET_MIGRATED.filter(
-      (entry) => ![...violationsByFile.keys()].some((file) => covers(entry, file)),
-    );
-    expect(stale, `remove from NOT_YET_MIGRATED: ${stale.join(", ")}`).toEqual([]);
   });
 });

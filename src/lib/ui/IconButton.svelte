@@ -8,7 +8,11 @@
   aria-pressed, takes the toggle colours of its style, fills its icon and
   morphs between round and square. Pressed: morphs toward the pressed shape.
   An icon has no text, so `title` or `aria-label` is required. `title` is
-  shown as a Material tooltip and is also the accessible name.
+  shown as a Material tooltip and is also the accessible name; give both when
+  the name says more than the tooltip should ("Conversations, 3 unread").
+
+  `inherit` is for a standard icon button inside a coloured container (a chat
+  bubble, a banner): the icon takes the colour of the text around it.
 -->
 <script lang="ts">
   import type { Snippet } from "svelte";
@@ -25,6 +29,8 @@
       shape?: "round" | "square";
       /** Makes this a toggle button and sets its state. */
       selected?: boolean;
+      /** Standard style: take the surrounding text colour instead of on-surface-variant. */
+      inherit?: boolean;
       disabled?: boolean;
       class?: string;
       children: Snippet;
@@ -36,6 +42,7 @@
     width = "default",
     shape = "round",
     selected,
+    inherit = false,
     disabled = false,
     type = "button",
     title,
@@ -55,6 +62,7 @@
   class:icon-btn-square={shape === "square"}
   class:icon-btn-toggle={selected !== undefined}
   class:icon-btn-selected={selected === true}
+  class:icon-btn-inherit={inherit}
   {type}
   {disabled}
   aria-label={ariaLabel ?? title}
@@ -88,9 +96,8 @@
     justify-content: center;
     flex-shrink: 0;
     box-sizing: border-box;
-    /* --icon-button-size is DEPRECATED: App.svelte's title bar sets it. */
-    inline-size: var(--icon-button-size, calc(var(--_icon-size) + 2 * var(--_space)));
-    block-size: var(--icon-button-size, var(--_height));
+    inline-size: calc(var(--_icon-size) + 2 * var(--_space));
+    block-size: var(--_height);
     margin: 0;
     padding: 0;
     border: var(--_outline-width) solid var(--_outline);
@@ -221,6 +228,9 @@
   }
   .icon-btn-standard.icon-btn-selected {
     --_icon: var(--md-sys-color-primary);
+  }
+  .icon-btn-standard.icon-btn-inherit:not(.icon-btn-selected) {
+    --_icon: currentColor;
   }
 
   /* States */

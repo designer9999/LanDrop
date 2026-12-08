@@ -1,38 +1,57 @@
 <!--
-  The settings page: one section per concern, each in its own file under
-  sections/. The page only orders them.
+  The settings page: one group per concern, each in its own file under
+  sections/. The page orders them and scrolls; it is a single column no wider
+  than the app's reading width.
 -->
 <script lang="ts">
   import { tick } from "svelte";
+  import { smoothScroll } from "$lib/ui/motion";
   import AboutSection from "./sections/AboutSection.svelte";
   import DebugLogSection from "./sections/DebugLogSection.svelte";
   import DeviceSection from "./sections/DeviceSection.svelte";
   import HotkeysSection from "./sections/HotkeysSection.svelte";
   import NotificationsSection from "./sections/NotificationsSection.svelte";
   import ReceiveSection from "./sections/ReceiveSection.svelte";
-  import SortingSection from "./sections/SortingSection.svelte";
   import TailscaleSection from "./sections/TailscaleSection.svelte";
   import ThemeSection from "./sections/ThemeSection.svelte";
 
-  let aboutOpen = $state(false);
-
-  /** Open the About section on the update panel (an update notification was clicked). */
+  /** Bring the update panel into view (an update notification was clicked). */
   export function showUpdateDetails() {
-    aboutOpen = true;
     void tick().then(() =>
-      document.getElementById("app-update-panel")?.scrollIntoView({ block: "nearest" }),
+      document
+        .getElementById("settings-about")
+        ?.scrollIntoView({ block: "start", behavior: smoothScroll() }),
     );
   }
 </script>
 
-<div class="flex flex-col gap-4">
-  <DeviceSection />
-  <ThemeSection />
-  <ReceiveSection />
-  <NotificationsSection />
-  <TailscaleSection />
-  <HotkeysSection />
-  <SortingSection />
-  <AboutSection bind:open={aboutOpen} />
-  <DebugLogSection />
+<div class="page">
+  <div class="column">
+    <DeviceSection />
+    <ThemeSection />
+    <ReceiveSection />
+    <NotificationsSection />
+    <TailscaleSection />
+    <HotkeysSection />
+    <AboutSection />
+    <DebugLogSection />
+  </div>
 </div>
+
+<style>
+  .page {
+    flex: 1;
+    min-block-size: 0;
+    padding: 0 var(--md-spec-layout-margin-compact) var(--md-spec-layout-margin);
+    overflow-y: auto;
+    /* Hint the compositor for smoother scrolling on WebKitGTK (Linux). */
+    contain: layout paint;
+  }
+  .column {
+    display: flex;
+    flex-direction: column;
+    gap: var(--md-sys-measurement-space200);
+    max-inline-size: var(--app-content-max-width);
+    margin-inline: auto;
+  }
+</style>

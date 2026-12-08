@@ -1,87 +1,100 @@
 <!--
-  Peer chip — avatar with online/offline status dot
+  One device in the title bar's strip: its avatar, a presence mark and the
+  number of unread messages. The chip of the open conversation is marked by a
+  ring and by its avatar's shape; pressing it again opens the device's
+  settings. A 40dp chip in a 48dp target.
 -->
 <script lang="ts">
   import type { DiscoveredDevice } from "$lib/state/model";
-  import PeerAvatar from "./PeerAvatar.svelte";
+  import Badge from "$lib/ui/Badge.svelte";
+  import { tooltip } from "$lib/ui/tooltip-state.svelte";
   import { peerRouteDescription } from "$lib/utils/peer-utils";
+  import PeerAvatar from "./PeerAvatar.svelte";
 
   interface Props {
     device: DiscoveredDevice;
     selected: boolean;
+    unread?: number;
     onclick: () => void;
   }
 
-  let { device, selected, onclick }: Props = $props();
+  let { device, selected, unread = 0, onclick }: Props = $props();
+
+  const route = $derived(peerRouteDescription(device));
+  const hint = $derived(selected ? `${device.alias} · device settings` : device.alias);
+  const name = $derived(
+    [
+      device.alias,
+      route,
+      unread > 0 ? `${unread} unread` : "",
+      selected ? "open; press for device settings" : "",
+    ]
+      .filter(Boolean)
+      .join(", "),
+  );
 </script>
 
 <button
-  class="peer-chip"
-  {onclick}
-  title="{device.alias} · {peerRouteDescription(device)}{selected ? ' · Open device settings' : ''}"
-  aria-label="{device.alias}, {peerRouteDescription(device)}{selected
-    ? ', open device settings'
-    : ''}"
+  type="button"
+  class="chip state-layer touch-target"
+  class:chip-selected={selected}
+  aria-label={name}
   aria-pressed={selected}
+  {onclick}
+  {@attach tooltip(() => hint)}
 >
-  <PeerAvatar
-    name={device.alias}
-    color={device.color}
-    icon={device.avatarIcon}
-    size="sm"
-    {selected}
-  />
-  {#if device.online}
-    <span class="status-dot" class:selected></span>
+  {#if unread > 0}
+    <Badge value={unread}>
+      <PeerAvatar
+        name={device.alias}
+        color={device.color}
+        icon={device.avatarIcon}
+        size="bar"
+        {selected}
+        online={device.online}
+      />
+    </Badge>
   {:else}
-    <span class="status-dot offline"></span>
+    <PeerAvatar
+      name={device.alias}
+      color={device.color}
+      icon={device.avatarIcon}
+      size="bar"
+      {selected}
+      online={device.online}
+    />
   {/if}
 </button>
 
 <style>
-  .peer-chip {
-    position: relative;
-    flex-shrink: 0;
+  .chip {
+    --state-layer-color: var(--md-sys-color-on-surface);
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    padding: 4px;
-    border-radius: 50%;
-    border: none;
-    background: transparent;
+    flex-shrink: 0;
+    box-sizing: border-box;
+    inline-size: var(--md-comp-icon-button-small-container-height);
+    block-size: var(--md-comp-icon-button-small-container-height);
+    padding: 0;
+    /* The ring of the open conversation; it is there, unseen, on every chip
+       so that selecting one moves nothing. */
+    border: var(--md-sys-measurement-space25) solid transparent;
+    border-radius: var(--md-sys-shape-corner-full);
+    background-color: transparent;
     cursor: pointer;
-    transition: background var(--md-spring-fast-effects-dur) var(--md-spring-fast-effects);
+    -webkit-tap-highlight-color: transparent;
+    transition:
+      border-color var(--app-motion-spring-fast-effects),
+      border-radius var(--app-motion-spring-fast-spatial);
   }
-  .peer-chip:hover {
-    background: color-mix(in srgb, var(--md-sys-color-on-surface) 8%, transparent);
+  .chip-selected {
+    border-color: var(--md-sys-color-primary);
+    border-radius: var(--md-sys-shape-corner-large);
   }
-  .peer-chip:active {
-    background: color-mix(in srgb, var(--md-sys-color-on-surface) 12%, transparent);
-  }
-  .status-dot {
-    position: absolute;
-    bottom: 2px;
-    right: 2px;
-    width: 8px;
-    height: 8px;
-    border-radius: 50%;
-    background: var(--md-sys-color-tertiary);
-    border: 2px solid var(--md-sys-color-surface);
-  }
-  .status-dot.selected {
-    background: var(--md-sys-color-primary);
-    animation: pulse-glow 2s cubic-bezier(0.2, 0, 0, 1) infinite;
-  }
-  .status-dot.offline {
-    background: var(--md-sys-color-outline);
-  }
-  @keyframes pulse-glow {
-    0%,
-    100% {
-      opacity: 1;
-    }
-    50% {
-      opacity: 0.5;
+  @media (prefers-reduced-motion: reduce) {
+    .chip {
+      transition: border-color var(--app-motion-spring-fast-effects);
     }
   }
 </style>

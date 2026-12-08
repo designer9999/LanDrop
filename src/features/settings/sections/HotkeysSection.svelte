@@ -3,8 +3,11 @@
 -->
 <script lang="ts">
   import { onMount } from "svelte";
+  import Icon from "$lib/ui/Icon.svelte";
+  import ListItem from "$lib/ui/ListItem.svelte";
   import Switch from "$lib/ui/Switch.svelte";
   import TextField from "$lib/ui/TextField.svelte";
+  import SettingsBlock from "../SettingsBlock.svelte";
   import SettingsSection from "../SettingsSection.svelte";
   import { getPlatformInfo } from "$lib/platform/platform";
   import type { PlatformInfo } from "$lib/platform/types";
@@ -53,53 +56,86 @@
   }
 </script>
 
-<SettingsSection icon="keyboard" title="Global Hotkeys">
-  <div class="flex items-center justify-between py-1 mt-3">
-    <div>
-      <div class="text-sm text-on-surface">Enable hotkeys</div>
-      <div class="text-xs text-on-surface-variant">System-wide shortcuts even when minimized</div>
-    </div>
-    <Switch
-      checked={settings.hotkeys.enabled}
-      onchange={(v) => settings.updateHotkeys({ enabled: v })}
-    />
-  </div>
-  {#if platform && !platform.supports_global_hotkeys && settings.hotkeys.enabled}
-    <div
-      class="mt-2 p-2 rounded text-xs"
-      style="background: color-mix(in srgb, var(--md-sys-color-tertiary) 15%, transparent); color: var(--md-sys-color-on-tertiary-container);"
-    >
-      <strong>Wayland note:</strong> global hotkeys are blocked by Wayland's security model. On
-      Hyprland, add to <code>~/.config/hypr/hyprland.conf</code>:<br />
-      <code style="font-size: 10px;">
-        bind = , F3, exec, hyprctl dispatch focuswindow class:com.landrop.app
-      </code>
-    </div>
-  {/if}
+<SettingsSection title="Shortcut">
+  <ListItem
+    lines={3}
+    supportingText="Press a key anywhere, even with LanDrop minimized, to send files to the open conversation"
+  >
+    {#snippet leading()}<Icon name="keyboard" />{/snippet}
+    Quick send
+    {#snippet trailing()}
+      <Switch
+        aria-label="Quick send shortcut"
+        checked={settings.hotkeys.enabled}
+        onchange={(enabled) => settings.updateHotkeys({ enabled })}
+      />
+    {/snippet}
+  </ListItem>
   {#if settings.hotkeys.enabled}
-    <div class="mt-3 flex items-center gap-3">
-      <div class="flex-1">
-        <div style="--tf-bg: var(--md-sys-color-surface-container-low)">
-          <TextField
-            label="Quick send shortcut"
-            value={hotkeyDraft}
-            placeholder="e.g. F3"
-            error={!!hotkeyProblem}
-            supportingText={hotkeyProblem}
-            oninput={(e) => {
-              hotkeyDraft = (e.target as HTMLInputElement).value.toUpperCase();
-            }}
-            onblur={commitHotkey}
-            onkeydown={(e) => {
-              if (e.key === "Enter") commitHotkey();
-              else if (e.key === "Escape") discardHotkeyDraft();
-            }}
-          />
+    <SettingsBlock>
+      <TextField
+        label="Shortcut"
+        mono
+        value={hotkeyDraft}
+        placeholder="F3"
+        error={!!hotkeyProblem}
+        supportingText={hotkeyProblem ||
+          "A key or a combination such as Ctrl+Shift+L. Enter applies it."}
+        spellcheck={false}
+        autocomplete="off"
+        oninput={(event) => {
+          hotkeyDraft = (event.target as HTMLInputElement).value.toUpperCase();
+        }}
+        onblur={commitHotkey}
+        onkeydown={(event) => {
+          if (event.key === "Enter") commitHotkey();
+          else if (event.key === "Escape") discardHotkeyDraft();
+        }}
+      />
+    </SettingsBlock>
+    {#if platform && !platform.supports_global_hotkeys}
+      <SettingsBlock>
+        <div class="wayland type-body-medium">
+          <Icon name="info" />
+          <div class="wayland-text">
+            <p>
+              Wayland does not let apps register global shortcuts. On Hyprland, add this line to
+              <code>~/.config/hypr/hyprland.conf</code>:
+            </p>
+            <code class="wayland-code">
+              bind = , F3, exec, hyprctl dispatch focuswindow class:com.landrop.app
+            </code>
+          </div>
         </div>
-      </div>
-    </div>
-    <div class="text-xs text-on-surface-variant mt-1 opacity-70">
-      Press this key anywhere to open file picker and attach to current chat
-    </div>
+      </SettingsBlock>
+    {/if}
   {/if}
 </SettingsSection>
+
+<style>
+  .wayland {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--md-comp-list-list-item-between-space);
+  }
+  .wayland-text {
+    display: flex;
+    flex-direction: column;
+    gap: var(--md-sys-measurement-space100);
+    min-inline-size: 0;
+  }
+  .wayland-text p {
+    margin: 0;
+  }
+  .wayland code {
+    font-family: var(--app-font-mono);
+    color: var(--md-sys-color-on-surface);
+    overflow-wrap: anywhere;
+  }
+  .wayland-code {
+    display: block;
+    padding: var(--md-sys-measurement-space100) var(--md-sys-measurement-space150);
+    border-radius: var(--md-sys-shape-corner-small);
+    background-color: var(--md-sys-color-surface-container-highest);
+  }
+</style>

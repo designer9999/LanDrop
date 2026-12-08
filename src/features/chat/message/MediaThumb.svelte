@@ -4,6 +4,9 @@
   protocol (range requests — the file is never copied into memory). The one
   exception is an Android content:// file, which the platform layer copies into a
   shared, counted Blob.
+
+  What is drawn over the picture (the play mark, a video's length, "+3") sits
+  on a veil of the inverse surface, the pair that reads over any picture.
 -->
 <script lang="ts">
   import { onDestroy } from "svelte";
@@ -14,14 +17,14 @@
 
   interface Props {
     attachment: MessageAttachment;
-    /** Larger thumbnail for a single image; small for grids and the composer tray. */
+    /** A single picture, shown in its own shape; otherwise a tile that fills its cell. */
     large?: boolean;
-    /** Text drawn over the tile (e.g. "+3" on the last grid tile). */
-    overlay?: string;
+    /** How many more pictures the message has than its grid shows; drawn over this tile. */
+    more?: number;
     onopen?: () => void;
   }
 
-  let { attachment, large = false, overlay, onopen }: Props = $props();
+  let { attachment, large = false, more = 0, onopen }: Props = $props();
 
   let host: HTMLElement | undefined = $state();
   let visible = $state(false);
@@ -32,6 +35,7 @@
   let aspect = $state<number | null>(null);
 
   const isVideo = $derived(attachment.type === "video");
+  const kind = $derived(isVideo ? "video" : "picture");
 
   $effect(() => {
     if (!host) return;
@@ -85,20 +89,20 @@
 
 <button
   bind:this={host}
-  class="thumb"
+  type="button"
+  class="thumb focus-ring-inner"
   class:thumb-large={large}
   class:thumb-loaded={loaded}
   style:aspect-ratio={large && aspect ? Math.min(Math.max(aspect, 0.6), 2.2) : null}
+  aria-label="Open {kind} {attachment.name}{more > 0 ? `, and ${more} more` : ''}"
   onclick={(event) => {
     event.stopPropagation();
     onopen?.();
   }}
-  aria-label="Open {attachment.name}"
-  title={attachment.name}
 >
   {#if failed}
-    <span class="thumb-missing">
-      <Icon name={isVideo ? "videocam_off" : "hide_image"} size={24} />
+    <span class="thumb-missing type-body-small">
+      <Icon name={isVideo ? "videocam_off" : "hide_image"} />
       <span>Not available</span>
     </span>
   {:else if src && isVideo}
@@ -107,6 +111,7 @@
       preload="metadata"
       muted
       playsinline
+      tabindex="-1"
       onloadedmetadata={(event) => {
         const video = event.currentTarget;
         duration = video.duration;
@@ -118,7 +123,7 @@
   {:else if src}
     <img
       {src}
-      alt={attachment.name}
+      alt=""
       decoding="async"
       draggable="false"
       onload={(event) => {
@@ -131,17 +136,14 @@
       onerror={() => (failed = true)}
     />
   {/if}
-  {#if !loaded && !failed}
-    <span class="thumb-shimmer"></span>
-  {/if}
-  {#if isVideo && !failed}
-    <span class="thumb-play"><Icon name="play_arrow" size={large ? 28 : 22} /></span>
-    {#if duration}
-      <span class="thumb-duration">{formatDuration(duration)}</span>
+  {#if isVideo && !failed && more === 0}
+    <span class="thumb-play media-veil"><Icon name="play_arrow" filled /></span>
+    {#if Number.isFinite(duration) && duration > 0}
+      <span class="thumb-duration media-veil type-body-small">{formatDuration(duration)}</span>
     {/if}
   {/if}
-  {#if overlay}
-    <span class="thumb-overlay">{overlay}</span>
+  {#if more > 0}
+    <span class="thumb-more media-veil type-title-large">+{more}</span>
   {/if}
 </button>
 
@@ -149,57 +151,34 @@
   .thumb {
     position: relative;
     display: block;
-    width: 100%;
-    height: 100%;
-    min-height: 0;
+    inline-size: 100%;
+    block-size: 100%;
+    min-block-size: 0;
     padding: 0;
-    border: none;
+    border: 0;
+    /* The placeholder while the picture loads: a quiet block, no shimmer. */
+    background-color: var(--md-sys-color-surface-container-highest);
+    color: var(--md-sys-color-on-surface-variant);
     overflow: hidden;
-    border-radius: inherit;
-    background: var(--md-sys-color-surface-container-highest);
     cursor: zoom-in;
   }
   .thumb-large {
-    height: auto;
+    block-size: auto;
     aspect-ratio: 4 / 3;
-    max-height: 340px;
+    max-block-size: var(--app-bubble-media-max-height);
   }
   .thumb img,
   .thumb video {
     display: block;
-    width: 100%;
-    height: 100%;
+    inline-size: 100%;
+    block-size: 100%;
     object-fit: cover;
     opacity: 0;
-    transition: opacity 180ms ease-out;
+    transition: opacity var(--app-motion-spring-default-effects);
   }
   .thumb-loaded img,
   .thumb-loaded video {
     opacity: 1;
-  }
-  .thumb:focus-visible {
-    outline: 3px solid var(--md-sys-color-primary);
-    outline-offset: -3px;
-  }
-  .thumb-shimmer {
-    position: absolute;
-    inset: 0;
-    background: linear-gradient(
-      100deg,
-      transparent 20%,
-      color-mix(in srgb, var(--md-sys-color-on-surface) 6%, transparent) 50%,
-      transparent 80%
-    );
-    background-size: 200% 100%;
-    animation: shimmer 1.2s linear infinite;
-  }
-  @keyframes shimmer {
-    from {
-      background-position: 200% 0;
-    }
-    to {
-      background-position: -200% 0;
-    }
   }
   .thumb-missing {
     position: absolute;
@@ -208,48 +187,36 @@
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    gap: 4px;
-    font-size: 12px;
-    color: var(--md-sys-color-on-surface-variant);
+    gap: var(--md-sys-measurement-space50);
     cursor: default;
   }
   .thumb-play {
-    position: absolute;
-    top: 50%;
-    left: 50%;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    width: 44px;
-    height: 44px;
-    border-radius: 50%;
-    transform: translate(-50%, -50%);
-    background: color-mix(in srgb, var(--md-sys-color-scrim) 55%, transparent);
-    color: white;
-    pointer-events: none;
-  }
-  .thumb-duration {
-    position: absolute;
-    left: 8px;
-    bottom: 8px;
-    padding: 2px 8px;
-    border-radius: 10px;
-    font-size: 11px;
-    font-variant-numeric: tabular-nums;
-    background: color-mix(in srgb, var(--md-sys-color-scrim) 60%, transparent);
-    color: white;
-    pointer-events: none;
-  }
-  .thumb-overlay {
     position: absolute;
     inset: 0;
     display: flex;
     align-items: center;
     justify-content: center;
-    font-size: 22px;
-    font-weight: 600;
-    color: white;
-    background: color-mix(in srgb, var(--md-sys-color-scrim) 50%, transparent);
+    inline-size: var(--md-spec-target-size);
+    block-size: var(--md-spec-target-size);
+    margin: auto;
+    border-radius: var(--md-sys-shape-corner-full);
+    pointer-events: none;
+  }
+  .thumb-duration {
+    position: absolute;
+    inset-block-end: var(--md-sys-measurement-space100);
+    inset-inline-start: var(--md-sys-measurement-space100);
+    padding: var(--md-sys-measurement-space25) var(--md-sys-measurement-space100);
+    border-radius: var(--md-sys-shape-corner-full);
+    font-variant-numeric: tabular-nums;
+    pointer-events: none;
+  }
+  .thumb-more {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
     pointer-events: none;
   }
 </style>

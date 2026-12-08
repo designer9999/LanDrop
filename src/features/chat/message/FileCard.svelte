@@ -1,8 +1,11 @@
 <!--
-  Shared file/folder card — used by chat bubbles and the composer tray.
+  A file or folder as one object: its kind as an icon, its name, and its size
+  and type under it. A button, so it opens from the keyboard too. Used in chat
+  bubbles and in the composer's tray; callers may put a control (remove) at
+  its trailing edge.
 
-  Owns the card chrome (name, size, badge, hover state); callers supply an
-  optional leading icon and a corner action button.
+  In a bubble it is a block set into the bubble: a tint of the bubble's content
+  colour, with the icon on the bubble's accent pair.
 -->
 <script lang="ts">
   import type { Snippet } from "svelte";
@@ -10,79 +13,97 @@
 
   interface Props {
     name: string;
-    size?: string;
-    badge: string;
-    icon?: string;
-    /** Narrower 120px variant used in the composer tray. */
-    compact?: boolean;
-    title?: string;
-    onclick?: (e: MouseEvent) => void;
+    /** Size and kind, for example "2.4 MB · PDF". */
+    summary: string;
+    icon: string;
+    /** What pressing it does, for the accessible name: "Open", "Preview". */
+    verb?: string;
+    onclick?: (event: MouseEvent) => void;
+    /** A control at the trailing edge, outside the card's own button. */
     action?: Snippet;
   }
 
-  let { name, size, badge, icon, compact = false, title, onclick, action }: Props = $props();
+  let { name, summary, icon, verb = "Open", onclick, action }: Props = $props();
 </script>
 
-<!-- svelte-ignore a11y_click_events_have_key_events -->
-<!-- svelte-ignore a11y_no_static_element_interactions -->
-<div class="file-card" class:file-card-compact={compact} {onclick} {title}>
-  {#if icon}
-    <Icon name={icon} size={18} />
+<div class="file inset-tint">
+  <button
+    type="button"
+    class="file-main state-layer focus-ring-inner"
+    aria-label="{verb} {name}, {summary}"
+    {onclick}
+  >
+    <span class="file-icon"><Icon name={icon} /></span>
+    <span class="file-text">
+      <span class="file-name type-title-small">{name}</span>
+      <span class="file-summary type-body-small">{summary}</span>
+    </span>
+  </button>
+  {#if action}
+    <span class="file-action">{@render action()}</span>
   {/if}
-  <span class="file-card-name">{name}</span>
-  {#if size}
-    <span class="file-card-size">{size}</span>
-  {/if}
-  <span class="file-card-badge">{badge}</span>
-  {@render action?.()}
 </div>
 
 <style>
-  .file-card {
-    position: relative;
+  .file {
     display: flex;
-    flex-direction: column;
-    gap: 2px;
-    width: 140px;
-    padding: 10px 12px;
-    border-radius: 12px;
-    border: 1px solid color-mix(in srgb, var(--md-sys-color-outline) 25%, transparent);
-    background: color-mix(in srgb, var(--md-sys-color-on-surface) 4%, transparent);
-    cursor: pointer;
-    transition: background var(--md-spring-fast-effects-dur) var(--md-spring-fast-effects);
-  }
-  .file-card-compact {
-    width: 120px;
-    flex-shrink: 0;
-  }
-  .file-card:hover {
-    background: color-mix(in srgb, var(--md-sys-color-on-surface) 10%, transparent);
-  }
-  .file-card-name {
-    font-size: 12px;
-    font-weight: 600;
-    line-height: 1.3;
-    word-break: break-word;
-    display: -webkit-box;
-    -webkit-line-clamp: 2;
-    line-clamp: 2;
-    -webkit-box-orient: vertical;
+    align-items: center;
+    box-sizing: border-box;
+    min-inline-size: 0;
+    /* Fills a box of fixed height (the composer's tray); elsewhere its own height. */
+    block-size: 100%;
+    border-radius: var(--md-sys-shape-corner-medium);
+    color: inherit;
     overflow: hidden;
   }
-  .file-card-size {
-    font-size: 11px;
-    opacity: 0.5;
+  .file-main {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    gap: var(--md-sys-measurement-space150);
+    min-inline-size: 0;
+    min-block-size: var(--md-comp-list-list-item-one-line-container-height);
+    padding: var(--md-sys-measurement-space100);
+    padding-inline-end: var(--md-sys-measurement-space150);
+    border: 0;
+    border-radius: inherit;
+    background-color: transparent;
+    color: inherit;
+    text-align: start;
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
   }
-  .file-card-badge {
-    display: inline-block;
-    margin-top: 6px;
-    padding: 2px 8px;
-    border-radius: 6px;
-    font-size: 10px;
-    font-weight: 600;
-    letter-spacing: 0.5px;
-    width: fit-content;
-    background: color-mix(in srgb, var(--md-sys-color-on-surface) 8%, transparent);
-    color: var(--md-sys-color-on-surface-variant);
+  .file-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    inline-size: var(--md-comp-list-list-item-leading-avatar-size);
+    block-size: var(--md-comp-list-list-item-leading-avatar-size);
+    border-radius: var(--md-sys-shape-corner-small);
+    /* The bubble's accent pair; outside a bubble, the tonal pair. */
+    background-color: var(--bubble-accent, var(--md-sys-color-secondary-container));
+    color: var(--bubble-on-accent, var(--md-sys-color-on-secondary-container));
+  }
+  .file-text {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    min-inline-size: 0;
+  }
+  .file-name,
+  .file-summary {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .file-summary {
+    color: var(--bubble-meta, var(--md-sys-color-on-surface-variant));
+    font-variant-numeric: tabular-nums;
+  }
+  .file-action {
+    display: inline-flex;
+    flex-shrink: 0;
+    padding-inline-end: var(--md-sys-measurement-space50);
   }
 </style>

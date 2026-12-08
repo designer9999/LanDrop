@@ -1,32 +1,53 @@
 <!--
-  Appearance: dark or light, the translucent window backdrop, and the seed
-  color and scheme variant the palette is generated from.
+  Appearance: dark or light, the translucent window backdrop, and the colour
+  and style the palette is generated from. Each style choice previews its
+  own primary, secondary and tertiary colours for the current colour.
 -->
 <script lang="ts">
   import Icon from "$lib/ui/Icon.svelte";
+  import ListItem from "$lib/ui/ListItem.svelte";
   import Slider from "$lib/ui/Slider.svelte";
   import Switch from "$lib/ui/Switch.svelte";
+  import TextField from "$lib/ui/TextField.svelte";
+  import SettingsBlock from "../SettingsBlock.svelte";
   import SettingsSection from "../SettingsSection.svelte";
   import { applyMica } from "$lib/platform/window";
+  import { IS_MOBILE } from "$lib/platform/platform";
   import { getAppState } from "$lib/state/app-state.svelte";
-  import { PRESET_COLORS, VARIANT_INFO, type SchemeVariant } from "$lib/theme/m3-color";
+  import {
+    generateColorTokens,
+    PRESET_COLORS,
+    VARIANT_INFO,
+    type SchemeVariant,
+  } from "$lib/theme/m3-color";
   import { getThemeState } from "$lib/theme/theme-store.svelte";
 
   const app = getAppState();
   const theme = getThemeState();
-  let open = $state(false);
+  const uid = $props.id();
 
-  // Hex input — writable $derived: follows the theme seed, but accepts
-  // in-progress local edits until the seed changes again.
-  let hexInput = $derived(theme.seedColor.replace("#", ""));
+  // Hex field — writable $derived: follows the theme seed, but holds an
+  // edit in progress until the seed changes again.
+  let hexInput = $derived(theme.seedColor.replace("#", "").toUpperCase());
+  const isPreset = $derived(
+    PRESET_COLORS.some((color) => color.toLowerCase() === theme.seedColor.toLowerCase()),
+  );
 
-  function onHexInput(e: Event) {
-    const val = (e.target as HTMLInputElement).value.replace(/[^0-9a-fA-F]/g, "").slice(0, 6);
-    hexInput = val;
-    if (val.length === 6) {
-      theme.seedColor = "#" + val;
-      theme.persist();
-    }
+  /** Each style's three accent colours for the current colour and scheme. */
+  const previews = $derived(
+    VARIANT_INFO.map((info) => {
+      const roles = generateColorTokens(theme.seedColor, info.id, theme.isDark);
+      return { ...info, colors: [roles.primary, roles.secondary, roles.tertiary] };
+    }),
+  );
+
+  function onHexInput(event: Event) {
+    const value = (event.target as HTMLInputElement).value
+      .replace(/[^0-9a-fA-F]/g, "")
+      .slice(0, 6)
+      .toUpperCase();
+    hexInput = value;
+    if (value.length === 6) setSeedColor(`#${value}`);
   }
 
   function setSeedColor(color: string) {
@@ -34,8 +55,8 @@
     theme.persist();
   }
 
-  function setVariant(v: SchemeVariant) {
-    theme.variant = v;
+  function setVariant(variant: SchemeVariant) {
+    theme.variant = variant;
     theme.persist();
   }
 
@@ -48,21 +69,20 @@
 
   function toggleDark(checked: boolean) {
     theme.isDark = checked;
-    // Force mica off when switching to light mode
+    // The translucent backdrop exists only in the dark theme.
     if (!checked && theme.mica) setMica(false);
     theme.persist();
   }
 
   function toggleMica(checked: boolean) {
-    // Never allow mica in light mode
     if (checked && !theme.isDark) return;
     setMica(checked);
     theme.persist();
   }
 
   let opacityTimer: ReturnType<typeof setTimeout> | undefined;
-  function onOpacityChange(val: number) {
-    theme.micaOpacity = val;
+  function onOpacityChange(value: number) {
+    theme.micaOpacity = value;
     clearTimeout(opacityTimer);
     opacityTimer = setTimeout(() => {
       opacityTimer = undefined;
@@ -77,233 +97,273 @@
   });
 </script>
 
-<SettingsSection icon="palette" title="Theme" collapsible bind:open bodyClass="gap-6 mt-4">
-  <!-- Dark / Light toggle -->
-  <div class="theme-row" class:opacity-40={theme.mica}>
-    <Icon name="light_mode" size={20} />
-    <Switch checked={theme.isDark} disabled={theme.mica} onchange={toggleDark} />
-    <Icon name="dark_mode" size={20} />
-    <span class="text-xs text-on-surface-variant">
-      {theme.mica
-        ? "Dark mode (required for transparency)"
-        : theme.isDark
-          ? "Dark mode"
-          : "Light mode"}
-    </span>
-  </div>
-
-  <!-- Mica / transparent background (Windows 11) -->
-  <div class="flex items-center justify-between py-1" class:opacity-40={!theme.isDark}>
-    <div>
-      <div class="text-sm text-on-surface">Transparency</div>
-      <div class="text-xs text-on-surface-variant">
-        {!theme.isDark ? "Requires dark mode" : "Blurred translucent background"}
-      </div>
-    </div>
-    <Switch checked={theme.mica} disabled={!theme.isDark} onchange={toggleMica} />
-  </div>
-
-  {#if theme.mica}
-    <div class="opacity-slider">
-      <div class="opacity-labels">
-        <span>Clear</span>
-        <span>{theme.micaOpacity}%</span>
-        <span>Opaque</span>
-      </div>
-      <Slider
-        min={0}
-        max={100}
-        step={1}
-        aria-label="Background transparency"
-        bind:value={theme.micaOpacity}
-        oninput={onOpacityChange}
+<SettingsSection title="Appearance" id="settings-appearance">
+  <ListItem
+    supportingText={theme.mica
+      ? "Needed while the window is translucent"
+      : "Light text on dark surfaces"}
+    disabled={theme.mica}
+  >
+    {#snippet leading()}<Icon name="dark_mode" />{/snippet}
+    Dark theme
+    {#snippet trailing()}
+      <Switch
+        aria-label="Dark theme"
+        checked={theme.isDark}
+        disabled={theme.mica}
+        onchange={toggleDark}
       />
-    </div>
+    {/snippet}
+  </ListItem>
+  {#if !IS_MOBILE}
+    <ListItem
+      supportingText={theme.isDark ? "Show the desktop behind it" : "Available with the dark theme"}
+      disabled={!theme.isDark}
+    >
+      {#snippet leading()}<Icon name="blur_on" />{/snippet}
+      Translucent window
+      {#snippet trailing()}
+        <Switch
+          aria-label="Translucent window"
+          checked={theme.mica}
+          disabled={!theme.isDark}
+          onchange={toggleMica}
+        />
+      {/snippet}
+    </ListItem>
+    {#if theme.mica}
+      <SettingsBlock label="Window opacity">
+        <div class="opacity">
+          <span class="type-label-medium">Clear</span>
+          <div class="opacity-slider">
+            <Slider
+              min={0}
+              max={100}
+              step={1}
+              aria-label="Window opacity"
+              aria-valuetext="{theme.micaOpacity}%"
+              bind:value={theme.micaOpacity}
+              oninput={onOpacityChange}
+            />
+          </div>
+          <span class="type-label-medium">Solid</span>
+        </div>
+      </SettingsBlock>
+    {/if}
   {/if}
 
-  <!-- Seed Color -->
-  <section>
-    <h3 class="section-label">Seed color</h3>
-    <div class="seed-row">
-      <input
-        type="color"
-        value={theme.seedColor}
-        oninput={(e) => setSeedColor((e.target as HTMLInputElement).value)}
-        class="color-picker"
-      />
-      <div class="hex-input-wrap">
-        <span class="hex-hash">#</span>
-        <input value={hexInput} oninput={onHexInput} maxlength="6" class="hex-input" />
-      </div>
-    </div>
-    <div class="preset-grid">
+  <SettingsBlock label="Colour">
+    <div class="swatches">
       {#each PRESET_COLORS as color (color)}
         <button
+          type="button"
+          class="swatch touch-target"
+          style:--_color={color}
+          aria-label="Colour {color.toUpperCase()}"
+          aria-pressed={theme.seedColor.toLowerCase() === color.toLowerCase()}
           onclick={() => setSeedColor(color)}
-          class="preset-swatch"
-          class:preset-active={theme.seedColor.toLowerCase() === color.toLowerCase()}
-          style="--swatch-color: {color};"
-          title={color}
         ></button>
       {/each}
     </div>
-  </section>
+    <div class="custom">
+      <span class="custom-swatch" class:custom-swatch-chosen={!isPreset}>
+        <input
+          type="color"
+          class="custom-input"
+          value={theme.seedColor}
+          aria-label="Pick a colour of your own"
+          oninput={(event) => setSeedColor((event.target as HTMLInputElement).value)}
+        />
+      </span>
+      <div class="custom-field">
+        <TextField
+          label="Hex code"
+          mono
+          value={hexInput}
+          maxlength={6}
+          spellcheck={false}
+          autocomplete="off"
+          oninput={onHexInput}
+        />
+      </div>
+    </div>
+  </SettingsBlock>
 
-  <!-- Scheme Variant -->
-  <section>
-    <h3 class="section-label">Scheme variant</h3>
-    <div class="variant-grid">
-      {#each VARIANT_INFO as v (v.id)}
+  <SettingsBlock label="Palette style">
+    <div class="styles">
+      {#each previews as style (style.id)}
+        {@const chosen = theme.variant === style.id}
         <button
-          onclick={() => setVariant(v.id)}
-          class="variant-card"
-          class:variant-active={theme.variant === v.id}
+          type="button"
+          class="style state-layer focus-ring-inner"
+          aria-pressed={chosen}
+          aria-describedby="{uid}-{style.id}"
+          onclick={() => setVariant(style.id)}
         >
-          <div class="variant-name">{v.name}</div>
-          <div class="variant-desc">{v.desc}</div>
+          <span class="style-colors" aria-hidden="true">
+            {#each style.colors as color, index (index)}
+              <span class="style-color" style:--_color={color}></span>
+            {/each}
+          </span>
+          <span class="style-name type-label-large">
+            {style.name}
+            {#if chosen}<Icon name="check" size={18} />{/if}
+          </span>
+          <span id="{uid}-{style.id}" class="style-desc type-body-small">{style.desc}</span>
         </button>
       {/each}
     </div>
-  </section>
+  </SettingsBlock>
 </SettingsSection>
 
 <style>
-  .theme-row {
+  .opacity {
     display: flex;
     align-items: center;
-    gap: 12px;
-    color: var(--md-sys-color-on-surface-variant);
+    gap: var(--md-sys-measurement-space150);
   }
-
-  .section-label {
-    font-size: 11px;
-    font-weight: 500;
-    color: var(--md-sys-color-on-surface-variant);
-    margin: 0 0 8px;
-    text-transform: uppercase;
-    letter-spacing: 0.5px;
-  }
-
-  .seed-row {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    margin-bottom: 12px;
-  }
-
-  .color-picker {
-    width: 48px;
-    height: 48px;
-    border-radius: 12px;
-    border: 1px solid var(--md-sys-color-outline-variant);
-    cursor: pointer;
-    padding: 0;
-    background: none;
-  }
-  .color-picker::-webkit-color-swatch-wrapper {
-    padding: 0;
-  }
-  .color-picker::-webkit-color-swatch {
-    border: none;
-    border-radius: 12px;
-  }
-
-  .hex-input-wrap {
-    display: flex;
-    align-items: center;
-    gap: 4px;
-    padding: 6px 12px;
-    border-radius: 8px;
-    background: var(--md-sys-color-surface-container-high);
-    border: 1px solid var(--md-sys-color-outline-variant);
-  }
-  .hex-hash {
-    font-size: 13px;
-    font-weight: 500;
-    color: var(--md-sys-color-on-surface-variant);
-  }
-  .hex-input {
-    width: 72px;
-    background: transparent;
-    border: none;
-    outline: none;
-    color: var(--md-sys-color-on-surface);
-    font-size: 14px;
-    font-family: var(--font-mono);
-    font-weight: 600;
-    text-transform: uppercase;
-  }
-
-  .preset-grid {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 2px;
-  }
-  .preset-swatch {
-    width: 28px;
-    height: 28px;
-    border-radius: 6px;
-    border: 2px solid transparent;
-    background: var(--swatch-color);
-    cursor: pointer;
-    transition:
-      transform var(--md-spring-fast-spatial-dur) var(--md-spring-fast-spatial),
-      border-color var(--md-spring-fast-effects-dur) var(--md-spring-fast-effects);
-  }
-  .preset-swatch:hover {
-    transform: scale(1.15);
-  }
-  .preset-active {
-    border-color: var(--md-sys-color-on-surface);
-    transform: scale(1.15);
-  }
-
-  .variant-grid {
-    display: grid;
-    grid-template-columns: repeat(3, 1fr);
-    gap: 6px;
-  }
-  .variant-card {
-    padding: 10px;
-    border-radius: 12px;
-    text-align: left;
-    cursor: pointer;
-    border: 1px solid var(--md-sys-color-outline-variant);
-    background: var(--md-sys-color-surface-container-high);
-    color: var(--md-sys-color-on-surface-variant);
-    transition:
-      background var(--md-spring-fast-effects-dur) var(--md-spring-fast-effects),
-      border-color var(--md-spring-fast-effects-dur) var(--md-spring-fast-effects);
-  }
-  .variant-card:hover {
-    background: var(--md-sys-color-surface-container-highest);
-  }
-  .variant-active {
-    background: var(--md-sys-color-primary-container);
-    color: var(--md-sys-color-on-primary-container);
-    border-color: var(--md-sys-color-primary);
-    border-width: 2px;
-  }
-  .variant-name {
-    font-size: 12px;
-    font-weight: 500;
-  }
-  .variant-desc {
-    font-size: 10px;
-    opacity: 0.7;
-    margin-top: 2px;
-  }
-
   .opacity-slider {
+    flex: 1;
+    min-inline-size: 0;
+  }
+
+  /* Swatches: two even rows of eight, 40dp each, spread up to 16dp apart. At
+     the narrowest window the gap shrinks to a few dp and their 48dp targets
+     overlap by about as much; even rows read better than a ragged third. */
+  .swatches {
+    display: grid;
+    grid-template-columns: repeat(8, var(--app-swatch-size));
+    justify-content: space-between;
+    row-gap: var(--md-sys-measurement-space100);
+    max-inline-size: calc(8 * var(--app-swatch-size) + 7 * var(--md-sys-measurement-space200));
+  }
+  .swatch {
+    position: relative;
+    inline-size: var(--app-swatch-size);
+    block-size: var(--app-swatch-size);
+    padding: 0;
+    border: 0;
+    border-radius: var(--md-sys-shape-corner-full);
+    background-color: var(--_color);
+    cursor: pointer;
+    transition: border-radius var(--app-motion-spring-fast-spatial);
+  }
+  /* The chosen colour is marked by its shape and a ring, not by colour. */
+  .swatch[aria-pressed="true"],
+  .custom-swatch-chosen {
+    border-radius: var(--md-sys-shape-corner-medium);
+  }
+  .swatch[aria-pressed="true"]::after,
+  .custom-swatch-chosen::after {
+    content: "";
+    position: absolute;
+    inset: calc(-1 * var(--md-sys-measurement-space50));
+    border: var(--md-sys-measurement-space25) solid var(--md-sys-color-on-surface);
+    border-radius: var(--md-sys-shape-corner-large);
+    pointer-events: none;
+  }
+
+  .custom {
+    display: flex;
+    align-items: center;
+    gap: var(--md-sys-measurement-space200);
+  }
+  .custom-swatch {
+    position: relative;
+    display: inline-flex;
+    flex-shrink: 0;
+    inline-size: var(--app-swatch-size);
+    block-size: var(--app-swatch-size);
+    border-radius: var(--md-sys-shape-corner-full);
+    transition: border-radius var(--app-motion-spring-fast-spatial);
+  }
+  .custom-input {
+    inline-size: 100%;
+    block-size: 100%;
+    padding: 0;
+    border: 0;
+    border-radius: inherit;
+    background: none;
+    cursor: pointer;
+  }
+  .custom-input::-webkit-color-swatch-wrapper {
+    padding: 0;
+  }
+  .custom-input::-webkit-color-swatch {
+    border: 0;
+    border-radius: inherit;
+  }
+  .custom-field {
+    flex: 1;
+    max-inline-size: calc(4 * var(--app-swatch-size) + 3 * var(--md-sys-measurement-space100));
+  }
+
+  /* Styles: a grid of choices, each a small card with its three colours. */
+  .styles {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(calc(3 * var(--app-swatch-size)), 1fr));
+    gap: var(--md-sys-measurement-space100);
+  }
+  .style {
+    --state-layer-color: var(--md-sys-color-on-surface);
+    --_card: var(--md-sys-color-surface);
     display: flex;
     flex-direction: column;
-    gap: 4px;
+    align-items: flex-start;
+    gap: var(--md-sys-measurement-space50);
+    padding: var(--md-sys-measurement-space150);
+    border: var(--md-comp-outlined-card-outline-width) solid var(--md-sys-color-outline-variant);
+    border-radius: var(--md-sys-shape-corner-medium);
+    background-color: var(--_card);
+    color: var(--md-sys-color-on-surface);
+    text-align: start;
+    cursor: pointer;
+    transition:
+      border-radius var(--app-motion-spring-fast-spatial),
+      background-color var(--app-motion-spring-fast-effects),
+      border-color var(--app-motion-spring-fast-effects);
   }
-  .opacity-labels {
+  .style[aria-pressed="true"] {
+    --state-layer-color: var(--md-sys-color-on-secondary-container);
+    border-color: transparent;
+    --_card: var(--md-sys-color-secondary-container);
+    border-radius: var(--md-sys-shape-corner-large);
+    background-color: var(--_card);
+    color: var(--md-sys-color-on-secondary-container);
+  }
+  .style-colors {
     display: flex;
-    justify-content: space-between;
-    font-size: 10px;
+    margin-block-end: var(--md-sys-measurement-space50);
+  }
+  .style-color {
+    inline-size: var(--md-sys-measurement-space300);
+    block-size: var(--md-sys-measurement-space300);
+    border: var(--md-sys-measurement-space25) solid var(--_card);
+    border-radius: var(--md-sys-shape-corner-full);
+    background-color: var(--_color);
+  }
+  .style-color + .style-color {
+    margin-inline-start: calc(-1 * var(--md-sys-measurement-space100));
+  }
+  .style-name {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--md-sys-measurement-space50);
+  }
+  .style-desc {
     color: var(--md-sys-color-on-surface-variant);
-    opacity: 0.7;
+  }
+  .style[aria-pressed="true"] .style-desc {
+    color: inherit;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .swatch,
+    .custom-swatch,
+    .style {
+      transition:
+        background-color var(--app-motion-spring-fast-effects),
+        border-color var(--app-motion-spring-fast-effects);
+    }
   }
 </style>

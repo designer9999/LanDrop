@@ -2,6 +2,7 @@
  * app.css is written by hand, so the parts of it that repeat the token
  * tables are checked here: one type utility per style, one motion utility
  * per spring and pair, and breakpoints equal to the window size classes.
+ * It also keeps the names of the deleted compatibility layer from returning.
  */
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -29,9 +30,6 @@ function utility(name: string): string | undefined {
   const match = new RegExp(`@utility ${name} \\{([^}]*)\\}`).exec(css);
   return match?.[1].replace(/\s+/g, " ").trim();
 }
-
-/** The part of the stylesheet before the deprecated aliases. */
-const current = css.slice(0, css.indexOf("5. DEPRECATED", css.indexOf("@import")));
 
 describe("app.css", () => {
   it("has a type utility for each of the 30 styles", () => {
@@ -77,13 +75,13 @@ describe("app.css", () => {
 
   it("maps every colour role, corner and elevation level into the Tailwind theme", () => {
     for (const role of THEME_COLOR_ROLES) {
-      expect(current).toContain(`--color-${toKebab(role)}: var(${colorCustomProperty(role)});`);
+      expect(css).toContain(`--color-${toKebab(role)}: var(${colorCustomProperty(role)});`);
     }
     for (const corner of Object.keys(shapeCorner)) {
-      expect(current).toContain(`--radius-${corner}: var(--md-sys-shape-corner-${corner});`);
+      expect(css).toContain(`--radius-${corner}: var(--md-sys-shape-corner-${corner});`);
     }
     for (const level of Object.keys(elevation)) {
-      expect(current).toContain(`--shadow-${level}: var(--app-shadow-${level});`);
+      expect(css).toContain(`--shadow-${level}: var(--app-shadow-${level});`);
     }
   });
 
@@ -101,7 +99,7 @@ describe("app.css", () => {
       "animate",
       "breakpoint",
     ]) {
-      expect(current).toContain(`--${namespace}-*: initial;`);
+      expect(css).toContain(`--${namespace}-*: initial;`);
     }
   });
 
@@ -117,23 +115,10 @@ describe("app.css", () => {
     expect([...new Set(missing)]).toEqual([]);
   });
 
-  it("keeps every name the features still use, as an alias of a token", () => {
-    const deprecated = css.slice(css.indexOf("5. DEPRECATED", css.indexOf("@import")));
-    for (const name of [
-      "--md-spring-fast-spatial",
-      "--md-spring-fast-spatial-dur",
-      "--md-spring-default-effects-dur",
-      "--md-easing-emphasized-decel",
-      "--md-dur-medium2",
-      "--md-state-disabled-content",
-      "--radius-xl",
-      "--shadow-level3",
-      "--font-mono",
-      "--color-surface",
-      "--text-sm",
-      "--leading-relaxed",
-    ]) {
-      expect(deprecated, name).toMatch(new RegExp(`${name}: (?:var|calc)\\(`));
+  it("has no alias left from before the design system", () => {
+    for (const name of ["--md-spring-", "--md-dur-", "--md-easing-", "--radius-xl", "--text-sm"]) {
+      expect(css, name).not.toContain(`${name}`);
     }
+    expect(css).not.toContain("DEPRECATED");
   });
 });

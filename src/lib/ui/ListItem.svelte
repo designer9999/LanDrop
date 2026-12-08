@@ -13,7 +13,8 @@
   With `onclick` the item is a button, with `href` a link; otherwise it is
   plain content. Put avatars, icons, switches or icon buttons in the
   `leading` and `trailing` slots; an interactive item should not contain
-  another control.
+  another control. `supporting` replaces `supportingText` when the line needs
+  more than plain text (an icon, an emphasised word).
 -->
 <script lang="ts">
   import type { Snippet } from "svelte";
@@ -23,6 +24,8 @@
     children: Snippet;
     overline?: string;
     supportingText?: string;
+    /** The supporting line as content, in place of `supportingText`. */
+    supporting?: Snippet;
     /** Short text at the trailing edge, such as a time or a count. */
     trailingText?: string;
     leading?: Snippet;
@@ -38,6 +41,9 @@
     /** For an item that is the current page or conversation of a navigation list. */
     "aria-current"?: "page" | "true";
     "aria-label"?: string;
+    /** For a button item that shows and hides content below it. */
+    "aria-expanded"?: boolean;
+    "aria-controls"?: string;
     class?: string;
   }
 
@@ -45,6 +51,7 @@
     children,
     overline,
     supportingText,
+    supporting,
     trailingText,
     leading,
     trailing,
@@ -56,10 +63,12 @@
     href,
     "aria-current": ariaCurrent,
     "aria-label": ariaLabel,
+    "aria-expanded": ariaExpanded,
+    "aria-controls": ariaControls,
     class: className = "",
   }: Props = $props();
 
-  const lineCount = $derived(lines ?? (supportingText ? 2 : 1));
+  const lineCount = $derived(lines ?? (supportingText || supporting ? 2 : 1));
   const classes = $derived([
     "list-item",
     `list-item-lines-${lineCount}`,
@@ -75,7 +84,11 @@
   <span class="list-item-text">
     {#if overline}<span class="list-item-overline">{overline}</span>{/if}
     <span class="list-item-label">{@render children()}</span>
-    {#if supportingText}<span class="list-item-supporting">{supportingText}</span>{/if}
+    {#if supporting}
+      <span class="list-item-supporting">{@render supporting()}</span>
+    {:else if supportingText}
+      <span class="list-item-supporting">{supportingText}</span>
+    {/if}
   </span>
   {#if trailingText}<span class="list-item-trailing-text">{trailingText}</span>{/if}
   {#if trailing}<span class="list-item-trailing">{@render trailing()}</span>{/if}
@@ -98,6 +111,8 @@
     {disabled}
     aria-current={ariaCurrent ?? (selected ? "true" : undefined)}
     aria-label={ariaLabel}
+    aria-expanded={ariaExpanded}
+    aria-controls={ariaControls}
     {onclick}
   >
     {@render content()}

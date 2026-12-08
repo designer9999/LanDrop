@@ -1,15 +1,20 @@
 <!--
-  Every device you can reach now, plus conversations kept from earlier.
-  Online first by recent activity; offline history under "Earlier".
+  Every device you can reach now, and the conversations kept from devices that
+  are away: two groups, each a segmented list (Components/Lists.txt), most
+  recent activity first. While no device is reachable the first group says
+  what the app is doing about it.
 -->
 <script lang="ts">
-  import { onDestroy } from "svelte";
+  import Button from "$lib/ui/Button.svelte";
   import Icon from "$lib/ui/Icon.svelte";
+  import IconButton from "$lib/ui/IconButton.svelte";
+  import LoadingIndicator from "$lib/ui/LoadingIndicator.svelte";
   import ConversationRow from "./ConversationRow.svelte";
   import { refreshLanDiscovery } from "$lib/platform/lan";
   import { getAppState } from "$lib/state/app-state.svelte";
   import type { Conversation } from "$lib/state/model";
   import { notify } from "$lib/state/snackbar.svelte";
+  import { errorText } from "$lib/utils/errors";
 
   interface Props {
     onselect?: (id: string) => void;
@@ -19,10 +24,10 @@
 
   const app = getAppState();
   let refreshing = $state(false);
-  let refreshTimer: ReturnType<typeof setTimeout> | undefined;
 
   const online = $derived(app.conversations.filter((c) => c.device.online));
-  const earlier = $derived(app.conversations.filter((c) => !c.device.online));
+  const away = $derived(app.conversations.filter((c) => !c.device.online));
+  const problem = $derived(app.devices.discoveryError);
 
   async function refresh() {
     if (refreshing) return;
@@ -31,14 +36,11 @@
       await refreshLanDiscovery();
       notify("Looking for devices…");
     } catch (error) {
-      notify(`Couldn't rescan: ${error}`);
+      notify(`Couldn't rescan: ${errorText(error)}`);
     } finally {
-      // Let the icon finish a turn even when the scan returns at once.
-      refreshTimer = setTimeout(() => (refreshing = false), 900);
+      refreshing = false;
     }
   }
-
-  onDestroy(() => clearTimeout(refreshTimer));
 
   function select(id: string) {
     app.openConversation(id);
@@ -46,49 +48,65 @@
   }
 </script>
 
-{#snippet row(conversation: Conversation)}
-  {@const id = conversation.device.id}
-  <ConversationRow
-    {conversation}
-    selected={id === app.activeDeviceId}
-    draft={app.drafts.byPeer[id]}
-    onselect={() => select(id)}
-  />
+{#snippet group(title: string, id: string, conversations: Conversation[])}
+  <section class="group" aria-labelledby={id}>
+    <h3 {id} class="group-title type-title-small">
+      {title}
+      <span class="group-count">{conversations.length}</span>
+    </h3>
+    <div class="group-items">
+      {#each conversations as conversation (conversation.device.id)}
+        {@const deviceId = conversation.device.id}
+        <ConversationRow
+          {conversation}
+          selected={deviceId === app.activeDeviceId}
+          draft={app.drafts.byPeer[deviceId]}
+          onselect={() => select(deviceId)}
+        />
+      {/each}
+    </div>
+  </section>
 {/snippet}
 
-<nav class="list" aria-label="Conversations">
-  <div class="head">
-    <span class="title">Devices</span>
-    <button
-      class="refresh"
-      class:spinning={refreshing}
-      onclick={refresh}
-      aria-label="Rescan for devices"
-      title="Rescan for devices"
-    >
-      <Icon name="refresh" size={20} />
-    </button>
-  </div>
+<nav class="list" aria-label="Devices and conversations">
+  <header class="head">
+    <h2 class="type-title-large">Devices</h2>
+    {#if refreshing}
+      <span class="head-busy"><LoadingIndicator size={24} aria-label="Looking for devices" /></span>
+    {:else}
+      <IconButton title="Rescan for devices" onclick={refresh}>
+        <Icon name="refresh" />
+      </IconButton>
+    {/if}
+  </header>
 
   <div class="scroll">
-    {#if online.length === 0}
-      <div class="searching" role="status">
-        <span class="radar"><Icon name="radar" size={22} /></span>
-        <span>
-          {app.devices.discoveryError ||
-            "Looking for devices running LanDrop on your network or Tailscale…"}
-        </span>
+    {#if online.length > 0}
+      {@render group("Online", "devices-online", online)}
+    {:else}
+      <div class="searching" class:searching-problem={!!problem} role="status">
+        {#if problem}
+          <Icon name="wifi_off" />
+        {:else}
+          <LoadingIndicator size={32} aria-label="Looking for devices" />
+        {/if}
+        <div class="searching-text">
+          <p class="type-title-small">
+            {problem ? "Can't look for devices" : "Looking for devices"}
+          </p>
+          <p class="type-body-small">
+            {problem ||
+              "Devices running LanDrop on your network or your tailnet appear here by themselves."}
+          </p>
+        </div>
+        {#if problem}
+          <Button variant="tonal" size="xsmall" onclick={refresh}>Retry</Button>
+        {/if}
       </div>
     {/if}
-    {#each online as conversation (conversation.device.id)}
-      {@render row(conversation)}
-    {/each}
 
-    {#if earlier.length > 0}
-      <div class="section">Earlier</div>
-      {#each earlier as conversation (conversation.device.id)}
-        {@render row(conversation)}
-      {/each}
+    {#if away.length > 0}
+      {@render group("Offline", "devices-offline", away)}
     {/if}
   </div>
 </nav>
@@ -97,75 +115,81 @@
   .list {
     display: flex;
     flex-direction: column;
-    height: 100%;
-    min-height: 0;
+    block-size: 100%;
+    min-block-size: 0;
   }
   .head {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: 12px 8px 4px 20px;
+    flex-shrink: 0;
+    min-block-size: var(--md-comp-app-bar-small-container-height);
+    padding-inline: var(--md-sys-measurement-space300) var(--md-sys-measurement-space150);
   }
-  .title {
-    font-size: 22px;
-    font-weight: 600;
-    font-variation-settings: "wdth" 115;
-    letter-spacing: -0.01em;
+  .head h2 {
+    margin: 0;
   }
-  .refresh {
-    display: flex;
+  .head-busy {
+    display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 40px;
-    height: 40px;
-    border: none;
-    border-radius: 20px;
-    background: transparent;
-    color: var(--md-sys-color-on-surface-variant);
-    cursor: pointer;
-  }
-  .refresh:hover {
-    background: color-mix(in srgb, var(--md-sys-color-on-surface) 8%, transparent);
-  }
-  .spinning :global(.material-symbols-rounded) {
-    animation: spin 0.9s linear infinite;
-  }
-  @keyframes spin {
-    to {
-      transform: rotate(360deg);
-    }
+    inline-size: var(--md-comp-icon-button-small-container-height);
+    block-size: var(--md-comp-icon-button-small-container-height);
   }
   .scroll {
     flex: 1;
-    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    gap: var(--md-sys-measurement-space200);
+    min-block-size: 0;
+    padding: 0 var(--md-sys-measurement-space150) var(--md-sys-measurement-space200);
     overflow-y: auto;
-    padding: 4px 8px 12px;
   }
-  .section {
-    padding: 16px 12px 6px;
-    font-size: 13px;
-    font-weight: 600;
+  .group-title {
+    display: flex;
+    align-items: baseline;
+    gap: var(--md-sys-measurement-space100);
+    margin: 0;
+    padding: var(--md-sys-measurement-space100) var(--md-sys-measurement-space150);
     color: var(--md-sys-color-on-surface-variant);
   }
+  .group-count {
+    font: var(--md-sys-typescale-label-medium);
+    font-variant-numeric: tabular-nums;
+  }
+  /* A segmented list: items 2dp apart, the group's own corners clipping the
+     outer corners of its first and last item. */
+  .group-items {
+    display: flex;
+    flex-direction: column;
+    gap: var(--md-comp-list-segmented-gap);
+    border-radius: var(--md-comp-list-container-shape);
+    overflow: hidden;
+  }
+
   .searching {
     display: flex;
     align-items: center;
-    gap: 12px;
-    margin: 4px 4px 8px;
-    padding: 14px 16px;
-    border-radius: 20px;
-    background: var(--md-sys-color-surface-container);
-    font-size: 13px;
+    gap: var(--md-sys-measurement-space150);
+    padding: var(--md-sys-measurement-space200);
+    border-radius: var(--md-comp-list-container-shape);
+    background-color: var(--md-sys-color-surface);
     color: var(--md-sys-color-on-surface-variant);
   }
-  .radar {
-    display: flex;
-    color: var(--md-sys-color-primary);
-    animation: pulse 1.8s ease-in-out infinite;
+  .searching-problem {
+    color: var(--md-sys-color-error);
   }
-  @keyframes pulse {
-    50% {
-      opacity: 0.4;
-    }
+  .searching-text {
+    flex: 1;
+    min-inline-size: 0;
+  }
+  .searching-text p {
+    margin: 0;
+  }
+  .searching-text p:first-child {
+    color: var(--md-sys-color-on-surface);
+  }
+  .searching-text p:last-child {
+    color: var(--md-sys-color-on-surface-variant);
   }
 </style>

@@ -1,9 +1,15 @@
 <!--
   Message text: links, inline code and highlighted code blocks with Copy.
   Tokens become elements — message text is never parsed as HTML.
+
+  `trailing` is the message's time line. It floats at the end of the text, so
+  it shares the last line when there is room and takes its own when not, and
+  the bubble is always wide enough for it.
 -->
 <script lang="ts">
-  import { onDestroy } from "svelte";
+  import { onDestroy, type Snippet } from "svelte";
+  import { duration } from "$lib/design/tokens";
+  import Button from "$lib/ui/Button.svelte";
   import Icon from "$lib/ui/Icon.svelte";
   import { loadHighlighter, tokenizeMessage } from "$lib/chat/rich-text";
   import { copyToClipboard } from "$lib/platform/clipboard";
@@ -13,9 +19,10 @@
 
   interface Props {
     text: string;
+    trailing?: Snippet;
   }
 
-  let { text }: Props = $props();
+  let { text, trailing }: Props = $props();
 
   const tokens = $derived(tokenizeMessage(text));
   let copiedBlock = $state<number | null>(null);
@@ -54,7 +61,7 @@
     }
     copiedBlock = index;
     clearTimeout(copiedTimer);
-    copiedTimer = setTimeout(() => (copiedBlock = null), 1400);
+    copiedTimer = setTimeout(() => (copiedBlock = null), 2 * duration["extra-long1"]);
   }
 
   onDestroy(() => clearTimeout(copiedTimer));
@@ -74,30 +81,34 @@
   {#each tokens as token, index (index)}
     {#if token.type === "text"}{token.value}{:else if token.type === "link"}<a
         href={token.href}
-        title={token.href}
         onclick={(event) => open(event, token.href)}
       >
         {token.value}
-      </a>{:else if token.type === "code"}<code class="inline-code">{token.value}</code>{:else}
-      <div class="code-block">
+      </a>{:else if token.type === "code"}<code class="code-inline inset-tint">
+        {token.value}
+      </code>{:else}
+      <div class="code">
         <div class="code-head">
-          <span>{token.lang || "code"}</span>
-          <button
-            class="code-copy"
+          <span class="type-label-medium">{token.lang || "code"}</span>
+          <Button
+            variant="text"
+            size="xsmall"
+            aria-label={copiedBlock === index ? "Code copied" : "Copy code"}
             onclick={(event) => {
               event.stopPropagation();
               void copyBlock(index, token.value);
             }}
-            aria-label="Copy code"
           >
-            <Icon name={copiedBlock === index ? "check" : "content_copy"} size={16} />
+            <Icon name={copiedBlock === index ? "check" : "content_copy"} />
             {copiedBlock === index ? "Copied" : "Copy"}
-          </button>
+          </Button>
         </div>
-        <pre><code {@attach highlight(token.lang, token.value)}></code></pre>
+        <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+        <pre tabindex="0" aria-label="Code"><code {@attach highlight(token.lang, token.value)}
+          ></code></pre>
       </div>
     {/if}
-  {/each}
+  {/each}{#if trailing}<span class="rich-trailing">{@render trailing()}</span>{/if}
 </div>
 
 <style>
@@ -105,87 +116,60 @@
     white-space: pre-wrap;
     overflow-wrap: anywhere;
   }
+  /* The floated time line clears itself, so the bubble wraps it. */
+  .rich::after {
+    content: "";
+    display: block;
+    clear: both;
+  }
+  .rich-trailing {
+    float: right;
+    display: inline-flex;
+    /* Down to the bottom of the text's last line, clear of its last word. */
+    margin-block-start: calc(
+      var(--rich-text-line-height, var(--md-sys-typescale-body-large-line-height)) -
+        var(--md-sys-typescale-body-small-line-height)
+    );
+    margin-inline-start: var(--md-sys-measurement-space150);
+    white-space: nowrap;
+  }
+
   a {
     color: inherit;
     text-decoration: underline;
-    text-decoration-thickness: 1px;
-    text-underline-offset: 2px;
+    text-underline-offset: var(--md-sys-measurement-space25);
     cursor: pointer;
   }
-  a:hover {
-    text-decoration-thickness: 2px;
+  .code-inline {
+    padding: 0 var(--md-sys-measurement-space50);
+    border-radius: var(--md-sys-shape-corner-extra-small);
+    font: var(--md-sys-typescale-body-medium);
+    font-family: var(--app-font-mono);
   }
-  .inline-code {
-    font-family: var(--font-mono);
-    font-size: 0.88em;
-    padding: 1px 5px;
-    border-radius: 6px;
-    background: color-mix(in srgb, currentColor 12%, transparent);
-  }
-  .code-block {
-    margin: 6px 0;
-    border-radius: 12px;
-    overflow: hidden;
-    background: var(--md-sys-color-surface-container-lowest);
+
+  /* A code block is a surface of its own inside the bubble. */
+  .code {
+    margin-block: var(--md-sys-measurement-space75);
+    border-radius: var(--md-sys-shape-corner-medium);
+    background-color: var(--md-sys-color-surface-container-lowest);
     color: var(--md-sys-color-on-surface);
+    overflow: hidden;
     white-space: normal;
   }
   .code-head {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: 4px 6px 4px 12px;
-    font-size: 12px;
+    padding-inline: var(--md-sys-measurement-space150) var(--md-sys-measurement-space50);
     color: var(--md-sys-color-on-surface-variant);
-    background: var(--md-sys-color-surface-container-high);
-  }
-  .code-copy {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    height: 28px;
-    padding: 0 10px;
-    border: none;
-    border-radius: 14px;
-    background: transparent;
-    color: inherit;
-    font: inherit;
-    cursor: pointer;
-  }
-  .code-copy:hover {
-    background: color-mix(in srgb, var(--md-sys-color-on-surface) 8%, transparent);
   }
   pre {
+    max-block-size: var(--app-log-max-height);
     margin: 0;
-    padding: 10px 12px;
-    overflow-x: auto;
-    font-family: var(--font-mono);
-    font-size: 12.5px;
-    line-height: 1.55;
+    padding: 0 var(--md-sys-measurement-space150) var(--md-sys-measurement-space150);
+    overflow: auto;
+    font: var(--md-sys-typescale-body-medium);
+    font-family: var(--app-font-mono);
     white-space: pre;
-  }
-  pre :global(.hljs-keyword),
-  pre :global(.hljs-built_in),
-  pre :global(.hljs-selector-tag) {
-    color: var(--md-sys-color-primary);
-  }
-  pre :global(.hljs-string),
-  pre :global(.hljs-attr),
-  pre :global(.hljs-template-tag) {
-    color: var(--md-sys-color-tertiary);
-  }
-  pre :global(.hljs-number),
-  pre :global(.hljs-literal),
-  pre :global(.hljs-type) {
-    color: var(--md-sys-color-secondary);
-  }
-  pre :global(.hljs-comment) {
-    color: var(--md-sys-color-on-surface-variant);
-    font-style: italic;
-  }
-  pre :global(.hljs-title),
-  pre :global(.hljs-function) {
-    color: var(--md-sys-color-on-surface);
-    font-weight: 600;
   }
 </style>

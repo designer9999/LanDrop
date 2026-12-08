@@ -31,6 +31,18 @@ export function applyThemeToDOM(tokens: Partial<ThemeColorTokens>, isDark: boole
 }
 
 /**
+ * The inline style that puts an element and everything in it in a scheme of
+ * its own, whatever the page around it shows: every colour role as a custom
+ * property, and the `color-scheme` native controls follow.
+ */
+export function schemeStyle(tokens: Partial<ThemeColorTokens>, isDark: boolean): string {
+  const declarations = Object.entries(tokensToCssVars(tokens)).map(
+    ([property, value]) => `${property}:${value}`,
+  );
+  return [...declarations, `color-scheme:${isDark ? "dark" : "light"}`].join(";");
+}
+
+/**
  * How opaque the app's backdrop is over a translucent window, from the
  * setting's 0–100: never fully clear, so text stays readable, and never
  * fully opaque, so the effect stays visible.
@@ -54,8 +66,6 @@ export function applyTransparencyToDOM(enabled: boolean, opacityPercent = 100): 
   } else {
     root.style.removeProperty("--app-backdrop-opacity");
   }
-  // The class the app shell has always styled against.
-  document.body.classList.toggle("mica-active", enabled);
   // Remembered for the boot script, so the next launch starts transparent.
   try {
     if (enabled) localStorage.setItem(THEME_TRANSPARENT_KEY, "1");

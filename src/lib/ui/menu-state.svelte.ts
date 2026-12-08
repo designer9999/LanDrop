@@ -4,7 +4,9 @@
  */
 import { appValues } from "../design/tokens";
 
+/** An action, or with `selected` one choice of a selection menu. */
 export interface MenuItem {
+  kind: "item";
   label: string;
   icon?: string;
   /** Destructive action, shown in the error color. */
@@ -20,10 +22,23 @@ export interface MenuItem {
   onselect: () => void;
 }
 
-export type MenuEntry =
-  | MenuItem
-  | "divider"
-  | { reactions: string[]; selected?: string; onreact: (emoji: string) => void };
+/** A line between two groups of items. */
+export interface MenuDivider {
+  kind: "divider";
+}
+
+/** A row of emoji to react with; `selected` marks the one already given. */
+export interface MenuReactions {
+  kind: "reactions";
+  reactions: string[];
+  selected?: string;
+  onreact: (emoji: string) => void;
+}
+
+export type MenuEntry = MenuItem | MenuDivider | MenuReactions;
+
+/** A divider entry: `[first, MENU_DIVIDER, second]`. */
+export const MENU_DIVIDER: MenuDivider = { kind: "divider" };
 
 export interface MenuRequest {
   x: number;

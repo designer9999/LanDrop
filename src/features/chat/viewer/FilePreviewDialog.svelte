@@ -1,26 +1,39 @@
 <!--
-  File content preview modal — syntax highlighting, line numbers, copy.
+  A text file's content, read-only: highlighted, with line numbers, and with
+  Copy and Show in folder. A file that has no text to show says so and offers
+  to open it instead. A centred Overlay sized for reading: it takes the window
+  on a compact one and stops at the content width on a wide one.
 -->
 <script lang="ts">
   import { onDestroy } from "svelte";
+  import { duration } from "$lib/design/tokens";
+  import Button from "$lib/ui/Button.svelte";
   import Icon from "$lib/ui/Icon.svelte";
+  import IconButton from "$lib/ui/IconButton.svelte";
+  import LoadingIndicator from "$lib/ui/LoadingIndicator.svelte";
+  import Overlay from "$lib/ui/Overlay.svelte";
+  import EmptyState from "../../common/EmptyState.svelte";
+  import { fileIcon } from "../message/file-icon";
   import { copyToClipboard } from "$lib/platform/clipboard";
-  import { showInExplorer } from "$lib/platform/files";
+  import { openFile, showInExplorer } from "$lib/platform/files";
+  import { IS_MOBILE } from "$lib/platform/platform";
   import type { FilePreview } from "$lib/platform/types";
   import { loadHighlighter } from "$lib/chat/rich-text";
   import { notify } from "$lib/state/snackbar.svelte";
   import { errorText } from "$lib/utils/errors";
-  import { fileSizeStr } from "$lib/utils/file-utils";
+  import { fileNameFromPath, fileSizeStr } from "$lib/utils/file-utils";
 
   interface Props {
+    open: boolean;
     preview: FilePreview | null;
     path: string;
     loading: boolean;
     onclose: () => void;
   }
 
-  let { preview, path, loading, onclose }: Props = $props();
+  let { open = $bindable(false), preview, path, loading, onclose }: Props = $props();
 
+  const uid = $props.id();
   let copied = $state(false);
   let copiedTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -69,15 +82,32 @@
     env: "bash",
   };
 
+  const name = $derived(preview?.name ?? fileNameFromPath(path, "File"));
   const ext = $derived((preview?.extension ?? "").replace(".", "").toLowerCase());
   const lang = $derived(EXT_MAP[ext] ?? "");
+  const facts = $derived(
+    preview
+      ? [
+          fileSizeStr(preview.size_bytes),
+          preview.line_count
+            ? `${preview.line_count} line${preview.line_count === 1 ? "" : "s"}`
+            : "",
+          lang,
+          preview.truncated ? "beginning only" : "",
+        ].filter(Boolean)
+      : [],
+  );
+  const lineNumbers = $derived(
+    preview?.content
+      ? Array.from({ length: preview.content.split("\n").length }, (_, index) => index + 1)
+      : [],
+  );
 
   /**
    * Attachment that (re-)highlights the code block whenever the content or
-   * language changes — the canonical replacement for a bind:this + $effect
-   * DOM dance, and it keeps the node out of component state. highlight.js is
-   * loaded on first use (shared with chat code blocks); until it arrives, and
-   * if it cannot be loaded, the plain text is shown.
+   * language changes. highlight.js is loaded on first use (shared with chat
+   * code blocks); until it arrives, and if it cannot be loaded, the plain
+   * text is shown.
    */
   function highlight(content: string, language: string) {
     return (node: HTMLElement) => {
@@ -110,7 +140,7 @@
     copied = true;
     notify("Copied to clipboard");
     clearTimeout(copiedTimer);
-    copiedTimer = setTimeout(() => (copied = false), 1500);
+    copiedTimer = setTimeout(() => (copied = false), 2 * duration["extra-long1"]);
   }
 
   onDestroy(() => clearTimeout(copiedTimer));
@@ -119,257 +149,149 @@
     showInExplorer(path).catch((error) => notify(`Couldn't show the file: ${errorText(error)}`));
   }
 
-  function getLines(content: string): number[] {
-    return Array.from({ length: content.split("\n").length }, (_, i) => i + 1);
+  function openWithDefaultApp() {
+    openFile(path).catch((error) => notify(`Couldn't open the file: ${errorText(error)}`));
   }
 </script>
 
-<!-- svelte-ignore a11y_click_events_have_key_events -->
-<!-- svelte-ignore a11y_no_static_element_interactions -->
-<div class="file-preview-overlay" data-modal-layer onclick={onclose}>
-  <!-- svelte-ignore a11y_click_events_have_key_events -->
-  <!-- svelte-ignore a11y_no_static_element_interactions -->
-  <div class="file-preview-modal" onclick={(e) => e.stopPropagation()}>
-    <div class="file-preview-header">
-      <div class="file-preview-title">
-        <span class="file-preview-name">{preview?.name ?? "..."}</span>
-        {#if preview}
-          <span class="file-preview-meta">
-            {fileSizeStr(preview.size_bytes)}
-            {#if preview.line_count}
-              &bull; {preview.line_count} lines{/if}
-            {#if lang}
-              &bull; {lang}{/if}
-            {#if preview.truncated}
-              &bull; Truncated{/if}
-          </span>
+<Overlay
+  bind:open
+  aria-labelledby="{uid}-name"
+  {onclose}
+  class="file-preview flex flex-col bg-surface-container-high text-on-surface rounded-extra-large shadow-level3"
+>
+  {#snippet children({ close })}
+    <header class="head">
+      <span class="head-icon"><Icon name={fileIcon(name)} /></span>
+      <div class="head-text">
+        <h2 id="{uid}-name" class="head-name type-title-medium">{name}</h2>
+        {#if facts.length > 0}
+          <p class="head-facts type-body-small">{facts.join(" · ")}</p>
         {/if}
       </div>
-      <div class="file-preview-actions">
-        <button class="overlay-btn" onclick={handleCopy} title="Copy all">
-          <Icon name={copied ? "check" : "content_copy"} size={18} />
-        </button>
-        <button class="overlay-btn" onclick={showInFolder} title="Show in folder">
-          <Icon name="folder_open" size={18} />
-        </button>
-        <button class="overlay-btn" onclick={onclose}>
-          <Icon name="close" size={20} />
-        </button>
-      </div>
-    </div>
-    <div class="file-preview-body">
+      {#if preview?.content}
+        <IconButton title={copied ? "Copied" : "Copy all"} onclick={handleCopy}>
+          <Icon name={copied ? "check" : "content_copy"} />
+        </IconButton>
+      {/if}
+      {#if !IS_MOBILE}
+        <IconButton title="Show in folder" onclick={showInFolder}>
+          <Icon name="folder_open" />
+        </IconButton>
+      {/if}
+      <IconButton title="Close (Esc)" aria-label="Close" onclick={close}>
+        <Icon name="close" />
+      </IconButton>
+    </header>
+
+    <div class="body">
       {#if loading}
-        <div class="file-preview-loading">Loading preview...</div>
+        <div class="state"><LoadingIndicator aria-label="Loading the preview" /></div>
       {:else if preview?.content}
-        <div class="code-container">
-          <div class="line-numbers" aria-hidden="true">
-            {#each getLines(preview.content) as num (num)}
-              <span>{num}</span>
-            {/each}
+        <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+        <div class="code" tabindex="0" role="region" aria-label="Content of {name}">
+          <div class="numbers" aria-hidden="true">
+            {#each lineNumbers as number (number)}<span>{number}</span>{/each}
           </div>
-          <pre class="code-block"><code {@attach highlight(preview.content, lang)}
-              >{preview.content}</code
-            ></pre>
+          <pre><code {@attach highlight(preview.content, lang)}>{preview.content}</code></pre>
         </div>
       {:else}
-        <div class="file-preview-loading">No preview available for this file type.</div>
+        <EmptyState icon="visibility_off" title="No preview for this file">
+          <p>LanDrop shows text and code. Open this one with the app your system uses for it.</p>
+          {#snippet actions()}
+            <Button variant="tonal" onclick={openWithDefaultApp}>
+              <Icon name="open_in_new" />
+              Open
+            </Button>
+          {/snippet}
+        </EmptyState>
       {/if}
     </div>
-  </div>
-</div>
+  {/snippet}
+</Overlay>
 
 <style>
-  .file-preview-overlay {
-    position: fixed;
-    inset: 0;
-    z-index: 100;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    background: rgba(0, 0, 0, 0.7);
-    animation: overlay-in var(--md-spring-fast-effects-dur) var(--md-spring-fast-effects) both;
-    cursor: pointer;
-  }
-  @keyframes overlay-in {
-    from {
-      opacity: 0;
-    }
-    to {
-      opacity: 1;
-    }
-  }
-  .file-preview-modal {
-    display: flex;
-    flex-direction: column;
-    width: 90%;
-    max-width: 700px;
-    max-height: 80%;
-    border-radius: 16px;
-    background: var(--md-sys-color-surface-container);
-    color: var(--md-sys-color-on-surface);
-    box-shadow: 0 8px 32px rgba(0, 0, 0, 0.5);
-    cursor: default;
+  /* The surface belongs to Overlay; only its size is set here. */
+  :global(.file-preview) {
+    inline-size: 100%;
+    max-inline-size: var(--app-content-max-width);
+    block-size: 100%;
     overflow: hidden;
-    animation: dialog-scale-in var(--md-spring-fast-spatial-dur) var(--md-spring-fast-spatial) both;
   }
-  @keyframes dialog-scale-in {
-    from {
-      transform: scale(0.95);
-      opacity: 0;
-    }
-    to {
-      transform: scale(1);
-      opacity: 1;
-    }
-  }
-  .file-preview-header {
-    display: flex;
-    align-items: flex-start;
-    justify-content: space-between;
-    padding: 14px 16px 12px;
-    border-bottom: 1px solid color-mix(in srgb, var(--md-sys-color-outline) 20%, transparent);
-    flex-shrink: 0;
-    background: var(--md-sys-color-surface-container-high);
-  }
-  .file-preview-title {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-    min-width: 0;
-    flex: 1;
-  }
-  .file-preview-name {
-    font-size: 14px;
-    font-weight: 600;
-    word-break: break-word;
-    color: var(--md-sys-color-on-surface);
-  }
-  .file-preview-meta {
-    font-size: 11px;
-    color: var(--md-sys-color-on-surface-variant);
-  }
-  .file-preview-actions {
+  .head {
     display: flex;
     align-items: center;
-    gap: 4px;
     flex-shrink: 0;
-    margin-left: 12px;
+    gap: var(--md-comp-app-bar-icon-button-space);
+    min-block-size: var(--md-comp-app-bar-small-container-height);
+    padding-inline: var(--md-sys-measurement-space200) var(--md-sys-measurement-space100);
   }
-  .overlay-btn {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    width: 30px;
-    height: 30px;
-    border: none;
-    border-radius: 6px;
-    background: color-mix(in srgb, var(--md-sys-color-on-surface) 8%, transparent);
-    color: var(--md-sys-color-on-surface-variant);
-    cursor: pointer;
-    flex-shrink: 0;
-    transition: background 0.15s;
+  .head-icon {
+    display: inline-flex;
+    color: var(--md-sys-color-primary);
   }
-  .overlay-btn:hover {
-    background: color-mix(in srgb, var(--md-sys-color-on-surface) 15%, transparent);
-    color: var(--md-sys-color-on-surface);
-  }
-  .file-preview-body {
+  .head-text {
     flex: 1;
-    min-height: 0;
-    overflow: auto;
-    scrollbar-width: thin;
-    scrollbar-color: color-mix(in srgb, var(--md-sys-color-on-surface) 15%, transparent) transparent;
+    min-inline-size: 0;
+    padding-inline: var(--md-sys-measurement-space150);
   }
-  .code-container {
-    display: flex;
-    min-height: 100%;
-  }
-  .line-numbers {
-    display: flex;
-    flex-direction: column;
-    padding: 16px 0;
-    text-align: right;
-    user-select: none;
-    flex-shrink: 0;
-    background: var(--md-sys-color-surface-container-high);
-    border-right: 1px solid color-mix(in srgb, var(--md-sys-color-outline) 15%, transparent);
-  }
-  .line-numbers span {
-    display: block;
-    padding: 0 12px 0 16px;
-    font-family: var(--font-mono);
-    font-size: 12px;
-    line-height: 1.6;
-    color: var(--md-sys-color-outline);
-    min-width: 32px;
-  }
-  .code-block {
+  .head-text h2,
+  .head-text p {
     margin: 0;
-    padding: 16px;
-    font-family: var(--font-mono);
-    font-size: 12px;
-    line-height: 1.6;
-    white-space: pre-wrap;
-    word-break: break-word;
-    flex: 1;
-    user-select: text;
-    cursor: text;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
-  .file-preview-loading {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    padding: 40px 20px;
-    font-size: 13px;
+  .head-facts {
     color: var(--md-sys-color-on-surface-variant);
+    font-variant-numeric: tabular-nums;
   }
 
-  /* Syntax highlighting — M3 themed */
-  :global(.hljs) {
-    background: transparent;
-    color: var(--md-sys-color-on-surface);
+  .body {
+    flex: 1;
+    display: flex;
+    min-block-size: 0;
+    margin: 0 var(--md-sys-measurement-space100) var(--md-sys-measurement-space100);
+    border-radius: var(--md-sys-shape-corner-large);
+    background-color: var(--md-sys-color-surface-container-lowest);
+    overflow: hidden;
   }
-  :global(.hljs-keyword),
-  :global(.hljs-selector-tag),
-  :global(.hljs-built_in),
-  :global(.hljs-type) {
-    color: var(--md-sys-color-primary);
+  .state {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
   }
-  :global(.hljs-string),
-  :global(.hljs-attr),
-  :global(.hljs-attribute) {
-    color: var(--md-sys-color-tertiary);
+  .code {
+    flex: 1;
+    display: flex;
+    align-items: flex-start;
+    min-inline-size: 0;
+    overflow: auto;
+    font: var(--md-sys-typescale-body-medium);
+    font-family: var(--app-font-mono);
   }
-  :global(.hljs-tag),
-  :global(.hljs-name),
-  :global(.hljs-title),
-  :global(.hljs-title.function_) {
-    color: var(--md-sys-color-secondary);
-  }
-  :global(.hljs-number),
-  :global(.hljs-literal),
-  :global(.hljs-symbol),
-  :global(.hljs-bullet) {
-    color: var(--md-sys-color-primary);
-    opacity: 0.8;
-  }
-  :global(.hljs-comment),
-  :global(.hljs-quote),
-  :global(.hljs-meta) {
-    color: var(--md-sys-color-outline);
-    font-style: italic;
-  }
-  :global(.hljs-punctuation),
-  :global(.hljs-operator) {
+  .numbers {
+    position: sticky;
+    inset-inline-start: 0;
+    display: flex;
+    flex-direction: column;
+    flex-shrink: 0;
+    padding: var(--md-sys-measurement-space200) var(--md-sys-measurement-space150);
+    background-color: var(--md-sys-color-surface-container-lowest);
     color: var(--md-sys-color-on-surface-variant);
+    font-variant-numeric: tabular-nums;
+    text-align: end;
+    user-select: none;
   }
-  :global(.hljs-variable),
-  :global(.hljs-template-variable),
-  :global(.hljs-params) {
-    color: var(--md-sys-color-on-surface);
-  }
-  :global(.hljs-regexp),
-  :global(.hljs-link) {
-    color: var(--md-sys-color-error);
+  pre {
+    flex: 1;
+    margin: 0;
+    padding: var(--md-sys-measurement-space200) var(--md-sys-measurement-space200)
+      var(--md-sys-measurement-space200) 0;
+    font: inherit;
+    white-space: pre;
+    user-select: text;
+    cursor: text;
   }
 </style>

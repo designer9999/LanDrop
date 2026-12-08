@@ -10,6 +10,11 @@
   active indicator travels along the track, growing and shrinking.
 
   With reduced motion the indeterminate indicator fills the track and pulses.
+
+  On a coloured container (a chat bubble, a banner) the two roles may not
+  read. Set `--progress-indicator-color` (the active indicator and the stop)
+  and `--progress-indicator-track-color` there, usually to the container's
+  content colour and a faint share of it.
 -->
 <script lang="ts">
   interface Props {
@@ -78,6 +83,8 @@
   .progress {
     --_height: var(--md-comp-progress-indicator-linear-height);
     --_gap: var(--md-comp-progress-indicator-linear-track-active-indicator-space);
+    --_active: var(--progress-indicator-color, var(--md-sys-color-primary));
+    --_track: var(--progress-indicator-track-color, var(--md-sys-color-secondary-container));
     position: relative;
     display: flex;
     align-items: center;
@@ -92,7 +99,7 @@
     inline-size: max(var(--_height), calc(100% * var(--_fraction)));
     block-size: var(--md-comp-progress-indicator-linear-active-indicator-thickness);
     border-radius: var(--md-sys-shape-corner-full);
-    background-color: var(--md-sys-color-primary);
+    background-color: var(--_active);
     transition: inline-size var(--app-motion-spring-default-effects);
   }
   .progress-track {
@@ -101,7 +108,7 @@
     min-inline-size: 0;
     block-size: var(--md-comp-progress-indicator-linear-track-thickness);
     border-radius: var(--md-sys-shape-corner-full);
-    background-color: var(--md-sys-color-secondary-container);
+    background-color: var(--_track);
   }
   .progress-stop {
     position: absolute;
@@ -109,7 +116,7 @@
     inset-inline-end: var(--md-comp-progress-indicator-linear-stop-indicator-trailing-space);
     inline-size: var(--md-comp-progress-indicator-linear-stop-indicator-size);
     border-radius: var(--md-sys-shape-corner-full);
-    background-color: var(--md-sys-color-primary);
+    background-color: var(--_active);
   }
   /* Nothing done yet: the track alone. Everything done: the indicator alone. */
   .progress-empty .progress-active,

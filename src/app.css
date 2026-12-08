@@ -11,7 +11,7 @@
  *   2. Tailwind theme
  *   3. Utilities: motion, type, state, layers
  *   4. Document, focus, selection, scrollbars, icons
- *   5. DEPRECATED aliases (deleted when the feature components are migrated)
+ *   5. App patterns: entering, tints for coloured containers, code colours
  */
 
 @import "tailwindcss" source("./");
@@ -82,6 +82,15 @@
   --color-on-success: var(--app-color-on-success);
   --color-success-container: var(--app-color-success-container);
   --color-on-success-container: var(--app-color-on-success-container);
+  --color-avatar1: var(--app-color-avatar1);
+  --color-avatar2: var(--app-color-avatar2);
+  --color-avatar3: var(--app-color-avatar3);
+  --color-avatar4: var(--app-color-avatar4);
+  --color-avatar5: var(--app-color-avatar5);
+  --color-avatar6: var(--app-color-avatar6);
+  --color-avatar7: var(--app-color-avatar7);
+  --color-avatar8: var(--app-color-avatar8);
+  --color-on-avatar: var(--app-color-on-avatar);
 
   /* Corner radius scale: md.sys.shape.corner.* (rounded-medium, rounded-extra-large, …) */
   --radius-*: initial;
@@ -478,126 +487,96 @@ body {
   }
 }
 
-/* ══ 5. DEPRECATED ═══════════════════════════════════════════════════════
-   Names the feature components and App.svelte still use. Each is an alias of
-   a token above. The feature migration replaces every use and deletes this
-   whole section; nothing in src/lib/ui or src/lib/design may use it. */
+/* ── 5. App patterns ───────────────────────────────────────────────────── */
 
-/* Tailwind classes: rounded, rounded-xs/sm/md/lg/xl, text-xs/sm/base/2xl,
-   font-normal, leading-relaxed. */
-@theme inline {
-  --radius: var(--md-sys-shape-corner-extra-small);
-  --radius-xs: var(--md-sys-shape-corner-extra-small);
-  --radius-sm: var(--md-sys-shape-corner-small);
-  --radius-md: var(--md-sys-shape-corner-medium);
-  --radius-lg: var(--md-sys-shape-corner-large);
-  --radius-xl: var(--md-sys-shape-corner-extra-large);
-  --text-xs: var(--md-sys-typescale-body-small-size);
-  --text-xs--line-height: var(--md-sys-typescale-body-small-line-height);
-  --text-sm: var(--md-sys-typescale-body-medium-size);
-  --text-sm--line-height: var(--md-sys-typescale-body-medium-line-height);
-  --text-base: var(--md-sys-typescale-body-large-size);
-  --text-base--line-height: var(--md-sys-typescale-body-large-line-height);
-  --text-2xl: var(--md-sys-typescale-headline-small-size);
-  --text-2xl--line-height: var(--md-sys-typescale-headline-small-line-height);
-  --font-weight-normal: var(--md-ref-typeface-weight-regular);
-  --leading-relaxed: calc(26 / 16);
+/* Something small appearing in place (a banner, a tile, a floating button):
+   it rises a little and fades in. With reduced motion the distance is zero,
+   so only the fade is left. */
+@utility enter-rise {
+  animation:
+    app-enter-rise var(--app-motion-spring-fast-spatial) both,
+    app-enter-fade var(--app-motion-spring-fast-effects) both;
 }
-
-/* Custom properties read with var(). */
-:root {
-  --md-spring-fast-spatial: var(--md-sys-motion-spring-fast-spatial);
-  --md-spring-fast-spatial-dur: var(--md-sys-motion-spring-fast-spatial-duration);
-  --md-spring-default-spatial: var(--md-sys-motion-spring-default-spatial);
-  --md-spring-default-spatial-dur: var(--md-sys-motion-spring-default-spatial-duration);
-  --md-spring-slow-spatial: var(--md-sys-motion-spring-slow-spatial);
-  --md-spring-slow-spatial-dur: var(--md-sys-motion-spring-slow-spatial-duration);
-  --md-spring-fast-effects: var(--md-sys-motion-spring-fast-effects);
-  --md-spring-fast-effects-dur: var(--md-sys-motion-spring-fast-effects-duration);
-  --md-spring-default-effects: var(--md-sys-motion-spring-default-effects);
-  --md-spring-default-effects-dur: var(--md-sys-motion-spring-default-effects-duration);
-  --md-spring-slow-effects: var(--md-sys-motion-spring-slow-effects);
-  --md-spring-slow-effects-dur: var(--md-sys-motion-spring-slow-effects-duration);
-
-  --md-easing-emphasized: var(--md-sys-motion-easing-emphasized);
-  --md-easing-emphasized-decel: var(--md-sys-motion-easing-emphasized-decelerate);
-  --md-easing-emphasized-accel: var(--md-sys-motion-easing-emphasized-accelerate);
-
-  --md-dur-short3: var(--md-sys-motion-duration-short3);
-  --md-dur-short4: var(--md-sys-motion-duration-short4);
-  --md-dur-medium1: var(--md-sys-motion-duration-medium1);
-  --md-dur-medium2: var(--md-sys-motion-duration-medium2);
-
-  --md-state-hover: var(--md-sys-state-hover-state-layer-opacity);
-  --md-state-focus: var(--md-sys-state-focus-state-layer-opacity);
-  --md-state-press: var(--md-sys-state-pressed-state-layer-opacity);
-  --md-state-drag: var(--md-sys-state-dragged-state-layer-opacity);
-  --md-state-disabled-container: var(--md-comp-outlined-text-field-disabled-outline-opacity);
-  --md-state-disabled-content: var(--md-sys-state-disabled-state-layer-opacity);
-
-  --radius-none: var(--md-sys-shape-corner-none);
-  --radius-xs: var(--md-sys-shape-corner-extra-small);
-  --radius-sm: var(--md-sys-shape-corner-small);
-  --radius-md: var(--md-sys-shape-corner-medium);
-  --radius-lg: var(--md-sys-shape-corner-large);
-  --radius-xl: var(--md-sys-shape-corner-extra-large);
-  --radius-full: var(--md-sys-shape-corner-full);
-
-  --shadow-level0: var(--app-shadow-level0);
-  --shadow-level1: var(--app-shadow-level1);
-  --shadow-level2: var(--app-shadow-level2);
-  --shadow-level3: var(--app-shadow-level3);
-
-  --font-plain: var(--md-ref-typeface-plain);
-  --font-brand: var(--md-ref-typeface-brand);
-  --font-mono: var(--app-font-mono);
-
-  --color-primary: var(--md-sys-color-primary);
-  --color-on-primary: var(--md-sys-color-on-primary);
-  --color-primary-container: var(--md-sys-color-primary-container);
-  --color-on-primary-container: var(--md-sys-color-on-primary-container);
-  --color-secondary: var(--md-sys-color-secondary);
-  --color-on-secondary: var(--md-sys-color-on-secondary);
-  --color-secondary-container: var(--md-sys-color-secondary-container);
-  --color-on-secondary-container: var(--md-sys-color-on-secondary-container);
-  --color-tertiary: var(--md-sys-color-tertiary);
-  --color-on-tertiary: var(--md-sys-color-on-tertiary);
-  --color-tertiary-container: var(--md-sys-color-tertiary-container);
-  --color-on-tertiary-container: var(--md-sys-color-on-tertiary-container);
-  --color-error: var(--md-sys-color-error);
-  --color-on-error: var(--md-sys-color-on-error);
-  --color-error-container: var(--md-sys-color-error-container);
-  --color-on-error-container: var(--md-sys-color-on-error-container);
-  --color-surface: var(--md-sys-color-surface);
-  --color-on-surface: var(--md-sys-color-on-surface);
-  --color-on-surface-variant: var(--md-sys-color-on-surface-variant);
-  --color-surface-dim: var(--md-sys-color-surface-dim);
-  --color-surface-bright: var(--md-sys-color-surface-bright);
-  --color-surface-container-lowest: var(--md-sys-color-surface-container-lowest);
-  --color-surface-container-low: var(--md-sys-color-surface-container-low);
-  --color-surface-container: var(--md-sys-color-surface-container);
-  --color-surface-container-high: var(--md-sys-color-surface-container-high);
-  --color-surface-container-highest: var(--md-sys-color-surface-container-highest);
-  --color-outline: var(--md-sys-color-outline);
-  --color-outline-variant: var(--md-sys-color-outline-variant);
-  --color-inverse-surface: var(--md-sys-color-inverse-surface);
-  --color-inverse-on-surface: var(--md-sys-color-inverse-on-surface);
-  --color-inverse-primary: var(--md-sys-color-inverse-primary);
-  --color-shadow: var(--md-sys-color-shadow);
-  --color-scrim: var(--md-sys-color-scrim);
+@utility enter-fade {
+  animation: app-enter-fade var(--app-motion-spring-default-effects) both;
 }
-
-/* Until they are migrated, feature components animate with their own
-   keyframes, which slide and scale. With reduced motion on, everything inside
-   the app root is therefore still cut short, as before. Layers that are moved
-   to <body> (dialogs, menus, snackbars, tooltips) are outside this rule and
-   fade as the tokens above describe. */
-@media (prefers-reduced-motion: reduce) {
-  :root:not([data-design-preview]) #app *,
-  :root:not([data-design-preview]) #app *::before,
-  :root:not([data-design-preview]) #app *::after {
-    animation-duration: var(--app-duration-instant) !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: var(--app-duration-instant) !important;
+@keyframes app-enter-rise {
+  from {
+    translate: 0 var(--app-distance-enter-small);
   }
+}
+@keyframes app-enter-fade {
+  from {
+    opacity: 0;
+  }
+}
+
+/* A block set into a coloured container (a quote, a file row or inline code
+   in a chat bubble): a faint share of the container's own content colour, so
+   it reads on any container. */
+@utility inset-tint {
+  background-color: color-mix(
+    in srgb,
+    currentColor calc(var(--app-inset-tint-opacity) * 100%),
+    transparent
+  );
+}
+
+/* Text or an icon drawn over a picture: a veil of the inverse surface with
+   the inverse content colour on it, the pair snackbars and tooltips use. */
+@utility media-veil {
+  background-color: color-mix(
+    in srgb,
+    var(--md-sys-color-inverse-surface) calc(var(--app-media-veil-opacity) * 100%),
+    transparent
+  );
+  color: var(--md-sys-color-inverse-on-surface);
+}
+
+/* Code highlighted by highlight.js, in a chat bubble or the file preview. */
+.hljs {
+  background: transparent;
+  color: var(--md-sys-color-on-surface);
+}
+.hljs-keyword,
+.hljs-selector-tag,
+.hljs-built_in,
+.hljs-type {
+  color: var(--md-sys-color-primary);
+}
+.hljs-string,
+.hljs-attr,
+.hljs-attribute,
+.hljs-template-tag,
+.hljs-regexp {
+  color: var(--md-sys-color-tertiary);
+}
+.hljs-number,
+.hljs-literal,
+.hljs-symbol,
+.hljs-bullet,
+.hljs-tag,
+.hljs-name {
+  color: var(--md-sys-color-secondary);
+}
+.hljs-comment,
+.hljs-quote,
+.hljs-meta {
+  color: var(--md-sys-color-on-surface-variant);
+  font-style: italic;
+}
+.hljs-title,
+.hljs-function {
+  font-weight: var(--md-ref-typeface-weight-semibold);
+}
+.hljs-punctuation,
+.hljs-operator {
+  color: var(--md-sys-color-on-surface-variant);
+}
+.hljs-link {
+  color: var(--md-sys-color-primary);
+  text-decoration: underline;
+}
+.hljs-deletion {
+  color: var(--md-sys-color-error);
 }

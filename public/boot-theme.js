@@ -10,7 +10,7 @@
 (function () {
   // md.sys.color.surface of the default theme; boot-theme.test.ts keeps these
   // equal to the token table.
-  var DEFAULT_SURFACE = { dark: "#120b1a", light: "#fff7ff" };
+  var DEFAULT_SURFACE = { dark: "#0f0d12", light: "#fdf7fe" };
   try {
     var cfg = JSON.parse(localStorage.getItem("landrop-theme") || "{}");
     var boot = JSON.parse(localStorage.getItem("landrop-theme-boot") || "{}");

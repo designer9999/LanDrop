@@ -20,8 +20,9 @@ import {
   TonalPalette,
   type DynamicScheme,
 } from "@material/material-color-utilities";
-import { successColor } from "../design/tokens";
+import { avatarColor, successColor } from "../design/tokens";
 import {
+  AVATAR_COLOR_ROLES,
   M3_COLOR_ROLES,
   type AppColorTokens,
   type M3ColorTokens,
@@ -103,14 +104,47 @@ export const PRESET_COLORS = [
   "#FACC15",
 ];
 
-/** The theme a first launch starts with. */
+/**
+ * The theme a first launch starts with. Tonal Spot is Material's default
+ * dynamic-colour style: secondary and tertiary stay close to the seed's hue,
+ * so selection and tonal controls read as part of one palette. Expressive
+ * shifts them far from the seed (green inside a purple app).
+ */
 export const DEFAULT_THEME = {
   seedColor: "#6750A4",
-  variant: "expressive",
+  variant: "tonalSpot",
   isDark: true,
 } as const satisfies { seedColor: string; variant: SchemeVariant; isDark: boolean };
 
-function successTokens(sourceColorArgb: number, isDark: boolean): AppColorTokens {
+type SuccessTokens = Pick<
+  AppColorTokens,
+  "success" | "onSuccess" | "successContainer" | "onSuccessContainer"
+>;
+type AvatarTokens = Omit<AppColorTokens, keyof SuccessTokens>;
+
+/** How many colours a device's avatar can have. */
+export const AVATAR_COLOR_COUNT = AVATAR_COLOR_ROLES.length;
+
+/**
+ * The avatar colours: each identity hue moved a little toward the scheme's
+ * source colour, at one tone in both schemes, with the palette's lightest
+ * tone for the initial or icon on it.
+ */
+function avatarTokens(sourceColorArgb: number): AvatarTokens {
+  const { sources, tones } = avatarColor;
+  const palettes = sources.map((hex) =>
+    TonalPalette.fromInt(Blend.harmonize(argbFromHex(hex), sourceColorArgb)),
+  );
+  const colors = Object.fromEntries(
+    AVATAR_COLOR_ROLES.map((role, index) => [
+      role,
+      hexFromArgb(palettes[index].tone(tones.avatar)),
+    ]),
+  ) as Omit<AvatarTokens, "onAvatar">;
+  return { ...colors, onAvatar: hexFromArgb(palettes[0].tone(tones.onAvatar)) };
+}
+
+function successTokens(sourceColorArgb: number, isDark: boolean): SuccessTokens {
   // Harmonizing moves the green's hue a little toward the scheme's source
   // colour, so it sits with the scheme without reading as another colour.
   const harmonized = Blend.harmonize(argbFromHex(successColor.source), sourceColorArgb);
@@ -138,5 +172,5 @@ export function generateColorTokens(
   const roles = Object.fromEntries(
     M3_COLOR_ROLES.map((role) => [role, hexFromArgb(scheme[role])]),
   ) as M3ColorTokens;
-  return { ...roles, ...successTokens(seedArgb, isDark) };
+  return { ...roles, ...successTokens(seedArgb, isDark), ...avatarTokens(seedArgb) };
 }

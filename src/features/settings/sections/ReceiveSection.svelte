@@ -1,31 +1,47 @@
 <!--
-  Where received files are saved by default. The backend owns the folder; this
-  shows the copy last read or set, and writes every change through at once.
+  Where received files go: the default folder and, optionally, a folder per
+  day inside it. The backend owns both; this shows the copy last read or set,
+  and writes every change through at once.
 -->
 <script lang="ts">
   import Button from "$lib/ui/Button.svelte";
   import Icon from "$lib/ui/Icon.svelte";
+  import IconButton from "$lib/ui/IconButton.svelte";
+  import ListItem from "$lib/ui/ListItem.svelte";
+  import Switch from "$lib/ui/Switch.svelte";
   import SettingsSection from "../SettingsSection.svelte";
   import { pickSaveFolder } from "$lib/platform/files";
-  import { setDefaultOutFolder } from "$lib/platform/settings";
+  import { setDefaultOutFolder, setReceiveSortByDate } from "$lib/platform/settings";
   import { getAppState } from "$lib/state/app-state.svelte";
   import { notify } from "$lib/state/snackbar.svelte";
   import { errorText } from "$lib/utils/errors";
+  import { joinReceivePath } from "$lib/utils/file-utils";
 
-  const app = getAppState();
-  let open = $state(false);
+  const { settings } = getAppState();
+
+  const folder = $derived(settings.receiveOptions.outFolder);
+  const byDate = $derived(settings.receiveOptions.sortByDate ?? false);
+  /** Today's folder name, as the backend writes it: day.month.year. */
+  const today = new Date().toLocaleDateString("de-DE", {
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+  });
+  const example = $derived(
+    folder ? (byDate ? joinReceivePath(folder, today) : folder) : byDate ? today : "",
+  );
 
   function clearFolder() {
-    app.settings.updateReceiveOption("outFolder", undefined);
+    settings.updateReceiveOption("outFolder", undefined);
     setDefaultOutFolder("").catch(() => {});
   }
 
   async function chooseFolder() {
     try {
-      const folder = await pickSaveFolder();
-      if (folder) {
-        app.settings.updateReceiveOption("outFolder", folder);
-        await setDefaultOutFolder(folder);
+      const picked = await pickSaveFolder();
+      if (picked) {
+        settings.updateReceiveOption("outFolder", picked);
+        await setDefaultOutFolder(picked);
       } else {
         notify(
           "Folder picker dialog was cancelled or unavailable. On Linux Wayland, install xdg-desktop-portal-gtk or xdg-desktop-portal-hyprland.",
@@ -37,40 +53,57 @@
   }
 </script>
 
-<SettingsSection
-  icon="download"
-  title="Receive settings"
-  collapsible
-  bind:open
-  bodyStyle="--tf-bg: var(--color-surface);"
->
-  <div>
-    <p class="text-xs font-medium text-on-surface-variant mb-2">Default save folder</p>
-    {#if app.settings.receiveOptions.outFolder}
-      <div
-        class="flex items-center gap-2 h-10 px-3 bg-surface-container-lowest border border-outline-variant rounded-xs"
-      >
-        <span class="text-tertiary"><Icon name="folder" size={16} /></span>
-        <span class="flex-1 text-xs text-on-surface font-mono truncate">
-          {app.settings.receiveOptions.outFolder}
-        </span>
-        <button
-          class="w-7 h-7 inline-flex items-center justify-center rounded-full
-               text-on-surface-variant hover:text-error cursor-pointer bg-transparent border-none"
-          onclick={clearFolder}
-        >
-          <Icon name="close" size={16} />
-        </button>
-      </div>
-    {:else}
-      <Button variant="elevated" full onclick={chooseFolder}>
-        <Icon name="create_new_folder" size={18} />
-        Set save folder
-      </Button>
-    {/if}
-  </div>
-
-  <div class="text-xs text-on-surface-variant mt-1">
-    Files with the same name are automatically renamed
-  </div>
+<SettingsSection title="Receiving">
+  <ListItem supportingText={folder ?? "Your Downloads folder"}>
+    {#snippet leading()}<Icon name="folder" />{/snippet}
+    Save folder
+    {#snippet trailing()}
+      <span class="folder-actions">
+        <Button variant="tonal" onclick={chooseFolder}>{folder ? "Change" : "Choose"}</Button>
+        {#if folder}
+          <IconButton
+            title="Back to the default folder"
+            aria-label="Clear the save folder"
+            onclick={clearFolder}
+          >
+            <Icon name="close" />
+          </IconButton>
+        {/if}
+      </span>
+    {/snippet}
+  </ListItem>
+  <ListItem supportingText="A new folder for each day, named like {today}">
+    {#snippet leading()}<Icon name="calendar_month" />{/snippet}
+    Sort into date folders
+    {#snippet trailing()}
+      <Switch
+        aria-label="Sort received files into a folder for each day"
+        checked={byDate}
+        onchange={(enabled) => {
+          settings.updateReceiveOption("sortByDate", enabled);
+          setReceiveSortByDate(enabled).catch(() => {});
+        }}
+      />
+    {/snippet}
+  </ListItem>
+  {#snippet note()}
+    <p>
+      {#if example}Files received today go to <span class="path">{example}</span>.{/if}
+      A file whose name is already taken is renamed, never overwritten. A device can have a folder of
+      its own in its device settings.
+    </p>
+  {/snippet}
 </SettingsSection>
+
+<style>
+  .folder-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--md-sys-measurement-space50);
+  }
+  .path {
+    color: var(--md-sys-color-on-surface);
+    font-family: var(--app-font-mono);
+    overflow-wrap: anywhere;
+  }
+</style>

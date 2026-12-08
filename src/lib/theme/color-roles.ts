@@ -63,15 +63,37 @@ export type M3ColorRole = (typeof M3_COLOR_ROLES)[number];
 export type M3ColorTokens = Record<M3ColorRole, string>;
 
 /**
- * The app's static colour group: a "success" green, harmonized with the
- * scheme. Material does not define it, so its properties are `--app-color-*`.
+ * The app's static colours, harmonized with the scheme: a "success" green
+ * group, and the eight colours a device's avatar can have with the one
+ * colour for what is drawn on them. Material does not define these, so their
+ * properties are `--app-color-*`.
  */
 export const APP_COLOR_ROLES = [
   "success",
   "onSuccess",
   "successContainer",
   "onSuccessContainer",
+  "avatar1",
+  "avatar2",
+  "avatar3",
+  "avatar4",
+  "avatar5",
+  "avatar6",
+  "avatar7",
+  "avatar8",
+  "onAvatar",
 ] as const;
+/** The avatar colour roles, in the order of the identity hues. */
+export const AVATAR_COLOR_ROLES = [
+  "avatar1",
+  "avatar2",
+  "avatar3",
+  "avatar4",
+  "avatar5",
+  "avatar6",
+  "avatar7",
+  "avatar8",
+] as const satisfies readonly (typeof APP_COLOR_ROLES)[number][];
 export type AppColorRole = (typeof APP_COLOR_ROLES)[number];
 export type AppColorTokens = Record<AppColorRole, string>;
 

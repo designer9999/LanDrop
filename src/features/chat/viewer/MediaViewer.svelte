@@ -1,10 +1,18 @@
 <!--
-  Full-screen media viewer. Full-resolution images and streamed video from the
+  Full-window media viewer. Full-resolution images and streamed video from the
   asset protocol; ← → (or swipe) moves through the conversation's media;
   wheel / double-click zooms, drag pans; Esc closes.
+
+  A full-window Overlay: the layer, the focus trap, Escape and the fade are
+  its. The viewer is always dark, whatever the app's theme, because pictures
+  are best seen against black: it carries the theme's dark scheme as its own,
+  so everything in it uses the ordinary colour roles.
 -->
 <script lang="ts">
   import Icon from "$lib/ui/Icon.svelte";
+  import IconButton from "$lib/ui/IconButton.svelte";
+  import LoadingIndicator from "$lib/ui/LoadingIndicator.svelte";
+  import Overlay from "$lib/ui/Overlay.svelte";
   import { downloadFile } from "$lib/platform/android";
   import { copyImageToClipboard } from "$lib/platform/clipboard";
   import { openFile, showInExplorer } from "$lib/platform/files";
@@ -12,6 +20,8 @@
   import { IS_MOBILE } from "$lib/platform/platform";
   import type { MessageAttachment } from "$lib/state/model";
   import { notify } from "$lib/state/snackbar.svelte";
+  import { schemeStyle } from "$lib/theme/apply-theme";
+  import { getThemeState } from "$lib/theme/theme-store.svelte";
   import { errorText } from "$lib/utils/errors";
   import {
     KEY_STEP,
@@ -25,21 +35,38 @@
   } from "./zoom-pan";
 
   interface Props {
+    open: boolean;
     items: MessageAttachment[];
     index: number;
     onclose: () => void;
   }
 
-  let { items, index = $bindable(0), onclose }: Props = $props();
+  let { open = $bindable(false), items, index = $bindable(0), onclose }: Props = $props();
 
+  const theme = getThemeState();
   const item = $derived(items[index]);
+  const isImage = $derived(item?.type === "image");
   let src = $state<string | null>(null);
   let failed = $state(false);
   let view = $state.raw<ZoomPan>(NO_ZOOM);
   /** Where the pointer and the image were when a drag began; null while not dragging. */
   let drag: { x: number; y: number; from: { x: number; y: number } } | null = null;
-  let touchStartX = 0;
-  let root: HTMLDivElement | undefined = $state();
+  /** A horizontal swipe on a touch screen steps to the next or previous item. */
+  function swipe(element: HTMLElement) {
+    let startX = 0;
+    const start = (event: TouchEvent) => (startX = event.touches[0].clientX);
+    const end = (event: TouchEvent) => {
+      if (canPan(view)) return;
+      const dx = event.changedTouches[0].clientX - startX;
+      if (Math.abs(dx) > 60) go(dx < 0 ? 1 : -1);
+    };
+    element.addEventListener("touchstart", start, { passive: true });
+    element.addEventListener("touchend", end);
+    return () => {
+      element.removeEventListener("touchstart", start);
+      element.removeEventListener("touchend", end);
+    };
+  }
 
   $effect(() => {
     const current = item;
@@ -66,10 +93,6 @@
     };
   });
 
-  $effect(() => {
-    root?.focus();
-  });
-
   function mediaKind(attachment: MessageAttachment): "image" | "video" {
     return attachment.type === "video" ? "video" : "image";
   }
@@ -80,18 +103,17 @@
   }
 
   function handleKeydown(event: KeyboardEvent) {
-    if (event.key === "Escape") {
-      event.preventDefault();
-      onclose();
-    } else if (event.key === "ArrowRight") {
+    // A focused video keeps its own keys: the arrows seek, space plays.
+    if (event.target instanceof HTMLVideoElement) return;
+    if (event.key === "ArrowRight") {
       event.preventDefault();
       go(1);
     } else if (event.key === "ArrowLeft") {
       event.preventDefault();
       go(-1);
-    } else if ((event.key === "+" || event.key === "=") && item?.type === "image") {
+    } else if ((event.key === "+" || event.key === "=") && isImage) {
       view = zoomBy(view, KEY_STEP);
-    } else if (event.key === "-" && item?.type === "image") {
+    } else if (event.key === "-" && isImage) {
       view = zoomBy(view, 1 / KEY_STEP);
     } else if (event.key === "0") {
       view = NO_ZOOM;
@@ -99,13 +121,13 @@
   }
 
   function handleWheel(event: WheelEvent) {
-    if (item?.type !== "image") return;
+    if (!isImage) return;
     event.preventDefault();
     view = zoomBy(view, event.deltaY < 0 ? WHEEL_STEP : 1 / WHEEL_STEP);
   }
 
   function handleDoubleClick() {
-    if (item?.type !== "image") return;
+    if (!isImage) return;
     view = toggleZoom(view);
   }
 
@@ -149,233 +171,180 @@
   }
 </script>
 
-<div
-  bind:this={root}
-  class="viewer"
-  role="dialog"
-  aria-modal="true"
-  data-modal-layer
-  aria-label={item?.name ?? "Media"}
-  tabindex="-1"
+<Overlay
+  bind:open
+  placement="fullscreen"
+  scrim={false}
+  aria-label={item ? `${item.name}, ${index + 1} of ${items.length}` : "Media"}
+  {onclose}
   onkeydown={handleKeydown}
-  ontouchstart={(event) => (touchStartX = event.touches[0].clientX)}
-  ontouchend={(event) => {
-    if (canPan(view)) return;
-    const dx = event.changedTouches[0].clientX - touchStartX;
-    if (Math.abs(dx) > 60) go(dx < 0 ? 1 : -1);
-  }}
 >
-  <header class="bar">
-    <button class="tool" onclick={onclose} aria-label="Close" title="Close (Esc)">
-      <Icon name="arrow_back" size={22} />
-    </button>
-    <div class="title">
-      <span class="name">{item?.name}</span>
-      {#if items.length > 1}<span class="count">{index + 1} of {items.length}</span>{/if}
-    </div>
-    {#if item?.type === "image" && !IS_MOBILE}
-      <button class="tool" onclick={copyImage} aria-label="Copy image" title="Copy image">
-        <Icon name="content_copy" size={20} />
-      </button>
-    {/if}
-    {#if IS_MOBILE}
-      <button class="tool" onclick={save} aria-label="Save" title="Save">
-        <Icon name="download" size={20} />
-      </button>
-    {:else}
-      <button
-        class="tool"
-        onclick={showInFolder}
-        aria-label="Show in folder"
-        title="Show in folder"
-      >
-        <Icon name="folder_open" size={20} />
-      </button>
-      <button
-        class="tool"
-        onclick={openWithDefaultApp}
-        aria-label="Open with default app"
-        title="Open with default app"
-      >
-        <Icon name="open_in_new" size={20} />
-      </button>
-    {/if}
-  </header>
+  {#snippet children({ close })}
+    <div class="viewer" style={schemeStyle(theme.darkTokens, true)} {@attach swipe}>
+      <header class="bar">
+        <IconButton title="Close (Esc)" aria-label="Close" onclick={close}>
+          <Icon name="arrow_back" />
+        </IconButton>
+        <div class="title">
+          <span class="title-name type-title-medium">{item?.name}</span>
+          {#if items.length > 1}
+            <span class="title-count type-body-small">{index + 1} of {items.length}</span>
+          {/if}
+        </div>
+        {#if isImage && !IS_MOBILE}
+          <IconButton title="Copy image" onclick={copyImage}>
+            <Icon name="content_copy" />
+          </IconButton>
+        {/if}
+        {#if IS_MOBILE}
+          <IconButton title="Save" onclick={save}>
+            <Icon name="download" />
+          </IconButton>
+        {:else}
+          <IconButton title="Show in folder" onclick={showInFolder}>
+            <Icon name="folder_open" />
+          </IconButton>
+          <IconButton title="Open with default app" onclick={openWithDefaultApp}>
+            <Icon name="open_in_new" />
+          </IconButton>
+        {/if}
+      </header>
 
-  <!-- svelte-ignore a11y_click_events_have_key_events -->
-  <!-- svelte-ignore a11y_no_static_element_interactions -->
-  <div
-    class="stage"
-    onclick={(event) => {
-      if (event.target === event.currentTarget && !canPan(view)) onclose();
-    }}
-    onwheel={handleWheel}
-  >
-    {#if failed}
-      <div class="missing">
-        <Icon name="hide_image" size={40} />
-        <span>This file is no longer available. It may have been moved or deleted.</span>
+      <!-- svelte-ignore a11y_click_events_have_key_events -->
+      <!-- svelte-ignore a11y_no_static_element_interactions -->
+      <div
+        class="stage"
+        onclick={(event) => {
+          if (event.target === event.currentTarget && !canPan(view)) close();
+        }}
+        onwheel={handleWheel}
+      >
+        {#if failed}
+          <div class="missing type-body-medium" role="status">
+            <Icon name={isImage ? "hide_image" : "videocam_off"} size={40} />
+            <span class="type-title-medium">This file is no longer available</span>
+            <span>It may have been moved, renamed or deleted since it was sent.</span>
+          </div>
+        {:else if src && item?.type === "video"}
+          <!-- svelte-ignore a11y_media_has_caption -->
+          <video {src} controls autoplay playsinline class="media" onerror={() => (failed = true)}
+          ></video>
+        {:else if src}
+          <img
+            {src}
+            alt={item?.name}
+            class="media"
+            class:media-zoomed={canPan(view)}
+            draggable="false"
+            style:transform="scale({view.scale}) translate({view.x}px, {view.y}px)"
+            ondblclick={handleDoubleClick}
+            onpointerdown={handlePointerDown}
+            onpointermove={handlePointerMove}
+            onpointerup={() => (drag = null)}
+            onerror={() => (failed = true)}
+          />
+        {:else}
+          <LoadingIndicator aria-label="Loading {item?.name ?? 'media'}" />
+        {/if}
+
+        {#if index > 0}
+          <span class="nav nav-previous media-veil">
+            <IconButton inherit size="medium" title="Previous (←)" onclick={() => go(-1)}>
+              <Icon name="chevron_left" />
+            </IconButton>
+          </span>
+        {/if}
+        {#if index < items.length - 1}
+          <span class="nav nav-next media-veil">
+            <IconButton inherit size="medium" title="Next (→)" onclick={() => go(1)}>
+              <Icon name="chevron_right" />
+            </IconButton>
+          </span>
+        {/if}
       </div>
-    {:else if src && item?.type === "video"}
-      <!-- svelte-ignore a11y_media_has_caption -->
-      <video {src} controls autoplay playsinline class="media" onerror={() => (failed = true)}
-      ></video>
-    {:else if src}
-      <img
-        {src}
-        alt={item?.name}
-        class="media"
-        class:zoomed={canPan(view)}
-        draggable="false"
-        style:transform="scale({view.scale}) translate({view.x}px, {view.y}px)"
-        ondblclick={handleDoubleClick}
-        onpointerdown={handlePointerDown}
-        onpointermove={handlePointerMove}
-        onpointerup={() => (drag = null)}
-        onerror={() => (failed = true)}
-      />
-    {:else}
-      <div class="spinner" aria-label="Loading"></div>
-    {/if}
-
-    {#if index > 0}
-      <button class="nav nav-prev" onclick={() => go(-1)} aria-label="Previous">
-        <Icon name="chevron_left" size={28} />
-      </button>
-    {/if}
-    {#if index < items.length - 1}
-      <button class="nav nav-next" onclick={() => go(1)} aria-label="Next">
-        <Icon name="chevron_right" size={28} />
-      </button>
-    {/if}
-  </div>
-</div>
+    </div>
+  {/snippet}
+</Overlay>
 
 <style>
   .viewer {
-    position: fixed;
-    inset: 0;
-    z-index: 900;
+    --app-icon-grade: var(--md-spec-icon-grade-on-dark);
     display: flex;
     flex-direction: column;
-    background: color-mix(in srgb, black 92%, var(--md-sys-color-surface));
-    color: white;
-    outline: none;
-    animation: fade 160ms ease-out;
-  }
-  @keyframes fade {
-    from {
-      opacity: 0;
-    }
+    block-size: 100%;
+    background-color: var(--md-sys-color-surface-container-lowest);
+    color: var(--md-sys-color-on-surface);
   }
   .bar {
     display: flex;
     align-items: center;
-    gap: 4px;
-    padding: 8px;
     flex-shrink: 0;
+    gap: var(--md-comp-app-bar-icon-button-space);
+    min-block-size: var(--md-comp-app-bar-small-container-height);
+    padding-inline: var(--md-comp-app-bar-leading-space) var(--md-comp-app-bar-trailing-space);
   }
   .title {
     flex: 1;
-    min-width: 0;
     display: flex;
     flex-direction: column;
-    padding: 0 8px;
+    min-inline-size: 0;
+    padding-inline: var(--md-sys-measurement-space100);
   }
-  .name {
-    font-size: 14px;
-    font-weight: 500;
-    white-space: nowrap;
+  .title-name {
     overflow: hidden;
     text-overflow: ellipsis;
+    white-space: nowrap;
   }
-  .count {
-    font-size: 12px;
-    opacity: 0.7;
-  }
-  .tool {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    width: 40px;
-    height: 40px;
-    border: none;
-    border-radius: 20px;
-    background: transparent;
-    color: inherit;
-    cursor: pointer;
-  }
-  .tool:hover {
-    background: rgb(255 255 255 / 0.12);
+  .title-count {
+    color: var(--md-sys-color-on-surface-variant);
+    font-variant-numeric: tabular-nums;
   }
   .stage {
     position: relative;
     flex: 1;
-    min-height: 0;
     display: flex;
     align-items: center;
     justify-content: center;
+    min-block-size: 0;
+    padding: 0 var(--md-sys-measurement-space100) var(--md-spec-layout-margin-compact);
     overflow: hidden;
-    padding: 0 8px 16px;
   }
   .media {
-    max-width: 100%;
-    max-height: 100%;
+    max-inline-size: 100%;
+    max-block-size: 100%;
+    border-radius: var(--md-sys-shape-corner-extra-small);
     object-fit: contain;
-    border-radius: 4px;
-    transition: transform 160ms ease-out;
     user-select: none;
+    transition: transform var(--app-motion-spring-fast-effects);
   }
-  .media.zoomed {
+  /* While it is dragged the picture follows the pointer exactly. */
+  .media-zoomed {
     cursor: grab;
     transition: none;
   }
   .nav {
     position: absolute;
-    top: 50%;
+    inset-block-start: 50%;
     display: flex;
-    align-items: center;
-    justify-content: center;
-    width: 48px;
-    height: 48px;
-    margin-top: -24px;
-    border: none;
-    border-radius: 24px;
-    background: rgb(255 255 255 / 0.12);
-    color: white;
-    cursor: pointer;
-    backdrop-filter: blur(8px);
+    border-radius: var(--md-sys-shape-corner-full);
+    translate: 0 -50%;
   }
-  .nav:hover {
-    background: rgb(255 255 255 / 0.22);
-  }
-  .nav-prev {
-    left: 12px;
+  .nav-previous {
+    inset-inline-start: var(--md-sys-measurement-space150);
   }
   .nav-next {
-    right: 12px;
+    inset-inline-end: var(--md-sys-measurement-space150);
   }
   .missing {
     display: flex;
     flex-direction: column;
     align-items: center;
-    gap: 12px;
-    max-width: 320px;
+    gap: var(--md-sys-measurement-space100);
+    max-inline-size: var(--app-notice-text-max-width);
+    color: var(--md-sys-color-on-surface-variant);
     text-align: center;
-    opacity: 0.8;
-    font-size: 14px;
   }
-  .spinner {
-    width: 40px;
-    height: 40px;
-    border-radius: 50%;
-    border: 4px solid rgb(255 255 255 / 0.2);
-    border-top-color: white;
-    animation: spin 0.9s linear infinite;
-  }
-  @keyframes spin {
-    to {
-      transform: rotate(360deg);
-    }
+  .missing .type-title-medium {
+    color: var(--md-sys-color-on-surface);
   }
 </style>

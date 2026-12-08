@@ -2,12 +2,22 @@
   Conversation timeline: date separators, unread divider, grouped bubbles.
   Sticks to the newest message while you're at the bottom; otherwise shows a
   jump-to-latest button with the number of messages that arrived meanwhile.
+
+  For the keyboard the list is one stop: the arrow keys, Home, End, Page Up
+  and Page Down move between messages, and Tab walks through the controls of
+  the focused message and then leaves the list (roving.ts).
 -->
 <script lang="ts">
   import { onDestroy, onMount, tick, untrack } from "svelte";
+  import { duration } from "$lib/design/tokens";
+  import Badge from "$lib/ui/Badge.svelte";
   import Icon from "$lib/ui/Icon.svelte";
+  import IconButton from "$lib/ui/IconButton.svelte";
+  import { focusableWithin } from "$lib/ui/focus";
+  import { smoothScroll } from "$lib/ui/motion";
   import MessageBubble from "./message/MessageBubble.svelte";
   import { getChatContext } from "./chat-context";
+  import { isRovingKey, rovingStop, rovingTarget, tabDestination } from "./roving";
   import { getAppState } from "$lib/state/app-state.svelte";
   import type { MessageEntry } from "$lib/state/model";
   import { buildTimeline, trackArrivals, type ArrivalState } from "$lib/chat/timeline";
@@ -50,6 +60,77 @@
     }),
   );
 
+  // ── Keyboard: one message at a time is the list's Tab stop ──
+  /** The message focus was last on. */
+  let stopId = $state<string | null>(null);
+  const ids = $derived(messages.map((m) => m.id));
+  const currentId = $derived(rovingStop(ids, stopId));
+
+  function rowOf(target: EventTarget | null): HTMLElement | null {
+    return target instanceof HTMLElement ? target.closest<HTMLElement>("[data-message-id]") : null;
+  }
+
+  function bubbleOf(id: string): HTMLElement | null {
+    return (
+      scroller?.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(id)}"] [data-bubble]`) ??
+      null
+    );
+  }
+
+  /** Move focus out of the list, to the nearest thing Tab can reach on that side. */
+  function leaveList(backward: boolean) {
+    if (!scroller) return;
+    const list = scroller;
+    const outside = focusableWithin(document.body).filter((element) => !list.contains(element));
+    const following = (element: HTMLElement) =>
+      (list.compareDocumentPosition(element) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
+    const target = backward
+      ? outside.findLast((element) => !following(element))
+      : outside.find(following);
+    target?.focus();
+  }
+
+  function handleKeydown(event: KeyboardEvent) {
+    const row = rowOf(event.target);
+    if (!row || event.defaultPrevented) return;
+    if (event.key === "Tab") {
+      const own = focusableWithin(row);
+      const position = own.indexOf(document.activeElement as HTMLElement);
+      const destination = tabDestination(own.length, position, event.shiftKey);
+      if (destination === "inside") return;
+      event.preventDefault();
+      leaveList(destination === "before");
+      return;
+    }
+    // The arrows belong to the bubble itself, not to a control or a video inside it.
+    if (!isRovingKey(event.key) || !(event.target as HTMLElement).matches("[data-bubble]")) return;
+    const target = rovingTarget(ids.length, ids.indexOf(row.dataset.messageId ?? ""), event.key);
+    event.preventDefault();
+    if (target !== null) bubbleOf(ids[target])?.focus();
+  }
+
+  function handleFocusIn(event: FocusEvent) {
+    const row = rowOf(event.target);
+    const id = row?.dataset.messageId;
+    if (!row || !id || !scroller) return;
+    const target = event.target as HTMLElement;
+    const cameFromOutside =
+      !(event.relatedTarget instanceof Node) || !scroller.contains(event.relatedTarget);
+    // Tab into the list lands on whatever comes first in the document, which
+    // may be a link in the oldest message: hand it to the list's stop instead.
+    if (
+      cameFromOutside &&
+      id !== currentId &&
+      !target.matches("[data-bubble]") &&
+      target.matches(":focus-visible") &&
+      currentId
+    ) {
+      bubbleOf(currentId)?.focus();
+      return;
+    }
+    stopId = id;
+  }
+
   /** Everything in the list has been shown (a filtered list is only part of it). */
   function markSeen() {
     if (filtered || seenFor === messages) return;
@@ -60,7 +141,7 @@
   function scrollToBottom(smooth = false) {
     if (!scroller) return;
     markSeen();
-    scroller.scrollTo({ top: scroller.scrollHeight, behavior: smooth ? "smooth" : "auto" });
+    scroller.scrollTo({ top: scroller.scrollHeight, behavior: smooth ? smoothScroll() : "auto" });
   }
 
   function handleScroll() {
@@ -127,22 +208,35 @@
     // would otherwise pull the view down again.
     revealing = true;
     clearTimeout(revealTimer);
-    revealTimer = setTimeout(() => (revealing = false), 1000);
-    row.scrollIntoView({ block: "center", behavior: "smooth" });
+    revealTimer = setTimeout(() => (revealing = false), duration["extra-long4"]);
+    row.scrollIntoView({ block: "center", behavior: smoothScroll() });
     return true;
   }
 
   onDestroy(() => clearTimeout(revealTimer));
 </script>
 
-<div class="list-wrap">
-  <div bind:this={scroller} class="scroller" onscroll={handleScroll}>
-    <div class="content" role="log" aria-live="polite" aria-relevant="additions">
+<div class="list">
+  <!-- svelte-ignore a11y_no_static_element_interactions -->
+  <div
+    bind:this={scroller}
+    class="scroller"
+    onscroll={handleScroll}
+    onkeydown={handleKeydown}
+    onfocusin={handleFocusIn}
+  >
+    <div
+      class="column"
+      role="log"
+      aria-label="Messages with {peerAlias}"
+      aria-live="polite"
+      aria-relevant="additions"
+    >
       {#each timeline as item (item.key)}
         {#if item.kind === "date"}
-          <div class="separator"><span>{item.label}</span></div>
+          <div class="day"><span class="type-label-medium">{item.label}</span></div>
         {:else if item.kind === "unread"}
-          <div class="unread" data-unread>
+          <div class="unread type-label-medium-emphasized" data-unread>
             <span>{item.count === 1 ? "1 new message" : `${item.count} new messages`}</span>
           </div>
         {:else}
@@ -152,122 +246,93 @@
             replyTarget={app.messages.get(item.message.replyTo)}
             progress={chat.controller.transfers.progress.get(item.message.id)}
             highlighted={highlightId === item.message.id}
+            current={currentId === item.message.id}
             {peerAlias}
           />
         {/if}
       {/each}
-      <div class="tail"></div>
     </div>
   </div>
 
   {#if !atBottom && !filtered}
-    <button class="jump" onclick={() => scrollToBottom(true)} aria-label="Jump to latest message">
-      <Icon name="keyboard_arrow_down" size={24} />
-      {#if unseen > 0}<span class="jump-badge">{unseen}</span>{/if}
-    </button>
+    <div class="jump enter-rise">
+      <IconButton
+        variant="tonal"
+        class="shadow-level2"
+        title="Jump to latest"
+        aria-label={unseen > 0 ? `Jump to latest message, ${unseen} new` : "Jump to latest message"}
+        onclick={() => scrollToBottom(true)}
+      >
+        {#if unseen > 0}
+          <Badge value={unseen} max={99}><Icon name="keyboard_arrow_down" /></Badge>
+        {:else}
+          <Icon name="keyboard_arrow_down" />
+        {/if}
+      </IconButton>
+    </div>
   {/if}
 </div>
 
 <style>
-  .list-wrap {
+  .list {
     position: relative;
     flex: 1;
-    min-height: 0;
     display: flex;
+    min-block-size: 0;
   }
   .scroller {
     flex: 1;
-    overflow-y: auto;
     overflow-x: hidden;
+    overflow-y: auto;
     overscroll-behavior: contain;
     scrollbar-gutter: stable;
   }
-  .content {
+  /* The conversation is a column of comfortable width, bottom-aligned while
+     it is shorter than the window. */
+  .column {
     display: flex;
     flex-direction: column;
-    min-height: 100%;
     justify-content: flex-end;
-    padding: 8px 0 4px;
-    max-width: 920px;
-    margin: 0 auto;
+    box-sizing: border-box;
+    min-block-size: 100%;
+    max-inline-size: var(--app-content-max-width);
+    margin-inline: auto;
+    padding: var(--md-sys-measurement-space100) var(--md-sys-measurement-space150)
+      var(--md-sys-measurement-space100) var(--md-spec-layout-margin-compact);
   }
-  .tail {
-    height: 4px;
-    flex-shrink: 0;
-  }
-  .separator {
+
+  .day {
     display: flex;
     justify-content: center;
-    margin: 14px 0 6px;
-    position: sticky;
-    top: 6px;
-    z-index: 2;
-    pointer-events: none;
+    margin-block: var(--md-sys-measurement-space200) var(--md-sys-measurement-space50);
   }
-  .separator span {
-    padding: 4px 12px;
-    border-radius: 12px;
-    font-size: 12px;
-    font-weight: 500;
+  .day span {
+    padding: var(--md-sys-measurement-space50) var(--md-sys-measurement-space150);
+    border-radius: var(--md-sys-shape-corner-full);
+    background-color: var(--md-sys-color-surface-container);
     color: var(--md-sys-color-on-surface-variant);
-    background: color-mix(in srgb, var(--md-sys-color-surface-container) 92%, transparent);
-    backdrop-filter: blur(6px);
   }
+
   .unread {
     display: flex;
     align-items: center;
-    gap: 12px;
-    margin: 12px 16px 4px;
-    font-size: 12px;
-    font-weight: 600;
-    color: var(--md-sys-color-tertiary);
+    gap: var(--md-sys-measurement-space150);
+    margin-block: var(--md-sys-measurement-space200) var(--md-sys-measurement-space50);
+    color: var(--md-sys-color-primary);
   }
   .unread::before,
   .unread::after {
     content: "";
     flex: 1;
-    height: 1px;
-    background: color-mix(in srgb, var(--md-sys-color-tertiary) 45%, transparent);
+    block-size: var(--md-comp-divider-thickness);
+    background-color: var(--md-sys-color-outline-variant);
   }
+
   .jump {
     position: absolute;
-    right: 16px;
-    bottom: 12px;
+    inset-block-end: var(--md-sys-measurement-space150);
+    inset-inline-end: var(--md-spec-layout-margin);
+    z-index: var(--app-layer-raised);
     display: flex;
-    align-items: center;
-    justify-content: center;
-    width: 44px;
-    height: 44px;
-    border: none;
-    border-radius: 14px;
-    background: var(--md-sys-color-secondary-container);
-    color: var(--md-sys-color-on-secondary-container);
-    box-shadow: var(--shadow-level2);
-    cursor: pointer;
-    animation: jump-in var(--md-spring-fast-spatial-dur) var(--md-spring-fast-spatial);
-    z-index: 5;
-  }
-  .jump:hover {
-    border-radius: 22px;
-  }
-  @keyframes jump-in {
-    from {
-      transform: scale(0.6);
-      opacity: 0;
-    }
-  }
-  .jump-badge {
-    position: absolute;
-    top: -6px;
-    right: -6px;
-    min-width: 20px;
-    height: 20px;
-    padding: 0 5px;
-    border-radius: 10px;
-    font-size: 11px;
-    font-weight: 700;
-    line-height: 20px;
-    background: var(--md-sys-color-primary);
-    color: var(--md-sys-color-on-primary);
   }
 </style>

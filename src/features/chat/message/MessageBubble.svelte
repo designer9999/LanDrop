@@ -4,6 +4,13 @@
   time/delivery line — with reactions and a failure line beneath, and quick
   actions beside it. Right-click, long-press or the keyboard menu key opens the
   full menu. Each part is its own component in this folder.
+
+  A bubble is not a Material component: its measures are the app's own
+  (`--app-bubble-*` in tokens.ts). Sent and received differ by side, by
+  delivery mark and by colour. The parts take their colours from the bubble:
+  it sets `color`, and publishes `--bubble-container`, `--bubble-content`,
+  `--bubble-meta` and an accent pair (`--bubble-accent`, `--bubble-on-accent`)
+  for the few that need more than the text colour.
 -->
 <script lang="ts">
   import { onDestroy } from "svelte";
@@ -32,6 +39,8 @@
     replyTarget?: MessageEntry;
     progress?: MessageProgress;
     highlighted?: boolean;
+    /** This message is the list's stop in the Tab order. */
+    current?: boolean;
     peerAlias: string;
   }
 
@@ -41,6 +50,7 @@
     replyTarget,
     progress,
     highlighted = false,
+    current = false,
     peerAlias,
   }: Props = $props();
 
@@ -52,10 +62,15 @@
   const attachments = $derived(message.attachments ?? []);
   const media = $derived(attachments.filter((a) => a.type === "image" || a.type === "video"));
   const files = $derived(attachments.filter((a) => a.type === "file" || a.type === "folder"));
-  const mediaOnly = $derived(media.length > 0 && files.length === 0 && !message.text);
+  const receiving = $derived(message.status === "receiving" && attachments.length === 0);
   const bigEmoji = $derived(
     attachments.length === 0 && !message.replyTo && isEmojiOnly(message.text),
   );
+  /** Nothing follows the media: the time is drawn over its corner. */
+  const mediaLast = $derived(
+    media.length > 0 && files.length === 0 && !message.text && !progress && !message.deleted,
+  );
+  const failed = $derived(message.status === "failed" && !message.deleted);
 
   let bubbleEl: HTMLDivElement | undefined = $state();
 
@@ -98,27 +113,32 @@
   }
 </script>
 
+{#snippet meta()}
+  <MessageMeta {message} />
+{/snippet}
+
 <div
   class="row"
-  class:row-mine={mine}
-  class:row-gap={position === "solo" || position === "first"}
+  class:row-sent={mine}
+  class:row-first={position === "solo" || position === "first"}
   data-message-id={message.id}
 >
-  <div class="stack" class:stack-mine={mine}>
+  <div class="stack">
     <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
     <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
     <div
       bind:this={bubbleEl}
-      class="bubble pos-{position}"
-      class:bubble-mine={mine}
-      class:bubble-media={mediaOnly}
-      class:bubble-emoji={bigEmoji}
+      class="bubble bubble-{position}"
+      class:bubble-sent={mine}
+      class:bubble-has-media={media.length > 0 && !message.deleted}
+      class:bubble-bare={bigEmoji}
       class:bubble-deleted={message.deleted}
-      class:bubble-failed={message.status === "failed"}
+      class:bubble-failed={failed && mine}
       class:bubble-highlight={highlighted}
       role="article"
-      tabindex="0"
+      tabindex={current ? 0 : -1}
       aria-label="{mine ? 'You' : peerAlias}, {formatTime(message.timestamp)}"
+      data-bubble
       oncontextmenu={handleContextMenu}
       onpointerdown={press.down}
       onpointerup={press.cancel}
@@ -127,56 +147,72 @@
       onkeydown={handleKeydown}
     >
       {#if message.deleted}
-        <span class="deleted"><Icon name="block" size={16} />Message deleted</span>
+        <div class="part part-line">
+          <span class="note"><Icon name="block" size={20} />Message deleted</span>
+          {@render meta()}
+        </div>
       {:else}
         {#if message.replyTo}
-          <ReplyQuote
-            target={replyTarget}
-            preview={message.replyPreview}
-            {peerAlias}
-            onreveal={() => message.replyTo && chat.revealMessage(message.replyTo)}
-          />
+          <div class="part">
+            <ReplyQuote
+              target={replyTarget}
+              preview={message.replyPreview}
+              {peerAlias}
+              onreveal={() => message.replyTo && chat.revealMessage(message.replyTo)}
+            />
+          </div>
         {/if}
 
         <!-- Attachments, one part per kind. A voice note or other audio
              attachment gets its own part here, next to media and files. -->
         {#if media.length > 0}
-          <MediaGrid items={media} onopen={(item) => chat.openMedia(message.id, item.path)} />
+          <div class="media">
+            <MediaGrid items={media} onopen={(item) => chat.openMedia(message.id, item.path)} />
+            {#if mediaLast}
+              <span class="media-meta media-veil">{@render meta()}</span>
+            {/if}
+          </div>
         {/if}
 
         {#if files.length > 0}
-          <FileList {files} onopen={(file) => chat.openFilePreview(file.path)} />
+          <div class="part">
+            <FileList {files} onopen={(file) => chat.openFilePreview(file.path)} />
+          </div>
         {/if}
 
-        {#if message.status === "receiving" && attachments.length === 0}
-          <div class="receiving"><Icon name="downloading" size={18} />Receiving files…</div>
+        {#if receiving}
+          <div class="part">
+            <span class="note"><Icon name="downloading" size={20} />Receiving files…</span>
+          </div>
         {/if}
 
         {#if progress}
-          <TransferProgress
-            {progress}
-            oncancel={mine && message.status === "sending"
-              ? () => void chat.controller.cancel(message.id)
-              : undefined}
-          />
+          <div class="part">
+            <TransferProgress
+              {progress}
+              label={mine ? "Sending" : "Receiving"}
+              oncancel={mine && message.status === "sending"
+                ? () => void chat.controller.cancel(message.id)
+                : undefined}
+            />
+          </div>
         {/if}
 
         {#if message.text}
-          <div class="text" class:text-emoji={bigEmoji}>
-            <RichText text={message.text} />
-            <span class="meta-spacer" aria-hidden="true"></span>
+          <div class="part" class:text-emoji={bigEmoji}>
+            <RichText text={message.text} trailing={meta} />
           </div>
+        {:else if !mediaLast}
+          <div class="part part-meta">{@render meta()}</div>
         {/if}
       {/if}
-
-      <MessageMeta {message} overlay={mediaOnly} />
     </div>
 
     {#if message.reactions}
-      <ReactionRow reactions={message.reactions} {mine} {peerAlias} onreact={react} />
+      <ReactionRow reactions={message.reactions} {peerAlias} onreact={react} />
     {/if}
 
-    {#if message.status === "failed" && !(mine && message.deleted)}
+    {#if failed}
       <DeliveryFailure
         {mine}
         error={message.error}
@@ -186,158 +222,213 @@
   </div>
 
   {#if !message.deleted && message.status !== "receiving"}
-    <HoverActions
-      {mine}
-      myReaction={message.reactions?.mine}
-      onreact={react}
-      onreply={reply}
-      onmore={(anchor) => menu.openAt(anchor, menuEntries())}
-    />
+    <div class="actions">
+      <HoverActions
+        myReaction={message.reactions?.mine}
+        onreact={react}
+        onreply={reply}
+        onmore={(anchor) => menu.openAt(anchor, menuEntries())}
+      />
+    </div>
   {/if}
 </div>
 
 <style>
   .row {
-    position: relative;
     display: flex;
     align-items: center;
-    gap: 4px;
-    padding: 1px 12px;
+    gap: var(--md-sys-measurement-space50);
+    padding-block: calc(var(--app-bubble-gap) / 2);
     content-visibility: auto;
-    contain-intrinsic-size: auto 52px;
+    /* A one-line bubble, until the row has been laid out once. */
+    contain-intrinsic-size: auto
+      calc(
+        var(--md-sys-typescale-body-large-line-height) + 2 * var(--app-bubble-padding-block) +
+          var(--app-bubble-gap)
+      );
   }
-  .row-mine {
+  .row-sent {
     flex-direction: row-reverse;
   }
-  .row-gap {
-    margin-top: 8px;
+  .row-first {
+    margin-block-start: calc(var(--app-bubble-group-gap) - var(--app-bubble-gap));
   }
   .stack {
     display: flex;
     flex-direction: column;
     align-items: flex-start;
-    max-width: min(78%, 560px);
-    min-width: 0;
+    gap: var(--md-sys-measurement-space50);
+    min-inline-size: 0;
+    max-inline-size: min(calc(var(--app-bubble-max-share) * 100%), var(--app-bubble-max-width));
   }
-  .stack-mine {
+  .row-sent .stack {
     align-items: flex-end;
   }
 
-  /* ── Bubble: expressive large radius, tighter on the joined side ── */
+  /* ── The bubble ── */
   .bubble {
-    --r: 20px;
-    --r-join: 6px;
+    --bubble-container: var(--md-sys-color-surface-container-high);
+    --bubble-content: var(--md-sys-color-on-surface);
+    --bubble-meta: var(--md-sys-color-on-surface-variant);
+    --bubble-accent: var(--md-sys-color-primary);
+    --bubble-on-accent: var(--md-sys-color-on-primary);
+    --_corner: var(--app-bubble-corner);
+    --_joined: var(--app-bubble-corner-joined);
     position: relative;
-    min-width: 64px;
-    max-width: 100%;
-    padding: 8px 12px 7px;
-    border-radius: var(--r);
-    background: var(--md-sys-color-surface-container-high);
-    color: var(--md-sys-color-on-surface);
-    font-size: 14.5px;
-    line-height: 1.45;
+    display: flex;
+    flex-direction: column;
+    max-inline-size: 100%;
+    border-radius: var(--_corner);
+    background-color: var(--bubble-container);
+    color: var(--bubble-content);
+    font: var(--md-sys-typescale-body-large);
+    letter-spacing: var(--md-sys-typescale-body-large-tracking);
+    overflow: clip;
     user-select: text;
     cursor: auto;
-    outline: none;
-    transition:
-      box-shadow 240ms ease-out,
-      background-color 240ms ease-out;
+    /* The mark a reply quote leaves on the message it scrolled to. */
+    outline: var(--md-sys-state-focus-indicator-thickness) solid transparent;
+    outline-offset: var(--md-sys-state-focus-indicator-outer-offset);
+    transition: outline-color var(--app-motion-spring-slow-effects);
+  }
+  .bubble-sent {
+    --bubble-container: var(--md-sys-color-primary-container);
+    --bubble-content: var(--md-sys-color-on-primary-container);
+    --bubble-meta: var(--md-sys-color-on-primary-container);
+    /* On a coloured bubble the accent is its own pair, inverted. */
+    --bubble-accent: var(--bubble-content);
+    --bubble-on-accent: var(--bubble-container);
+  }
+  .bubble-failed {
+    --bubble-container: var(--md-sys-color-error-container);
+    --bubble-content: var(--md-sys-color-on-error-container);
+    --bubble-meta: var(--md-sys-color-on-error-container);
   }
   .bubble:focus-visible {
-    box-shadow: 0 0 0 3px var(--md-sys-color-primary);
-  }
-  .bubble-mine {
-    background: var(--md-sys-color-primary-container);
-    color: var(--md-sys-color-on-primary-container);
-  }
-  .bubble:not(.bubble-mine).pos-first {
-    border-bottom-left-radius: var(--r-join);
-  }
-  .bubble:not(.bubble-mine).pos-middle {
-    border-top-left-radius: var(--r-join);
-    border-bottom-left-radius: var(--r-join);
-  }
-  .bubble:not(.bubble-mine).pos-last {
-    border-top-left-radius: var(--r-join);
-  }
-  .bubble-mine.pos-first {
-    border-bottom-right-radius: var(--r-join);
-  }
-  .bubble-mine.pos-middle {
-    border-top-right-radius: var(--r-join);
-    border-bottom-right-radius: var(--r-join);
-  }
-  .bubble-mine.pos-last {
-    border-top-right-radius: var(--r-join);
-  }
-  .bubble-media {
-    padding: 0;
-    overflow: hidden;
-    width: min(340px, 100%);
-  }
-  .bubble-emoji {
-    background: transparent !important;
-    padding: 0 2px;
-  }
-  .bubble-deleted {
-    background: transparent;
-    border: 1px dashed var(--md-sys-color-outline-variant);
-    color: var(--md-sys-color-on-surface-variant);
-  }
-  .bubble-failed.bubble-mine {
-    background: color-mix(
-      in srgb,
-      var(--md-sys-color-error-container) 55%,
-      var(--md-sys-color-primary-container)
-    );
+    outline-color: var(--md-sys-color-secondary);
   }
   .bubble-highlight {
-    box-shadow: 0 0 0 3px var(--md-sys-color-tertiary);
-    animation: flash 1.4s ease-out;
-  }
-  @keyframes flash {
-    0%,
-    30% {
-      box-shadow: 0 0 0 6px color-mix(in srgb, var(--md-sys-color-tertiary) 60%, transparent);
-    }
+    outline-color: var(--md-sys-color-primary);
   }
 
-  .deleted {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    font-style: italic;
-    padding-right: 72px;
+  /* Within a group the corners on the sender's side are tight where two
+     bubbles meet: the leading side for received, the trailing side for sent. */
+  .bubble-first:not(.bubble-sent) {
+    border-end-start-radius: var(--_joined);
+  }
+  .bubble-middle:not(.bubble-sent) {
+    border-start-start-radius: var(--_joined);
+    border-end-start-radius: var(--_joined);
+  }
+  .bubble-last:not(.bubble-sent) {
+    border-start-start-radius: var(--_joined);
+  }
+  .bubble-sent.bubble-first {
+    border-end-end-radius: var(--_joined);
+  }
+  .bubble-sent.bubble-middle {
+    border-start-end-radius: var(--_joined);
+    border-end-end-radius: var(--_joined);
+  }
+  .bubble-sent.bubble-last {
+    border-start-end-radius: var(--_joined);
   }
 
-  .receiving {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    padding: 2px 64px 2px 0;
-    color: var(--md-sys-color-on-surface-variant);
+  /* Pictures set the bubble's width; a caption wraps under them. */
+  .bubble-has-media {
+    inline-size: min(var(--app-bubble-media-width), 100%);
+  }
+  /* A few emoji on their own: no container. */
+  .bubble-bare {
+    --bubble-content: var(--md-sys-color-on-surface);
+    --bubble-meta: var(--md-sys-color-on-surface-variant);
+    background-color: transparent;
+  }
+  .bubble-deleted {
+    --bubble-content: var(--md-sys-color-on-surface-variant);
+    --bubble-meta: var(--md-sys-color-on-surface-variant);
+    border: var(--md-comp-divider-thickness) dashed var(--md-sys-color-outline-variant);
+    background-color: transparent;
   }
 
-  .text {
+  /* ── Parts: padded like the bubble, except media, which fills it ── */
+  .part {
+    padding-inline: var(--app-bubble-padding-inline);
+  }
+  .bubble > :first-child:not(.media) {
+    padding-block-start: var(--app-bubble-padding-block);
+  }
+  .bubble > :last-child:not(.media) {
+    padding-block-end: var(--app-bubble-padding-block);
+  }
+  .bubble > * + * {
+    margin-block-start: var(--md-sys-measurement-space75);
+  }
+  .bubble-bare .part {
+    padding: 0 var(--md-sys-measurement-space50);
+  }
+
+  .media {
     position: relative;
   }
+  .media-meta {
+    position: absolute;
+    inset-block-end: var(--md-sys-measurement-space100);
+    inset-inline-end: var(--md-sys-measurement-space100);
+    display: inline-flex;
+    padding: var(--md-sys-measurement-space25) var(--md-sys-measurement-space100);
+    border-radius: var(--md-sys-shape-corner-full);
+    /* The veil sets the colour; the meta line follows it. */
+    --bubble-meta: currentColor;
+  }
+
+  .part-line {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--md-sys-measurement-space200);
+  }
+  .part-meta {
+    display: flex;
+    justify-content: flex-end;
+  }
+  .note {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--md-sys-measurement-space100);
+    color: var(--bubble-meta);
+  }
+  .bubble-deleted .note {
+    font-style: italic;
+  }
   .text-emoji {
-    font-size: 40px;
-    line-height: 1.2;
+    --rich-text-line-height: var(--md-sys-typescale-display-small-line-height);
+    font: var(--md-sys-typescale-display-small);
   }
-  /* Reserve room on the last line for the floating time/status. */
-  .meta-spacer {
-    display: inline-block;
-    width: 64px;
-    height: 1px;
+
+  /* The quick actions show while the pointer or the focus is on the message. */
+  .actions {
+    flex-shrink: 0;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity var(--app-motion-spring-fast-effects);
   }
+  .row:hover .actions,
+  .row:focus-within .actions {
+    opacity: 1;
+    pointer-events: auto;
+  }
+
   @media (hover: none) {
     /* Touch: long-press opens the message menu (with Copy text) instead of
-       starting a native selection under it. */
+       starting a native selection under it, and there is nothing to hover. */
     .bubble {
       user-select: none;
       -webkit-user-select: none;
       -webkit-touch-callout: none;
+    }
+    .actions {
+      display: none;
     }
   }
 </style>

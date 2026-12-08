@@ -1,8 +1,8 @@
-<!-- The files and folders of a message, one card each. -->
+<!-- The files and folders of a message, one row each. -->
 <script lang="ts">
   import FileCard from "./FileCard.svelte";
+  import { fileIcon, fileSummary } from "./file-icon";
   import type { MessageAttachment } from "$lib/state/model";
-  import { fileExtensionLabel } from "$lib/utils/file-utils";
 
   interface Props {
     files: MessageAttachment[];
@@ -14,13 +14,16 @@
 
 <div class="files">
   {#each files as file, index (file.path + index)}
+    {@const folder = file.type === "folder"}
     <FileCard
-      icon={file.type === "folder" ? "folder" : "draft"}
+      icon={fileIcon(file.name, folder)}
       name={file.name}
-      size={file.type === "folder" && file.fileCount
-        ? `${file.fileCount} items · ${file.size ?? ""}`
-        : file.size}
-      badge={file.type === "folder" ? "FOLDER" : fileExtensionLabel(file.name)}
+      summary={fileSummary(
+        file.name,
+        file.size,
+        folder ? { fileCount: file.fileCount } : undefined,
+      )}
+      verb={folder ? "Open folder" : "Preview"}
       onclick={() => onopen(file)}
     />
   {/each}
@@ -29,8 +32,8 @@
 <style>
   .files {
     display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-    margin-bottom: 4px;
+    flex-direction: column;
+    gap: var(--md-sys-measurement-space50);
+    min-inline-size: min(var(--app-file-row-min-width), 100%);
   }
 </style>

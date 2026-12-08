@@ -611,9 +611,24 @@ export const componentTokens = {
   "md.comp.list.list-item.disabled.label-text.opacity": 0.38,
   "md.comp.list.list-item.disabled.leading-icon.opacity": 0.38,
 
-  // Components/Navigation-Drawer.txt — token set "Navigation drawer" (the modal drawer)
+  // Components/Navigation-Drawer.txt — token set "Navigation drawer" (the modal drawer).
+  // Its container shape, md.sys.shape.corner.large.end, is the large corner on
+  // the two trailing corners; the drawer applies it to those corners itself.
   "md.comp.navigation-drawer.container.width": dp(360),
   "md.comp.navigation-drawer.modal.container.elevation": ref("md.sys.elevation.level1"),
+
+  // Components/App-Bars.txt — token sets "App bar - Common" and "App bar - Size - Small"
+  // (the expressive small app bar and the search app bar)
+  "md.comp.app-bar.avatar.size": dp(32),
+  "md.comp.app-bar.icon.size": dp(24),
+  "md.comp.app-bar.leading-space": ref("md.sys.measurement.space50"),
+  "md.comp.app-bar.trailing-space": ref("md.sys.measurement.space50"),
+  "md.comp.app-bar.icon-button-space": ref("md.sys.measurement.space0"),
+  "md.comp.app-bar.search.leading-space": ref("md.sys.measurement.space100"),
+  "md.comp.app-bar.search.trailing-space": ref("md.sys.measurement.space100"),
+  "md.comp.app-bar.small.container.height": dp(64),
+  "md.comp.app-bar.small.search.container.height": dp(56),
+  "md.comp.app-bar.small.search.container.shape": ref("md.sys.shape.corner.full"),
 } as const satisfies Record<string, TokenValue>;
 export type ComponentTokenName = keyof typeof componentTokens;
 
@@ -865,11 +880,60 @@ export const appValues = {
   "icon-fill": 0,
   /** The `opsz` axis of an icon that states no size: the standard 24dp icon. */
   "icon-optical-size": 24,
+
   /**
-   * A duration too short to see that still fires animation and transition
-   * events. Used only by the deprecated reduced-motion rule in app.css.
+   * A block set into a coloured container (a quote, a file row or inline
+   * code in a bubble) is the container's content colour at this opacity, and
+   * the track of a progress bar there at the second.
    */
-  "duration-instant": ms(0.01),
+  "inset-tint-opacity": 0.08,
+  "track-tint-opacity": 0.24,
+  /** A veil over a picture, behind text drawn on it. */
+  "media-veil-opacity": 0.72,
+
+  // ── The conversation ──
+  // Chat bubbles, the composer and the device strip are not Material
+  // components: the documentation has no measurements for them. These are
+  // the app's own, built from the Material scales wherever a step fits.
+  /** Widest a bubble grows: about sixty characters of body-large, a comfortable measure. */
+  "bubble-max-width": dp(480),
+  /** A bubble's share of a conversation column too narrow for that width. */
+  "bubble-max-share": 0.84,
+  "bubble-padding-block": ref("md.sys.measurement.space100"),
+  "bubble-padding-inline": ref("md.sys.measurement.space150"),
+  /** A bubble's corners, and the corners on the side where it joins its neighbour in a group. */
+  "bubble-corner": ref("md.sys.shape.corner.large-increased"),
+  "bubble-corner-joined": ref("md.sys.shape.corner.extra-small"),
+  /** Between the bubbles of one group, and between groups. */
+  "bubble-gap": ref("md.sys.measurement.space25"),
+  "bubble-group-gap": ref("md.sys.measurement.space150"),
+  /** Width of a bubble that holds only pictures or video, and the tallest a single one is shown. */
+  "bubble-media-width": dp(320),
+  "bubble-media-max-height": dp(360),
+  /** Height of one row of a picture grid, and the gap between its tiles. */
+  "bubble-media-row-height": dp(128),
+  "bubble-media-gap": ref("md.sys.measurement.space25"),
+  /** Narrowest a file row in a bubble gets before its name is cut short. */
+  "file-row-min-width": dp(216),
+  /** A picture or file waiting in the composer's attachment tray. */
+  "attachment-tile-size": dp(80),
+  "attachment-card-width": dp(208),
+  /** Tallest the message field grows before it scrolls: seven lines of body-large. */
+  "composer-field-max-height": dp(168),
+  /** The avatar at the head of a device's own dialog; list and app bar avatars use Material's sizes. */
+  "avatar-large-size": dp(56),
+  /** Presence mark on an avatar, as a share of the avatar's size, and its smallest size. */
+  "presence-share": 0.25,
+  "presence-min-size": dp(8),
+  /** How long a message stays marked after a reply quote scrolled to it. */
+  "highlight-duration": ms(1600),
+  /** Tallest the debug log and a code block in a bubble grow before they scroll. */
+  "log-max-height": dp(320),
+  /** Side of a swatch in a colour or icon picker. */
+  "swatch-size": dp(40),
+  /** Widest an empty state or the welcome card grows, and the text inside an empty state. */
+  "notice-max-width": dp(480),
+  "notice-text-max-width": dp(352),
 } as const satisfies Record<string, TokenValue>;
 export type AppValueName = keyof typeof appValues;
 
@@ -888,120 +952,152 @@ export const successColor = {
 } as const;
 
 /**
+ * Avatar colours: one per identity hue a device can be given. Material has no
+ * such role. Each hue is harmonized with the scheme like the success colour,
+ * then taken at one fixed tone in both schemes, as Material's "fixed" accent
+ * roles are, so a device keeps its colour when the theme flips; initials and
+ * icons on it use the palette's lightest tone. Tone 40 against tone 100 is
+ * the pairing of md.sys.color.primary and on-primary in the baseline light
+ * scheme, which is where its contrast comes from.
+ */
+export const avatarColor = {
+  sources: ["#6750A4", "#00897B", "#E65100", "#1565C0", "#AD1457", "#558B2F", "#6D4C41", "#546E7A"],
+  tones: { avatar: 40, onAvatar: 100 },
+} as const;
+
+/**
  * Colour roles of the default theme, so the first frame is fully themed
  * before any script runs. Produced by `generateColorTokens` for
- * `DEFAULT_THEME` (seed #6750A4, expressive variant); `m3-color.test.ts`
+ * `DEFAULT_THEME` (seed #6750A4, Tonal Spot variant); `m3-color.test.ts`
  * fails when the generator and this table disagree and prints the new table.
  */
 export const defaultSchemeColors = {
   dark: {
-    primary: "#d4c3ff",
-    onPrimary: "#4a3a72",
-    primaryContainer: "#c7b4f5",
-    onPrimaryContainer: "#403168",
-    secondary: "#bbcbb2",
-    onSecondary: "#364431",
-    secondaryContainer: "#1c2918",
-    onSecondaryContainer: "#98a990",
-    tertiary: "#edffdf",
-    onTertiary: "#376b21",
-    tertiaryContainer: "#bffca0",
-    onTertiaryContainer: "#2f6219",
-    error: "#fd6f85",
+    primary: "#cdc0ec",
+    onPrimary: "#443a5f",
+    primaryContainer: "#574d72",
+    onPrimaryContainer: "#e9deff",
+    secondary: "#cbc2db",
+    onSecondary: "#433d51",
+    secondaryContainer: "#3e384c",
+    onSecondaryContainer: "#c4bbd4",
+    tertiary: "#ffcfef",
+    onTertiary: "#69415f",
+    tertiaryContainer: "#f4bfe3",
+    onTertiaryContainer: "#5f3956",
+    error: "#f97386",
     onError: "#490013",
-    errorContainer: "#8a1632",
+    errorContainer: "#871c34",
     onErrorContainer: "#ff97a3",
-    primaryFixed: "#c9b7f8",
-    primaryFixedDim: "#bcaaea",
-    onPrimaryFixed: "#2d1d54",
-    onPrimaryFixedVariant: "#4b3c74",
-    secondaryFixed: "#e5f6db",
-    secondaryFixedDim: "#d7e8cd",
-    onSecondaryFixed: "#3d4c38",
-    onSecondaryFixedVariant: "#596953",
-    tertiaryFixed: "#c2ffa2",
-    tertiaryFixedDim: "#b4f095",
-    onTertiaryFixed: "#1e5107",
-    onTertiaryFixedVariant: "#3b6f24",
-    surface: "#120b1a",
-    onSurface: "#f1dfff",
-    surfaceVariant: "#2d203c",
-    onSurfaceVariant: "#b7a4c7",
-    surfaceDim: "#120b1a",
-    surfaceBright: "#342545",
+    primaryFixed: "#ded0fe",
+    primaryFixedDim: "#d0c3ef",
+    onPrimaryFixed: "#3c3256",
+    onPrimaryFixedVariant: "#594e74",
+    secondaryFixed: "#e8def8",
+    secondaryFixedDim: "#dad0ea",
+    onSecondaryFixed: "#423c50",
+    onSecondaryFixedVariant: "#5f586e",
+    tertiaryFixed: "#f4bfe3",
+    tertiaryFixedDim: "#e5b2d5",
+    onTertiaryFixed: "#4a2642",
+    onTertiaryFixedVariant: "#694260",
+    surface: "#0f0d12",
+    onSurface: "#eae3ef",
+    surfaceVariant: "#27242d",
+    onSurfaceVariant: "#aea9b4",
+    surfaceDim: "#0f0d12",
+    surfaceBright: "#2e2b34",
     surfaceContainerLowest: "#000000",
-    surfaceContainerLow: "#181021",
-    surfaceContainer: "#1f152a",
-    surfaceContainerHigh: "#261a33",
-    surfaceContainerHighest: "#2d203c",
-    background: "#120b1a",
-    onBackground: "#f1dfff",
-    outline: "#7f6f90",
-    outlineVariant: "#504260",
-    inverseSurface: "#fff7ff",
-    inverseOnSurface: "#5b5163",
-    inversePrimary: "#65568f",
-    surfaceTint: "#d4c3ff",
+    surfaceContainerLow: "#141218",
+    surfaceContainer: "#1b181f",
+    surfaceContainerHigh: "#211e26",
+    surfaceContainerHighest: "#27242d",
+    background: "#0f0d12",
+    onBackground: "#eae3ef",
+    outline: "#78737e",
+    outlineVariant: "#4a4650",
+    inverseSurface: "#fdf7fe",
+    inverseOnSurface: "#575459",
+    inversePrimary: "#645980",
+    surfaceTint: "#cdc0ec",
     shadow: "#000000",
     scrim: "#000000",
     success: "#61dcb0",
     onSuccess: "#003828",
     successContainer: "#00513c",
     onSuccessContainer: "#7ff9cb",
+    avatar1: "#6750a4",
+    avatar2: "#00696c",
+    avatar3: "#b72122",
+    avatar4: "#3f56ba",
+    avatar5: "#ad1a81",
+    avatar6: "#006e2e",
+    avatar7: "#795553",
+    avatar8: "#4c6171",
+    onAvatar: "#ffffff",
   },
   light: {
-    primary: "#6850a5",
+    primary: "#655789",
     onPrimary: "#fdf7ff",
-    primaryContainer: "#cab6ff",
-    onPrimaryContainer: "#442c7f",
-    secondary: "#4d6645",
-    onSecondary: "#ebffe0",
-    secondaryContainer: "#d3f1c7",
-    onSecondaryContainer: "#435b3c",
-    tertiary: "#376b21",
-    onTertiary: "#ecffdc",
-    tertiaryContainer: "#c2ffa2",
-    onTertiaryContainer: "#31641b",
-    error: "#ac3149",
+    primaryContainer: "#d4c3fd",
+    onPrimaryContainer: "#493c6c",
+    secondary: "#625c71",
+    onSecondary: "#fdf7ff",
+    secondaryContainer: "#e8def8",
+    onSecondaryContainer: "#554f63",
+    tertiary: "#7b5270",
+    onTertiary: "#fff7f9",
+    tertiaryContainer: "#f4bfe3",
+    onTertiaryContainer: "#5f3956",
+    error: "#a8364b",
     onError: "#fff7f7",
-    errorContainer: "#f76a80",
-    onErrorContainer: "#68001f",
-    primaryFixed: "#cab6ff",
-    primaryFixedDim: "#bea5ff",
-    onPrimaryFixed: "#2f1369",
-    onPrimaryFixedVariant: "#4d3689",
-    secondaryFixed: "#d3f1c7",
-    secondaryFixedDim: "#c5e2ba",
-    onSecondaryFixed: "#31492b",
-    onSecondaryFixedVariant: "#4d6645",
-    tertiaryFixed: "#c2ffa2",
-    tertiaryFixedDim: "#b4f095",
-    onTertiaryFixed: "#1e5107",
-    onTertiaryFixedVariant: "#3b6f24",
-    surface: "#fff7ff",
-    onSurface: "#3d2a51",
-    surfaceVariant: "#efdbff",
-    onSurfaceVariant: "#6b5681",
-    surfaceDim: "#e9d1ff",
-    surfaceBright: "#fff7ff",
+    errorContainer: "#f97386",
+    onErrorContainer: "#6e0523",
+    primaryFixed: "#d4c3fd",
+    primaryFixedDim: "#c6b6ee",
+    onPrimaryFixed: "#352857",
+    onPrimaryFixedVariant: "#524576",
+    secondaryFixed: "#e8def8",
+    secondaryFixedDim: "#dad0ea",
+    onSecondaryFixed: "#423c50",
+    onSecondaryFixedVariant: "#5f586e",
+    tertiaryFixed: "#f4bfe3",
+    tertiaryFixedDim: "#e5b2d5",
+    onTertiaryFixed: "#4a2642",
+    onTertiaryFixedVariant: "#694260",
+    surface: "#fdf7fe",
+    onSurface: "#34313a",
+    surfaceVariant: "#e7e0ec",
+    onSurfaceVariant: "#615d68",
+    surfaceDim: "#ded8e4",
+    surfaceBright: "#fdf7fe",
     surfaceContainerLowest: "#ffffff",
-    surfaceContainerLow: "#fbf0ff",
-    surfaceContainer: "#f7e9ff",
-    surfaceContainerHigh: "#f3e2ff",
-    surfaceContainerHighest: "#efdbff",
-    background: "#fff7ff",
-    onBackground: "#3d2a51",
-    outline: "#88729e",
-    outlineVariant: "#c1a8d8",
-    inverseSurface: "#130a1e",
-    inverseOnSurface: "#a697b2",
-    inversePrimary: "#bba2fe",
-    surfaceTint: "#6850a5",
+    surfaceContainerLow: "#f8f1fa",
+    surfaceContainer: "#f2ecf5",
+    surfaceContainerHigh: "#ece6f0",
+    surfaceContainerHighest: "#e7e0ec",
+    background: "#fdf7fe",
+    onBackground: "#34313a",
+    outline: "#7d7983",
+    outlineVariant: "#b5b0bb",
+    inverseSurface: "#0f0d12",
+    inverseOnSurface: "#a09ba1",
+    inversePrimary: "#d4c3fd",
+    surfaceTint: "#655789",
     shadow: "#000000",
     scrim: "#000000",
     success: "#006c50",
     onSuccess: "#ffffff",
     successContainer: "#7ff9cb",
     onSuccessContainer: "#00513c",
+    avatar1: "#6750a4",
+    avatar2: "#00696c",
+    avatar3: "#b72122",
+    avatar4: "#3f56ba",
+    avatar5: "#ad1a81",
+    avatar6: "#006e2e",
+    avatar7: "#795553",
+    avatar8: "#4c6171",
+    onAvatar: "#ffffff",
   },
 } as const satisfies Record<"dark" | "light", Record<string, string>>;

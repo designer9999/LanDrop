@@ -46,6 +46,12 @@
     "aria-describedby"?: string;
     /** Classes for the surface: its colour, shape, elevation and size. */
     class?: string;
+    /**
+     * Where focus goes on opening, as a selector within the surface (the
+     * current item of a list). Default: an element marked data-autofocus.
+     * Without a match it goes to the first focusable element.
+     */
+    initialFocus?: string;
     /** After a dismissal has finished. Not called when the owner closes the layer. */
     onclose?: () => void;
     /** Key presses inside the surface. */
@@ -64,6 +70,7 @@
     "aria-labelledby": ariaLabelledby,
     "aria-describedby": ariaDescribedby,
     class: className = "",
+    initialFocus = "[data-autofocus]",
     onclose,
     onkeydown,
     children,
@@ -139,7 +146,7 @@
     const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     void tick().then(() => {
       if (!node.isConnected || node.contains(document.activeElement)) return;
-      const preferred = node.querySelector<HTMLElement>("[data-autofocus]");
+      const preferred = node.querySelector<HTMLElement>(initialFocus);
       (preferred ?? focusableWithin(node)[0] ?? node).focus();
     });
     return () => {

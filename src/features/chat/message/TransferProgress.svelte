@@ -1,105 +1,84 @@
 <!--
-  Live progress of a message's attachments: a bar, bytes and files so far, the
-  current rate, and Cancel for a send that can still be stopped. The modifier
-  selector below looks at a class set on the bubble (MessageBubble).
+  Live progress of a message's attachments: a linear progress indicator, the
+  bytes and files so far, the current rate, and Cancel for a send that can
+  still be stopped. Drawn in the bubble's own content colour, so it reads on
+  any bubble.
 -->
 <script lang="ts">
+  import Button from "$lib/ui/Button.svelte";
+  import ProgressIndicator from "$lib/ui/ProgressIndicator.svelte";
   import type { MessageProgress } from "$lib/state/model";
   import { fileSizeStr } from "$lib/utils/file-utils";
 
   interface Props {
     progress: MessageProgress;
+    /** What is happening, for assistive technology: "Sending" or "Receiving". */
+    label: string;
     /** Present while the transfer is ours to cancel. */
     oncancel?: () => void;
   }
 
-  let { progress, oncancel }: Props = $props();
+  let { progress, label, oncancel }: Props = $props();
 
-  const pct = $derived(
-    progress.total > 0 ? Math.min(100, (progress.bytes / progress.total) * 100) : null,
+  const known = $derived(progress.total > 0);
+  const amount = $derived(
+    known
+      ? `${fileSizeStr(progress.bytes)} of ${fileSizeStr(progress.total)}`
+      : fileSizeStr(progress.bytes),
+  );
+  const details = $derived(
+    [
+      progress.totalFiles > 1 ? `${progress.files}/${progress.totalFiles} files` : "",
+      progress.rateBps ? `${fileSizeStr(Math.round(progress.rateBps))}/s` : "",
+    ].filter(Boolean),
   );
 </script>
 
-<div
-  class="progress"
-  role="progressbar"
-  aria-valuenow={pct ?? undefined}
-  aria-valuemin={0}
-  aria-valuemax={100}
->
-  <div class="progress-track">
-    <div
-      class="progress-fill"
-      class:progress-indeterminate={pct === null}
-      style:width="{pct ?? 30}%"
-    ></div>
-  </div>
-  <div class="progress-meta">
-    <span>
-      {fileSizeStr(progress.bytes)}{progress.total ? ` of ${fileSizeStr(progress.total)}` : ""}
-      {#if progress.totalFiles > 1}· {progress.files}/{progress.totalFiles} files{/if}
-      {#if progress.rateBps}· {fileSizeStr(Math.round(progress.rateBps))}/s{/if}
+<div class="transfer">
+  <ProgressIndicator
+    value={known ? progress.bytes : undefined}
+    max={known ? progress.total : 1}
+    aria-label={label}
+    aria-valuetext={amount}
+  />
+  <div class="transfer-line type-body-small">
+    <span class="transfer-amount">
+      {amount}{#each details as detail (detail)}<span class="transfer-detail">{detail}</span>{/each}
     </span>
     {#if oncancel}
-      <button class="progress-cancel" onclick={oncancel}>Cancel</button>
+      <Button variant="text" size="xsmall" inherit onclick={oncancel}>Cancel</Button>
     {/if}
   </div>
 </div>
 
 <style>
-  .progress {
+  .transfer {
+    --progress-indicator-color: currentColor;
+    --progress-indicator-track-color: color-mix(
+      in srgb,
+      currentColor calc(var(--app-track-tint-opacity) * 100%),
+      transparent
+    );
     display: flex;
     flex-direction: column;
-    gap: 4px;
-    min-width: 220px;
-    margin: 4px 0 2px;
+    gap: var(--md-sys-measurement-space50);
+    min-inline-size: min(var(--app-file-row-min-width), 100%);
+    padding-block-start: var(--md-sys-measurement-space50);
   }
-  :global(.bubble-media) .progress {
-    padding: 0 10px 28px;
-  }
-  .progress-track {
-    height: 4px;
-    border-radius: 2px;
-    background: color-mix(in srgb, currentColor 18%, transparent);
-    overflow: hidden;
-  }
-  .progress-fill {
-    height: 100%;
-    border-radius: 2px;
-    background: var(--md-sys-color-primary);
-    transition: width 200ms linear;
-  }
-  .progress-indeterminate {
-    animation: indeterminate 1.2s ease-in-out infinite;
-  }
-  @keyframes indeterminate {
-    from {
-      transform: translateX(-100%);
-    }
-    to {
-      transform: translateX(340%);
-    }
-  }
-  .progress-meta {
+  .transfer-line {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 8px;
-    font-size: 12px;
-    opacity: 0.85;
+    gap: var(--md-sys-measurement-space100);
+    min-block-size: var(--md-comp-button-xsmall-container-height);
     font-variant-numeric: tabular-nums;
   }
-  .progress-cancel {
-    border: none;
-    background: transparent;
-    color: inherit;
-    font: inherit;
-    font-weight: 600;
-    cursor: pointer;
-    padding: 2px 6px;
-    border-radius: 8px;
+  .transfer-amount {
+    display: flex;
+    flex-wrap: wrap;
+    column-gap: var(--md-sys-measurement-space50);
   }
-  .progress-cancel:hover {
-    background: color-mix(in srgb, currentColor 10%, transparent);
+  .transfer-detail::before {
+    content: "· ";
   }
 </style>

@@ -1,7 +1,12 @@
-<!-- What the composer is doing besides writing a new message: replying to one, or editing one. -->
+<!--
+  What the composer is doing besides writing a new message: replying to one,
+  or editing one. The top of the composer's own container.
+-->
 <script lang="ts">
   import Icon from "$lib/ui/Icon.svelte";
+  import IconButton from "$lib/ui/IconButton.svelte";
   import { messagePreview } from "$lib/chat/message-reducers";
+  import { plainText } from "../plain-text";
   import type { MessageEntry } from "$lib/state/model";
 
   interface Props {
@@ -13,77 +18,55 @@
   }
 
   let { editing, replying, peerAlias, oncancel }: Props = $props();
+
+  const title = $derived(
+    editing
+      ? "Editing your message"
+      : `Replying to ${replying?.direction === "sent" ? "yourself" : peerAlias}`,
+  );
 </script>
 
-<div class="banner">
-  <Icon name={editing ? "edit" : "reply"} size={20} />
-  <div class="banner-body">
-    <span class="banner-title">
-      {editing
-        ? "Edit message"
-        : `Reply to ${replying?.direction === "sent" ? "yourself" : peerAlias}`}
+<div class="banner enter-rise" role="status">
+  <span class="banner-icon"><Icon name={editing ? "edit" : "reply"} /></span>
+  <div class="banner-text">
+    <span class="banner-title type-label-large">{title}</span>
+    <span class="banner-preview type-body-medium">
+      {plainText(messagePreview(editing ?? replying ?? undefined))}
     </span>
-    <span class="banner-text">{messagePreview(editing ?? replying ?? undefined)}</span>
   </div>
-  <button
-    class="banner-close"
-    onclick={oncancel}
+  <IconButton
+    title="{editing ? 'Cancel edit' : 'Cancel reply'} (Esc)"
     aria-label={editing ? "Cancel edit" : "Cancel reply"}
-    title="Esc"
+    onclick={oncancel}
   >
-    <Icon name="close" size={18} />
-  </button>
+    <Icon name="close" />
+  </IconButton>
 </div>
 
 <style>
   .banner {
     display: flex;
     align-items: center;
-    gap: 12px;
-    padding: 8px 6px 8px 14px;
-    border-radius: 16px;
-    background: var(--md-sys-color-surface-container);
+    gap: var(--md-sys-measurement-space150);
+    padding-inline: var(--md-sys-measurement-space200) var(--md-sys-measurement-space50);
+  }
+  .banner-icon {
+    display: inline-flex;
     color: var(--md-sys-color-primary);
-    animation: rise var(--md-spring-fast-spatial-dur) var(--md-spring-fast-spatial);
-  }
-  @keyframes rise {
-    from {
-      opacity: 0;
-      transform: translateY(8px);
-    }
-  }
-  .banner-body {
-    flex: 1;
-    min-width: 0;
-    display: flex;
-    flex-direction: column;
-    border-left: 3px solid var(--md-sys-color-primary);
-    padding-left: 10px;
-  }
-  .banner-title {
-    font-size: 12px;
-    font-weight: 600;
   }
   .banner-text {
-    font-size: 13px;
-    color: var(--md-sys-color-on-surface-variant);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  .banner-close {
+    flex: 1;
     display: flex;
-    align-items: center;
-    justify-content: center;
-    width: 36px;
-    height: 36px;
-    border: none;
-    border-radius: 18px;
-    background: transparent;
-    color: var(--md-sys-color-on-surface-variant);
-    cursor: pointer;
+    flex-direction: column;
+    min-inline-size: 0;
   }
-  .banner-close:hover {
-    background: color-mix(in srgb, var(--md-sys-color-on-surface) 8%, transparent);
+  .banner-title {
+    color: var(--md-sys-color-primary);
+  }
+  .banner-preview {
+    overflow: hidden;
+    color: var(--md-sys-color-on-surface-variant);
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 </style>

@@ -6,7 +6,7 @@ import { IS_MOBILE } from "$lib/platform/platform";
 import type { AppState } from "$lib/state/app-state.svelte";
 import { QUICK_REACTIONS, type MessageAttachment, type MessageEntry } from "$lib/state/model";
 import { notify } from "$lib/state/snackbar.svelte";
-import { menu, type MenuEntry } from "$lib/ui/menu-state.svelte";
+import { menu, MENU_DIVIDER, type MenuEntry } from "$lib/ui/menu-state.svelte";
 import { errorText } from "$lib/utils/errors";
 import type { ChatContext } from "./chat-context";
 
@@ -37,6 +37,7 @@ export function messageMenuEntries(
 
   if (message.deleted) {
     entries.push({
+      kind: "item",
       label: "Remove from this device",
       icon: "delete",
       onselect: () => controller.deleteForMe(message.id),
@@ -46,6 +47,7 @@ export function messageMenuEntries(
 
   if (message.status !== "sending" && message.status !== "receiving") {
     entries.push({
+      kind: "reactions",
       reactions: QUICK_REACTIONS,
       selected: message.reactions?.mine,
       onreact: (emoji) => void controller.react(message.id, emoji),
@@ -53,6 +55,7 @@ export function messageMenuEntries(
   }
 
   entries.push({
+    kind: "item",
     label: "Reply",
     icon: "reply",
     onselect: () => {
@@ -63,6 +66,7 @@ export function messageMenuEntries(
 
   if (message.text) {
     entries.push({
+      kind: "item",
       label: "Copy text",
       icon: "content_copy",
       onselect: () => {
@@ -77,6 +81,7 @@ export function messageMenuEntries(
 
   if (single?.type === "image" && !IS_MOBILE) {
     entries.push({
+      kind: "item",
       label: "Copy image",
       icon: "image",
       onselect: () => {
@@ -90,6 +95,7 @@ export function messageMenuEntries(
 
   if (mine && message.text && message.status !== "sending") {
     entries.push({
+      kind: "item",
       label: "Edit",
       icon: "edit",
       hint: "↑",
@@ -107,6 +113,7 @@ export function messageMenuEntries(
     message.status !== "receiving"
   ) {
     entries.push({
+      kind: "item",
       label: "Forward",
       icon: "forward",
       onselect: () => {
@@ -115,6 +122,7 @@ export function messageMenuEntries(
           innerWidth / 2 - 110,
           innerHeight / 3,
           others.map((target) => ({
+            kind: "item",
             label: target.alias,
             icon: target.deviceType === "mobile" ? "smartphone" : "computer",
             onselect: () => void controller.forward(message.id, target.id),
@@ -128,6 +136,7 @@ export function messageMenuEntries(
     if (IS_MOBILE) {
       if (!mine) {
         entries.push({
+          kind: "item",
           label: attachments.length > 1 ? "Save all" : "Save",
           icon: "download",
           onselect: () => void saveToDevice(attachments),
@@ -136,6 +145,7 @@ export function messageMenuEntries(
     } else {
       if (single) {
         entries.push({
+          kind: "item",
           label: "Open",
           icon: "open_in_new",
           onselect: () =>
@@ -143,6 +153,7 @@ export function messageMenuEntries(
         });
       }
       entries.push({
+        kind: "item",
         label: "Show in folder",
         icon: "folder_open",
         onselect: () =>
@@ -154,15 +165,17 @@ export function messageMenuEntries(
   }
 
   entries.push({
+    kind: "item",
     label: message.starred ? "Unstar" : "Star",
     icon: message.starred ? "star" : "star_outline",
     onselect: () => app.messages.toggleStar(message.id),
   });
 
-  entries.push("divider");
+  entries.push(MENU_DIVIDER);
 
   if (mine && message.status === "failed") {
     entries.push({
+      kind: "item",
       label: "Retry",
       icon: "refresh",
       disabled: !online,
@@ -171,6 +184,7 @@ export function messageMenuEntries(
   }
   if (mine && message.status === "sending" && message.sendPaths?.length) {
     entries.push({
+      kind: "item",
       label: "Cancel transfer",
       icon: "cancel",
       onselect: () => void controller.cancel(message.id),
@@ -178,12 +192,14 @@ export function messageMenuEntries(
   }
 
   entries.push({
+    kind: "item",
     label: "Delete for me",
     icon: "delete",
     onselect: () => controller.deleteForMe(message.id),
   });
   if (mine && message.status !== "failed") {
     entries.push({
+      kind: "item",
       label: "Delete for everyone",
       icon: "delete_forever",
       danger: true,

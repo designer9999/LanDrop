@@ -2,6 +2,8 @@
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { applyTransparencyToDOM } from "$lib/theme/apply-theme";
+import { getThemeState } from "$lib/theme/theme-store.svelte";
 import type { UnlistenFn } from "./types";
 
 export async function windowMinimize(): Promise<void> {
@@ -35,13 +37,12 @@ async function setMica(enabled: boolean): Promise<void> {
 
 /**
  * Turn the translucent window backdrop on or off. The page has to be
- * transparent for it to show, so the root background and the body class that
- * the app shell styles against change with it. Rejects when the window
- * refuses the backdrop; the page is then transparent over an opaque window.
+ * transparent for it to show, so the document is switched with it, at the
+ * opacity chosen in Settings. Rejects when the window refuses the backdrop;
+ * the page is then transparent over an opaque window.
  */
 export function applyMica(enabled: boolean): Promise<void> {
-  document.documentElement.style.background = enabled ? "transparent" : "";
-  document.body.classList.toggle("mica-active", enabled);
+  applyTransparencyToDOM(enabled, getThemeState().micaOpacity);
   return setMica(enabled);
 }
 

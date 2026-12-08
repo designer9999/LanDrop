@@ -41,16 +41,10 @@
   }
 </script>
 
-<!--
-  bg-surface-container-low and shadow-level1 on the elevated style are
-  DEPRECATED hooks: App.svelte's translucent-window styles select on them.
--->
 {#if onclick}
   <div
     class="card card-{variant} card-interactive state-layer {className}"
     class:card-disabled={disabled}
-    class:bg-surface-container-low={variant === "elevated"}
-    class:shadow-level1={variant === "elevated"}
     role="button"
     tabindex={interactive ? 0 : -1}
     aria-disabled={disabled || undefined}
@@ -61,12 +55,7 @@
     {@render children()}
   </div>
 {:else}
-  <div
-    class="card card-{variant} {className}"
-    class:card-disabled={disabled}
-    class:bg-surface-container-low={variant === "elevated"}
-    class:shadow-level1={variant === "elevated"}
-  >
+  <div class="card card-{variant} {className}" class:card-disabled={disabled}>
     {@render children()}
   </div>
 {/if}

@@ -1,10 +1,14 @@
 <!--
-  The app's layout: title bar, the conversation list beside the open
-  conversation (or in a drawer on narrow windows), the settings page, and the
-  overlays that sit above everything. What the app does lives in src/app/.
+  The app's layout. A compact or medium window shows one pane: the title bar
+  carries the device strip, the conversation fills the window and the
+  conversation list opens as a drawer. From the expanded window class up the
+  list is a pane of its own beside the conversation (Foundations/Layout,
+  list-detail: one pane below 840dp, two from there). Settings replace both.
+  What the app does lives in src/app/.
 -->
 <script lang="ts">
   import { onMount, tick } from "svelte";
+  import { windowSizeClass } from "$lib/design/tokens";
   import { getThemeState } from "$lib/theme/theme-store.svelte";
   import { applyThemeToDOM } from "$lib/theme/apply-theme";
   import type { NotificationTarget } from "$lib/platform/types";
@@ -12,9 +16,10 @@
   import type { DiscoveredDevice } from "$lib/state/model";
   import { getSnackbar, notify } from "$lib/state/snackbar.svelte";
 
-  import Icon from "$lib/ui/Icon.svelte";
+  import Button from "$lib/ui/Button.svelte";
   import Snackbar from "$lib/ui/Snackbar.svelte";
   import ContextMenu from "$lib/ui/ContextMenu.svelte";
+  import EmptyState from "./features/common/EmptyState.svelte";
   import DeviceSettingsDialog from "./features/peers/DeviceSettingsDialog.svelte";
   import ConversationList from "./features/conversations/ConversationList.svelte";
   import Welcome from "./features/conversations/Welcome.svelte";
@@ -35,15 +40,22 @@
   const services = createServices();
   const { app, updater, controller, autosave } = services;
 
-  // Adaptive layout: a conversation list pane beside the chat on wide windows,
-  // a drawer on narrow ones.
   let windowWidth = $state(window.innerWidth);
-  const expanded = $derived(windowWidth >= 760);
+  /** Wide enough for the conversation list to have its own pane. */
+  const twoPane = $derived(windowWidth >= windowSizeClass.expanded);
+  const inSettings = $derived(app.activeView === "settings");
   let drawerOpen = $state(false);
+
+  // The drawer belongs to the one-pane conversation layout.
+  $effect(() => {
+    if (twoPane || inSettings) drawerOpen = false;
+  });
 
   let settingsPage: SettingsPage | undefined = $state();
   let deviceDialogOpen = $state(false);
   let editingDevice = $state<DiscoveredDevice | null>(null);
+
+  const waitingFiles = $derived(app.drafts.unassignedFileCount);
 
   function openDeviceSettings(id: string) {
     editingDevice = app.devices.get(id) ?? null;
@@ -85,53 +97,53 @@
 
 <svelte:window bind:innerWidth={windowWidth} />
 
-<div
-  class="app-shell"
-  class:mica-on={theme.mica}
-  class:expanded
-  style:--mica-opacity={theme.mica ? 0.05 + (theme.micaOpacity * 0.75) / 100 : 1}
->
+{#snippet showDevices()}
+  <Button variant="tonal" onclick={() => (drawerOpen = true)}>Show devices</Button>
+{/snippet}
+
+<div class="shell" class:shell-two-pane={twoPane && !inSettings} class:shell-settings={inSettings}>
   <TitleBar
-    {expanded}
+    expanded={twoPane}
     onopendrawer={() => (drawerOpen = true)}
     ondevicesettings={openDeviceSettings}
   />
 
-  <main class="content-area">
-    {#if app.activeView === "settings"}
-      <div class="settings-scroll">
-        <div class="settings-column">
-          <SettingsPage bind:this={settingsPage} />
-        </div>
-      </div>
+  <main class="content">
+    {#if inSettings}
+      <SettingsPage bind:this={settingsPage} />
     {:else}
-      {#if expanded}
-        <aside class="list-pane">
+      {#if twoPane}
+        <aside
+          class="list-pane w-(--md-spec-layout-fixed-pane-width) large:w-(--md-spec-layout-fixed-pane-width-large)"
+        >
           <ConversationList />
         </aside>
       {/if}
-      <div class="chat-pane">
+      <div class="detail-pane">
         {#if app.activeDevice}
           {#key app.activeDevice.id}
             <ChatView
               device={app.activeDevice}
               {controller}
-              compact={!expanded}
               ondevicesettings={openDeviceSettings}
             />
           {/key}
         {:else if app.conversations.length > 0}
-          <div class="pick">
-            <Icon name={app.drafts.unassignedFileCount ? "outbox" : "forum"} size={36} />
+          <EmptyState
+            actions={twoPane ? undefined : showDevices}
+            icon={waitingFiles ? "outbox" : "forum"}
+            title={waitingFiles
+              ? `${waitingFiles} file${waitingFiles === 1 ? "" : "s"} ready to send`
+              : "No conversation open"}
+          >
             <p>
-              {app.drafts.unassignedFileCount
-                ? `${app.drafts.unassignedFileCount} file${app.drafts.unassignedFileCount === 1 ? " is" : "s are"} ready — choose who to send ${app.drafts.unassignedFileCount === 1 ? "it" : "them"} to.`
-                : "Choose a device to start chatting."}
+              {waitingFiles
+                ? `Choose the device to send ${waitingFiles === 1 ? "it" : "them"} to.`
+                : twoPane
+                  ? "Choose a device from the list to read its conversation or send it something."
+                  : "Open the device list to read a conversation or send something."}
             </p>
-            {#if !expanded}
-              <button class="pick-button" onclick={() => (drawerOpen = true)}>Show devices</button>
-            {/if}
-          </div>
+          </EmptyState>
         {:else}
           <Welcome />
         {/if}
@@ -144,9 +156,7 @@
   {/if}
 </div>
 
-{#if drawerOpen && !expanded && app.activeView !== "settings"}
-  <NavDrawer onclose={() => (drawerOpen = false)} />
-{/if}
+<NavDrawer bind:open={drawerOpen} />
 
 <!-- Mounted per opening, so each one starts from the device's saved settings. -->
 {#if editingDevice}
@@ -164,95 +174,68 @@
 <Snackbar message={snackbar.message} seq={snackbar.seq} bind:visible={snackbar.visible} />
 
 <style>
-  .app-shell {
+  .shell {
+    /* The window: a single conversation is the surface itself. */
+    --_canvas: var(--md-sys-color-surface);
     display: flex;
     flex-direction: column;
-    height: 100vh;
-    background: var(--md-sys-color-surface);
+    block-size: 100vh;
+    background-color: var(--_canvas);
     color: var(--md-sys-color-on-surface);
     overflow: hidden;
     user-select: none;
   }
+  /* Lists and panes are surfaces of their own on a canvas one step darker. */
+  .shell-two-pane,
+  .shell-settings {
+    --_canvas: var(--md-sys-color-surface-container);
+  }
+  .content {
+    flex: 1;
+    display: flex;
+    min-block-size: 0;
+  }
 
-  /* ── Panes ── */
+  /* Two panes: the list keeps Material's fixed pane width (360dp, and 412dp
+     from the large window class up; set in the markup, where the breakpoint
+     is), the conversation takes the rest as a surface of its own. */
   .list-pane {
-    width: clamp(260px, 30vw, 340px);
     flex-shrink: 0;
-    min-height: 0;
-    background: var(--md-sys-color-surface-container-low);
-    border-right: 1px solid color-mix(in srgb, var(--md-sys-color-outline-variant) 50%, transparent);
+    min-block-size: 0;
   }
-  .chat-pane {
-    flex: 1;
-    min-width: 0;
-    min-height: 0;
-    display: flex;
-    flex-direction: column;
-  }
-  .pick {
+  .detail-pane {
     flex: 1;
     display: flex;
     flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    gap: 8px;
-    color: var(--md-sys-color-on-surface-variant);
-    font-size: 14px;
+    min-inline-size: 0;
+    min-block-size: 0;
+    background-color: var(--md-sys-color-surface);
   }
-  .pick p {
-    margin: 0;
-  }
-  .pick-button {
-    margin-top: 8px;
-    height: 40px;
-    padding: 0 20px;
-    border: none;
-    border-radius: 20px;
-    background: var(--md-sys-color-secondary-container);
-    color: var(--md-sys-color-on-secondary-container);
-    font: inherit;
-    font-weight: 500;
-    cursor: pointer;
+  .shell-two-pane .detail-pane {
+    margin-block-end: var(--md-spec-layout-margin-compact);
+    margin-inline-end: var(--md-spec-layout-margin-compact);
+    border-radius: var(--md-sys-shape-corner-extra-large);
+    overflow: hidden;
   }
 
-  /* ── Content ── */
-  .content-area {
-    flex: 1;
-    display: flex;
-    flex-direction: row;
-    min-height: 0;
+  /* A translucent window: the canvas lets the backdrop through at the opacity
+     chosen in Settings; panes and bubbles stay solid, so text keeps its
+     contrast. */
+  :global(:root[data-transparent]) .shell {
+    background-color: color-mix(
+      in srgb,
+      var(--_canvas) calc(var(--app-backdrop-opacity, 1) * 100%),
+      transparent
+    );
   }
-  .settings-scroll {
-    flex: 1;
-    overflow-y: auto;
-    padding: 16px;
-    /* Hint compositor for smoother scrolling on WebKitGTK (Linux) */
-    contain: layout paint;
+  :global(:root[data-transparent]) .detail-pane {
+    background-color: color-mix(
+      in srgb,
+      var(--md-sys-color-surface) calc(var(--app-backdrop-opacity, 1) * 100%),
+      transparent
+    );
   }
-
-  .settings-column {
-    max-width: 760px;
-    margin: 0 auto;
-  }
-
-  /* ── Mica mode — transparent backgrounds ── */
-  :global(body.mica-active) {
-    background: transparent !important;
-  }
-  .app-shell.mica-on {
-    background: rgba(0, 0, 0, var(--mica-opacity, 0.7));
-  }
-  .mica-on .list-pane {
-    background: rgba(255, 255, 255, 0.04);
-  }
-  .mica-on .settings-scroll {
-    background: transparent;
-  }
-  .mica-on :global(.bg-surface-container-low) {
-    background: rgba(255, 255, 255, 0.06) !important;
-    backdrop-filter: blur(4px);
-  }
-  .mica-on :global(.shadow-level1) {
-    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3) !important;
+  :global(:root[data-transparent]) .shell:not(.shell-two-pane) .detail-pane {
+    background-color: transparent;
   }
 </style>

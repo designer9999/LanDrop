@@ -19,7 +19,7 @@
   import { tick } from "svelte";
   import Divider from "./Divider.svelte";
   import Icon from "./Icon.svelte";
-  import { menu, placeMenu, type MenuEntry, type MenuItem } from "./menu-state.svelte";
+  import { menu, placeMenu, type MenuItem } from "./menu-state.svelte";
   import { portal } from "./portal";
 
   let surface: HTMLDivElement | undefined = $state();
@@ -28,10 +28,6 @@
   let origin = $state("top left");
 
   const request = $derived(menu.current);
-
-  function isItem(entry: MenuEntry): entry is MenuItem {
-    return typeof entry === "object" && "label" in entry;
-  }
 
   $effect(() => {
     if (!request) return;
@@ -104,9 +100,9 @@
       {@attach portal}
     >
       {#each request.entries as entry, index (index)}
-        {#if entry === "divider"}
+        {#if entry.kind === "divider"}
           <div class="menu-divider"><Divider role="separator" /></div>
-        {:else if isItem(entry)}
+        {:else if entry.kind === "item"}
           <button
             type="button"
             class="menu-item state-layer focus-ring-inner"

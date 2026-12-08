@@ -1,53 +1,45 @@
 <!--
-  The conversation list as a drawer over the chat, for windows too narrow to
-  give it a pane. Choosing a conversation, or clicking outside, closes it.
+  The conversation list as a modal navigation drawer, for windows too narrow
+  to give it a pane (Components/Navigation-Drawer.txt: 360dp wide at most,
+  surface-container-low, level 1, large corners on the trailing side).
+  It opens with focus on the open conversation. Choosing a conversation, the
+  scrim or Escape closes it; the layer, its focus trap and its motion are
+  Overlay's.
 -->
 <script lang="ts">
+  import Overlay from "$lib/ui/Overlay.svelte";
   import ConversationList from "../features/conversations/ConversationList.svelte";
 
   interface Props {
-    onclose: () => void;
+    open: boolean;
   }
 
-  let { onclose }: Props = $props();
+  let { open = $bindable(false) }: Props = $props();
 </script>
 
-<!-- svelte-ignore a11y_click_events_have_key_events -->
-<!-- svelte-ignore a11y_no_static_element_interactions -->
-<div class="scrim" data-modal-layer onclick={onclose}></div>
-<aside class="drawer" aria-label="Conversations">
-  <ConversationList onselect={onclose} />
-</aside>
+<Overlay
+  bind:open
+  placement="start"
+  aria-label="Devices and conversations"
+  class="nav-drawer bg-surface-container-low shadow-level1"
+  initialFocus="[aria-current]"
+>
+  {#snippet children({ close })}
+    <ConversationList onselect={close} />
+  {/snippet}
+</Overlay>
 
 <style>
-  .scrim {
-    position: fixed;
-    inset: 0;
-    z-index: 200;
-    background: color-mix(in srgb, var(--md-sys-color-scrim) 40%, transparent);
-    animation: fade-in 150ms ease-out;
-  }
-  .drawer {
-    position: fixed;
-    top: 0;
-    bottom: 0;
-    left: 0;
-    z-index: 201;
-    width: min(340px, 86vw);
-    background: var(--md-sys-color-surface-container-low);
-    border-radius: 0 28px 28px 0;
-    box-shadow: var(--shadow-level3);
-    animation: drawer-in var(--md-spring-default-spatial-dur) var(--md-spring-default-spatial);
+  /* The surface belongs to Overlay; only its size and shape are set here. A
+     drawer never covers the whole window: a strip of scrim stays to close it. */
+  :global(.nav-drawer) {
+    inline-size: min(
+      var(--md-comp-navigation-drawer-container-width),
+      calc(100% - var(--md-sys-measurement-space700))
+    );
+    /* md.comp.navigation-drawer.container.shape: the large corner, trailing side. */
+    border-start-end-radius: var(--md-sys-shape-corner-large);
+    border-end-end-radius: var(--md-sys-shape-corner-large);
     overflow: hidden;
-  }
-  @keyframes drawer-in {
-    from {
-      transform: translateX(-100%);
-    }
-  }
-  @keyframes fade-in {
-    from {
-      opacity: 0;
-    }
   }
 </style>

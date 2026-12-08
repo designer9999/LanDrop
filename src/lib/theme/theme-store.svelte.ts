@@ -47,6 +47,13 @@ class ThemeState {
   tokens: ThemeColorTokens = $derived(
     generateColorTokens(this.seedColor, this.variant, this.isDark),
   );
+  /**
+   * The same theme's dark scheme, whatever the app is showing: for a part of
+   * the window that is always dark, such as the media viewer.
+   */
+  darkTokens: ThemeColorTokens = $derived(
+    this.isDark ? this.tokens : generateColorTokens(this.seedColor, this.variant, true),
+  );
 
   persist() {
     saveConfig({

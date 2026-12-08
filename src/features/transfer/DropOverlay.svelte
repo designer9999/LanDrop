@@ -1,135 +1,71 @@
 <!--
-  Drag-and-drop overlay with M3 expressive animations.
-  Rendered when files are dragged over the chat area.
+  Shown over the conversation while files are dragged over the window: where
+  they will go if they are dropped. It fades in and its content rises once;
+  nothing keeps moving while the files are held.
 -->
 <script lang="ts">
   import Icon from "$lib/ui/Icon.svelte";
+
+  interface Props {
+    peerAlias: string;
+  }
+
+  let { peerAlias }: Props = $props();
 </script>
 
-<div class="drag-overlay">
-  <div class="drop-border"></div>
-  <div class="drop-content">
-    <div class="drop-icon-ring">
-      <div class="drop-icon">
-        <Icon name="upload_file" size={32} />
-      </div>
+<div class="drop enter-fade" role="status">
+  <div class="drop-zone">
+    <div class="drop-content enter-rise">
+      <span class="drop-mark"><Icon name="upload_file" size={32} /></span>
+      <span class="type-title-large">Drop to attach</span>
+      <span class="drop-hint type-body-medium">
+        The files are added to your message to {peerAlias}. Nothing is sent until you press Send.
+      </span>
     </div>
-    <span class="drop-title">Drop files here</span>
-    <span class="drop-subtitle">Files will be sent to your peer</span>
   </div>
 </div>
 
 <style>
-  .drag-overlay {
+  .drop {
     position: absolute;
     inset: 0;
-    z-index: 20;
+    z-index: var(--app-layer-raised);
+    display: flex;
+    padding: var(--md-spec-layout-margin-compact);
+    background-color: var(--md-sys-color-surface);
+    pointer-events: none;
+  }
+  .drop-zone {
+    flex: 1;
     display: flex;
     align-items: center;
     justify-content: center;
-    background: color-mix(in srgb, var(--md-sys-color-surface) 92%, transparent);
-    backdrop-filter: blur(8px);
-    pointer-events: none;
-    /* M3: expressive default effects — 200ms */
-    animation: overlay-fade 200ms cubic-bezier(0.34, 0.8, 0.34, 1) both;
-  }
-  @keyframes overlay-fade {
-    from {
-      opacity: 0;
-    }
-    to {
-      opacity: 1;
-    }
-  }
-  .drop-border {
-    position: absolute;
-    inset: 16px;
-    border: 2px dashed var(--md-sys-color-primary);
-    border-radius: 24px;
-    opacity: 0.5;
-    /* M3: expressive default spatial — 500ms */
-    animation: border-draw 500ms cubic-bezier(0.38, 1.21, 0.22, 1) both;
-  }
-  @keyframes border-draw {
-    from {
-      inset: 40px;
-      opacity: 0;
-      border-radius: 40px;
-    }
-    to {
-      inset: 16px;
-      opacity: 0.5;
-      border-radius: 24px;
-    }
+    padding: var(--md-spec-layout-margin);
+    border: var(--md-comp-switch-track-outline-width) dashed var(--md-sys-color-primary);
+    border-radius: var(--md-sys-shape-corner-extra-large);
+    background-color: var(--md-sys-color-surface-container);
   }
   .drop-content {
     display: flex;
     flex-direction: column;
     align-items: center;
-    gap: 12px;
-    /* M3: expressive fast spatial — 350ms, staggered 100ms */
-    animation: content-up 350ms cubic-bezier(0.42, 1.67, 0.21, 0.9) 100ms both;
-  }
-  @keyframes content-up {
-    from {
-      opacity: 0;
-      transform: translateY(16px) scale(0.9);
-    }
-    to {
-      opacity: 1;
-      transform: translateY(0) scale(1);
-    }
-  }
-  .drop-icon-ring {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    width: 72px;
-    height: 72px;
-    border-radius: 50%;
-    background: color-mix(in srgb, var(--md-sys-color-primary) 12%, transparent);
-    /* M3: standard easing for continuous ambient loop */
-    animation: ring-pulse 1.5s cubic-bezier(0.2, 0, 0, 1) infinite;
-  }
-  @keyframes ring-pulse {
-    0%,
-    100% {
-      transform: scale(1);
-      box-shadow: 0 0 0 0 color-mix(in srgb, var(--md-sys-color-primary) 20%, transparent);
-    }
-    50% {
-      transform: scale(1.05);
-      box-shadow: 0 0 0 12px color-mix(in srgb, var(--md-sys-color-primary) 0%, transparent);
-    }
-  }
-  .drop-icon {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    width: 52px;
-    height: 52px;
-    border-radius: 50%;
-    background: var(--md-sys-color-primary);
-    color: var(--md-sys-color-on-primary);
-    /* M3: expressive fast spatial — 350ms, staggered 200ms for icon entrance */
-    animation: icon-enter 350ms cubic-bezier(0.42, 1.67, 0.21, 0.9) 200ms both;
-  }
-  @keyframes icon-enter {
-    from {
-      transform: scale(0);
-    }
-    to {
-      transform: scale(1);
-    }
-  }
-  .drop-title {
-    font-size: 16px;
-    font-weight: 500;
+    gap: var(--md-sys-measurement-space100);
+    max-inline-size: var(--app-notice-text-max-width);
     color: var(--md-sys-color-on-surface);
-    letter-spacing: 0.15px;
+    text-align: center;
   }
-  .drop-subtitle {
-    font-size: 12px;
+  .drop-mark {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    inline-size: var(--md-sys-measurement-space900);
+    block-size: var(--md-sys-measurement-space900);
+    margin-block-end: var(--md-sys-measurement-space100);
+    border-radius: var(--md-sys-shape-corner-extra-large);
+    background-color: var(--md-sys-color-primary);
+    color: var(--md-sys-color-on-primary);
+  }
+  .drop-hint {
     color: var(--md-sys-color-on-surface-variant);
   }
 </style>

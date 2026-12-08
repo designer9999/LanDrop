@@ -1,11 +1,13 @@
 <!--
-  The open conversation: header, timeline, composer, drag-and-drop, media
-  viewer and file preview. Offline conversations stay readable.
+  The open conversation: its app bar, the timeline, the composer, files
+  dragged onto the window, and the layers that open from it (media viewer,
+  file preview, the two confirmations). Offline conversations stay readable.
 -->
 <script lang="ts">
   import { onDestroy, onMount, tick } from "svelte";
-  import Icon from "$lib/ui/Icon.svelte";
+  import { appValues } from "$lib/design/tokens";
   import Dialog from "$lib/ui/Dialog.svelte";
+  import EmptyState from "../common/EmptyState.svelte";
   import ChatHeader from "./ChatHeader.svelte";
   import MessageList from "./MessageList.svelte";
   import Composer from "./composer/Composer.svelte";
@@ -34,11 +36,10 @@
   interface Props {
     device: DiscoveredDevice;
     controller: ChatController;
-    compact?: boolean;
     ondevicesettings: (id: string) => void;
   }
 
-  let { device, controller, compact = false, ondevicesettings }: Props = $props();
+  let { device, controller, ondevicesettings }: Props = $props();
 
   const app = getAppState();
 
@@ -47,7 +48,9 @@
   let dragOver = $state(false);
   let highlightId = $state<string | null>(null);
   let viewer = $state<{ items: MessageAttachment[]; index: number } | null>(null);
+  let viewerOpen = $state(false);
   let preview = $state<{ path: string; data: FilePreview | null; loading: boolean } | null>(null);
+  let previewOpen = $state(false);
   let confirmDelete = $state(false);
   let confirmClear = $state(false);
   let highlightTimer: ReturnType<typeof setTimeout> | undefined;
@@ -79,24 +82,26 @@
     );
   }
 
+  function showViewer(items: MessageAttachment[], index: number) {
+    viewer = { items, index };
+    viewerOpen = true;
+  }
+
   function openMedia(_messageId: string, path: string) {
     const items = app.messages
       .forPeer(device.id)
       .flatMap((m) => (m.deleted ? [] : mediaOf(m.attachments)));
     const index = items.findIndex((item) => item.path === path);
-    viewer =
-      index >= 0
-        ? { items, index }
-        : {
-            items: [{ name: fileNameFromPath(path, "media"), path, type: attachmentType(path) }],
-            index: 0,
-          };
+    if (index >= 0) showViewer(items, index);
+    else {
+      showViewer([{ name: fileNameFromPath(path, "media"), path, type: attachmentType(path) }], 0);
+    }
   }
 
   async function openFilePreview(path: string) {
     const kind = attachmentType(path);
     if (kind === "image" || kind === "video") {
-      viewer = { items: [{ name: fileNameFromPath(path, "media"), path, type: kind }], index: 0 };
+      showViewer([{ name: fileNameFromPath(path, "media"), path, type: kind }], 0);
       return;
     }
     const info = await getFileInfo(path).catch(() => null);
@@ -105,6 +110,7 @@
       return;
     }
     preview = { path, data: null, loading: true };
+    previewOpen = true;
     try {
       const data = await readFilePreview(path, 400);
       if (preview?.path === path) preview = { path, data, loading: false };
@@ -123,7 +129,7 @@
       if (list?.reveal(id)) {
         highlightId = id;
         clearTimeout(highlightTimer);
-        highlightTimer = setTimeout(() => (highlightId = null), 1600);
+        highlightTimer = setTimeout(() => (highlightId = null), appValues["highlight-duration"].ms);
       } else {
         notify("The original message is no longer in this conversation");
       }
@@ -203,7 +209,7 @@
 <section class="chat" aria-label="Conversation with {device.alias}">
   <ChatHeader
     {device}
-    {compact}
+    resultCount={filtered ? messages.length : null}
     onsettings={() => ondevicesettings(device.id)}
     onopenfolder={openReceiveFolder}
     onclear={() => (confirmClear = true)}
@@ -212,21 +218,22 @@
 
   {#if messages.length > 0}
     <MessageList bind:this={list} {messages} peerAlias={device.alias} {filtered} {highlightId} />
+  {:else if app.starredOnly}
+    <EmptyState icon="star" title="No starred messages">
+      <p>Star a message from its menu to keep it here, even after the chat is cleared.</p>
+    </EmptyState>
+  {:else if filtered}
+    <EmptyState icon="search_off" title="Nothing found">
+      <p>No message or file name in this conversation contains “{app.messageSearch.trim()}”.</p>
+    </EmptyState>
   {:else}
-    <div class="empty">
-      {#if filtered}
-        <Icon name={app.starredOnly ? "star_outline" : "search_off"} size={36} />
-        <p>
-          {app.starredOnly
-            ? "No starred messages yet. Star a message from its menu to keep it here."
-            : "No messages match your search."}
-        </p>
-      {:else}
-        <div class="empty-mark"><Icon name="waving_hand" size={30} /></div>
-        <p class="empty-title">Say hi to {device.alias}</p>
-        <p>Type a message, paste a screenshot, or drop files anywhere in this window.</p>
-      {/if}
-    </div>
+    <EmptyState icon="waving_hand" title="Say hi to {device.alias}">
+      <p>
+        {device.online
+          ? "Type a message, paste a screenshot, or drop files anywhere in this window."
+          : `${device.alias} is offline. You can write here as soon as it is back.`}
+      </p>
+    </EmptyState>
   {/if}
 
   <Composer
@@ -238,16 +245,22 @@
   />
 
   {#if dragOver && app.activeDeviceOnline}
-    <DropOverlay />
+    <DropOverlay peerAlias={device.alias} />
   {/if}
 </section>
 
 {#if viewer}
-  <MediaViewer items={viewer.items} bind:index={viewer.index} onclose={() => (viewer = null)} />
+  <MediaViewer
+    bind:open={viewerOpen}
+    items={viewer.items}
+    bind:index={viewer.index}
+    onclose={() => (viewer = null)}
+  />
 {/if}
 
 {#if preview}
   <FilePreviewDialog
+    bind:open={previewOpen}
     preview={preview.data}
     path={preview.path}
     loading={preview.loading}
@@ -257,6 +270,8 @@
 
 <Dialog
   bind:open={confirmClear}
+  role="alertdialog"
+  icon="mop"
   headline="Clear this chat?"
   confirmLabel="Clear"
   dismissLabel="Keep"
@@ -271,6 +286,8 @@
 
 <Dialog
   bind:open={confirmDelete}
+  role="alertdialog"
+  icon="delete_forever"
   headline="Delete this conversation?"
   confirmLabel="Delete"
   dismissLabel="Keep"
@@ -287,42 +304,9 @@
   .chat {
     position: relative;
     flex: 1;
-    min-width: 0;
-    min-height: 0;
     display: flex;
     flex-direction: column;
-  }
-  .empty {
-    flex: 1;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    gap: 6px;
-    padding: 24px;
-    text-align: center;
-    color: var(--md-sys-color-on-surface-variant);
-    font-size: 14px;
-  }
-  .empty p {
-    margin: 0;
-    max-width: 320px;
-  }
-  .empty-mark {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    width: 64px;
-    height: 64px;
-    margin-bottom: 8px;
-    border-radius: 22px;
-    background: var(--md-sys-color-tertiary-container);
-    color: var(--md-sys-color-on-tertiary-container);
-  }
-  .empty-title {
-    font-size: 18px;
-    font-weight: 600;
-    font-variation-settings: "wdth" 110;
-    color: var(--md-sys-color-on-surface);
+    min-inline-size: 0;
+    min-block-size: 0;
   }
 </style>
