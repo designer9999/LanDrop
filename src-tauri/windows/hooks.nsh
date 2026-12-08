@@ -44,9 +44,10 @@
 ; (installMode "currentUser"), so this installer runs without elevation and
 ; `netsh advfirewall firewall add|delete rule` can only fail with "requires
 ; elevation". Inbound access comes from Windows' own first-run prompt
-; (private networks) or from the in-app helper in src/commands/firewall.rs,
-; which adds the rules "LanDrop (LAN and Tailscale)" and "LanDrop discovery
-; (LAN)" after the user approves a UAC prompt.
+; (private networks) or from the in-app helper (Settings > Tailscale > Allow,
+; src-tauri/src/platform/windows/firewall.rs), which adds the rules
+; "LanDrop (LAN and Tailscale)" and "LanDrop discovery (LAN)" after the user
+; approves a UAC prompt.
 !macro NSIS_HOOK_POSTINSTALL
   ; Both executable and URI must remain separately quoted. No cmd.exe or
   ; PowerShell is involved. SHCTX follows the installer's user/machine scope.

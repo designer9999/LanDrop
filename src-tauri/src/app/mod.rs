@@ -68,10 +68,20 @@ pub(crate) fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Erro
     let identity = DeviceIdentity::load_or_create(&data_dir);
 
     // The message history opens on the blocking pool; a command that comes
-    // first waits for it.
+    // first waits for it. Then the voice notes no stored message shows from
+    // earlier runs go: drafts are not saved, so a recording left in one when
+    // the app quit is reachable by nothing.
     let history = History::new(data_dir.join(HISTORY_FILE));
     app.manage(history.clone());
-    tauri::async_runtime::spawn_blocking(move || history.open_now());
+    let started = std::time::SystemTime::now();
+    let voice_directory = crate::media::voice::voice_directory(&data_dir);
+    tauri::async_runtime::spawn_blocking(move || {
+        history.open_now();
+        let removed = history.sweep_voice_notes(&voice_directory, started);
+        if removed > 0 {
+            tracing::info!(removed, "deleted voice notes that no message shows");
+        }
+    });
 
     app.manage(LanService::new(handle, identity, data_dir));
 

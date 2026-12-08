@@ -16,9 +16,8 @@
 
   `bold` draws the icon at 40dp, the extra-large size's icon and one of the
   optical sizes Material Symbols are drawn for, in the same container (the
-  side padding gives way so the shape stays as wide as it is tall). The icon
-  font ships only its 48dp master, so a 24dp stroke comes out thin; this is
-  for an icon that has to hold up over a picture.
+  side padding gives way so the shape stays as wide as it is tall). It is for
+  an icon that has to hold up over a picture.
 -->
 <script lang="ts">
   import type { Snippet } from "svelte";

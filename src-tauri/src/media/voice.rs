@@ -2,15 +2,20 @@
 //! received as one, each a file of its own in the app data `voice/` folder,
 //! never in Downloads or a per-device receive folder. They are app-owned
 //! copies: `store::delete_history_copies` removes one when the last message
-//! that shows it goes.
+//! that shows it goes, and `sweep_unshown` at startup removes those no message
+//! ever came to show (a recording left in a draft when the app quit).
 
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 use super::scope::is_audio_name;
 use crate::error::AppError;
 
 /// The folder's name under the app data directory.
 const VOICE_DIR: &str = "voice";
+
+/// How every name in the folder starts (`voice_note_name`).
+const VOICE_NOTE_PREFIX: &str = "voice-note-";
 
 /// Largest voice note kept as one, recorded or received. Fifteen minutes of
 /// AAC at 64 kbit/s is about 7 MB; a larger audio file is an ordinary file.
@@ -60,9 +65,52 @@ pub(crate) fn voice_note_name(extension: &str) -> String {
         .take(8)
         .collect();
     format!(
-        "voice-note-{}-{random}.{extension}",
+        "{VOICE_NOTE_PREFIX}{}-{random}.{extension}",
         chrono::Local::now().format("%Y%m%d-%H%M%S")
     )
+}
+
+/// Delete the voice notes in `directory` that no message shows and that were
+/// made before `made_before` (this run of the app). Drafts are not saved, so
+/// a recording kept as a draft when the app quit is shown by nothing and
+/// reachable by nothing. Only the folder's own files are considered: regular
+/// files directly inside it with a voice-note name and an audio extension
+/// (part files and anything else stay). `is_shown` says whether a stored
+/// message names a file; when it cannot tell it must answer true. Returns how
+/// many were deleted.
+pub(crate) fn sweep_unshown(
+    directory: &Path,
+    made_before: SystemTime,
+    mut is_shown: impl FnMut(&str) -> bool,
+) -> usize {
+    let Ok(entries) = std::fs::read_dir(directory) else {
+        return 0;
+    };
+    let mut removed = 0;
+    for entry in entries.flatten() {
+        if !entry.file_type().is_ok_and(|kind| kind.is_file()) {
+            continue;
+        }
+        let file_name = entry.file_name();
+        let Some(name) = file_name.to_str() else {
+            continue;
+        };
+        if !name.starts_with(VOICE_NOTE_PREFIX) || !is_audio_name(name) {
+            continue;
+        }
+        let earlier = entry
+            .metadata()
+            .and_then(|metadata| metadata.modified())
+            .is_ok_and(|modified| modified < made_before);
+        if !earlier || is_shown(name) {
+            continue;
+        }
+        match std::fs::remove_file(entry.path()) {
+            Ok(()) => removed += 1,
+            Err(error) => tracing::debug!(%error, "a voice note no message shows was not deleted"),
+        }
+    }
+    removed
 }
 
 /// The name a received file is stored under as a voice note, or `None` when
@@ -209,6 +257,66 @@ mod tests {
         assert!(check_recording_size(MAX_VOICE_NOTE_BYTES).is_ok());
         let error = check_recording_size(MAX_VOICE_NOTE_BYTES + 1).unwrap_err();
         assert_eq!(error.to_string(), "The recording is too large");
+    }
+
+    fn file_made_at(path: &Path, at: SystemTime) {
+        std::fs::write(path, b"audio").unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(path)
+            .unwrap()
+            .set_modified(at)
+            .unwrap();
+    }
+
+    #[test]
+    fn only_earlier_voice_notes_that_no_message_shows_are_swept() {
+        let directory = created_test_directory("voice-sweep");
+        let started = SystemTime::now();
+        let hour = std::time::Duration::from_secs(3600);
+        let earlier = started - hour;
+
+        let shown = directory.join("voice-note-20261201-101010-aaaaaaaa.m4a");
+        let draft = directory.join("voice-note-20261201-101011-bbbbbbbb.weba");
+        let this_run = directory.join("voice-note-20261208-121212-cccccccc.m4a");
+        let not_ours = directory.join("interview.m4a");
+        let part = directory.join("voice-note-20261201-101012-dddddddd.m4a.part");
+        file_made_at(&shown, earlier);
+        file_made_at(&draft, earlier);
+        file_made_at(&this_run, started + hour);
+        file_made_at(&not_ours, earlier);
+        file_made_at(&part, earlier);
+        let folder = directory.join("voice-note-20261201-101013-eeeeeeee.m4a");
+        std::fs::create_dir(&folder).unwrap();
+
+        let mut asked = Vec::new();
+        let removed = sweep_unshown(&directory, started, |name| {
+            asked.push(name.to_string());
+            name == "voice-note-20261201-101010-aaaaaaaa.m4a"
+        });
+
+        assert_eq!(removed, 1);
+        assert!(!draft.exists(), "a draft left at quit is swept");
+        for kept in [&shown, &this_run, &not_ours, &part, &folder] {
+            assert!(kept.exists(), "{}", kept.display());
+        }
+        // Only the folder's own, earlier notes are looked up.
+        asked.sort();
+        assert_eq!(
+            asked,
+            [
+                "voice-note-20261201-101010-aaaaaaaa.m4a",
+                "voice-note-20261201-101011-bbbbbbbb.weba"
+            ]
+        );
+
+        // When nothing can say, everything stays.
+        assert_eq!(sweep_unshown(&directory, started, |_| true), 0);
+        assert_eq!(
+            sweep_unshown(&directory.join("missing"), started, |_| false),
+            0
+        );
+        std::fs::remove_dir_all(directory).unwrap();
     }
 
     #[tokio::test(flavor = "current_thread")]

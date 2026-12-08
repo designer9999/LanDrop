@@ -141,6 +141,25 @@ fn write_failed(error: rusqlite::Error) -> AppError {
     AppError::storage(format!("Message history could not be saved: {error}"))
 }
 
+/// The tag a damaged database is moved aside with (`<file>.corrupt-<secs>`).
+const DAMAGED_TAG: &str = "corrupt";
+
+/// Whether a damaged copy of the database at `path` was ever moved aside
+/// beside it, so messages may exist that the open database does not hold.
+/// True as well when the folder cannot be read.
+pub(crate) fn has_damaged_copy(path: &Path) -> bool {
+    let (Some(folder), Some(name)) = (path.parent(), path.file_name()) else {
+        return true;
+    };
+    let prefix = format!("{}.{DAMAGED_TAG}-", name.to_string_lossy());
+    let Ok(entries) = std::fs::read_dir(folder) else {
+        return true;
+    };
+    entries
+        .flatten()
+        .any(|entry| entry.file_name().to_string_lossy().starts_with(&prefix))
+}
+
 impl HistoryDb {
     /// Open the database at `path`, creating it when there is none. A file
     /// that is not a database or fails SQLite's quick check is moved aside to
@@ -159,7 +178,7 @@ impl HistoryDb {
             Err(OpenError::Damaged(reason)) => reason,
         };
         tracing::warn!(path = %path.display(), %damage, "message history is damaged; moving it aside");
-        let aside = aside::move_aside(path, "corrupt", now_secs, SIDECARS).map_err(|error| {
+        let aside = aside::move_aside(path, DAMAGED_TAG, now_secs, SIDECARS).map_err(|error| {
             open_failed(format!(
                 "it is damaged ({damage}) and could not be moved aside: {error}"
             ))
@@ -356,6 +375,18 @@ impl HistoryDb {
         Ok(meta_value(&self.conn, META_IMPORTED)
             .map_err(read_failed)?
             .is_some())
+    }
+
+    /// Whether any stored message contains `text` as it is written, such as
+    /// the name of a file one of them shows.
+    pub(crate) fn mentions(&self, text: &str) -> Result<bool, AppError> {
+        self.conn
+            .query_row(
+                "SELECT EXISTS (SELECT 1 FROM messages WHERE instr(body, ?1) > 0)",
+                [text],
+                |row| row.get(0),
+            )
+            .map_err(read_failed)
     }
 
     pub(crate) fn stats(&self) -> Result<HistoryStats, AppError> {

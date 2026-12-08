@@ -5,6 +5,7 @@
   nothing changes until Save.
 -->
 <script lang="ts">
+  import { tick } from "svelte";
   import Button from "$lib/ui/Button.svelte";
   import Dialog from "$lib/ui/Dialog.svelte";
   import Icon from "$lib/ui/Icon.svelte";
@@ -53,6 +54,19 @@
   let avatarIcon = $derived(device.avatarIcon);
   let outFolder = $derived(device.outFolder ?? "");
   let confirmingForget = $state(false);
+  let forgetSection: HTMLElement | undefined = $state();
+
+  /**
+   * Swap "Forget this device" and its confirmation. The button that was
+   * pressed goes away, so the keyboard moves to the safe choice that takes
+   * its place (Keep, or the forget button again), which also scrolls the
+   * confirmation into view when the dialog is short.
+   */
+  async function setConfirmingForget(confirming: boolean) {
+    confirmingForget = confirming;
+    await tick();
+    forgetSection?.querySelector<HTMLElement>("[data-forget-focus]")?.focus();
+  }
 
   const initial = $derived([...device.alias.trim()][0]?.toUpperCase() ?? "?");
   const kind = $derived(device.deviceType === "mobile" ? "Phone or tablet" : "Computer");
@@ -181,7 +195,7 @@
       {/if}
     </section>
 
-    <section class="forget">
+    <section class="forget" bind:this={forgetSection}>
       {#if confirmingForget}
         <p class="hint type-body-medium" role="alert">
           Forget {device.alias}? Its messages here are deleted too. Received files stay where they
@@ -189,10 +203,12 @@
         </p>
         <div class="forget-actions">
           <Button variant="error" onclick={handleForget}>Forget</Button>
-          <Button variant="text" onclick={() => (confirmingForget = false)}>Keep</Button>
+          <Button variant="text" data-forget-focus onclick={() => setConfirmingForget(false)}>
+            Keep
+          </Button>
         </div>
       {:else}
-        <Button variant="outlined" onclick={() => (confirmingForget = true)}>
+        <Button variant="outlined" data-forget-focus onclick={() => setConfirmingForget(true)}>
           <Icon name="delete_forever" />
           Forget this device
         </Button>

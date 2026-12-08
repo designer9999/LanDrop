@@ -402,20 +402,71 @@ fn unit_id(first_message: &Message) -> Option<&str> {
     }
 }
 
+/// How long a refused text or chat sender is given to finish its unit.
+const REFUSAL_DRAIN: Duration = Duration::from_secs(2);
+
 /// Every transfer slot is taken: tell the sender, if its unit has an id.
 async fn refuse_busy(conn: &mut Connection, first_message: &Message) {
-    // Best effort: a text sender reads this after its `done`.
-    if let Some(id) = unit_id(first_message) {
-        crate::logging::debug_on_err(
-            send_ack(conn, id, Err("receiver is busy")).await,
-            "tell a sender that the receiver is busy",
-        );
+    let Some(id) = unit_id(first_message) else {
+        return;
+    };
+    // A text or chat sender has written its `done` and waits for the ack.
+    // Read the `done` first: closing with it unread resets the connection,
+    // which can discard the refusal before the sender reads it, and a 2.0.x
+    // sender takes a reset after `done` for "sent". A batch sender is still
+    // streaming and sees the close as a failure either way.
+    if matches!(first_message, Message::Text { .. } | Message::Chat { .. }) {
+        let drained = time::timeout(REFUSAL_DRAIN, super::unit::expect_unit_end(conn, true)).await;
+        if !matches!(drained, Ok(Ok(()))) {
+            tracing::debug!("a refused sender did not end its unit");
+        }
     }
+    // Best effort.
+    crate::logging::debug_on_err(
+        send_ack(conn, id, Err("receiver is busy")).await,
+        "tell a sender that the receiver is busy",
+    );
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_refused_text_sender_reads_the_refusal_after_its_done() {
+        let (client, server) = crate::test_support::tcp_pair().await;
+        let mut sender = Connection::from_stream(client);
+        let mut receiver = Connection::from_stream(server);
+        // A 2.0.x sender writes its whole unit and then waits for the ack.
+        // A reset in place of the ack is "sent" to it: a lost message that
+        // shows a check mark.
+        sender
+            .send_message(&Message::Text {
+                text: "hi".into(),
+                id: Some("m1".into()),
+                reply_to: None,
+                reply_preview: None,
+                sent_at: None,
+            })
+            .await
+            .unwrap();
+        sender.send_message(&Message::Done).await.unwrap();
+
+        let first = receiver.recv_message().await.unwrap().unwrap();
+        refuse_busy(&mut receiver, &first).await;
+        drop(receiver);
+
+        match sender.recv_message().await {
+            Ok(Some(Message::Ack { id, ok, error })) => {
+                assert_eq!(id, "m1");
+                assert!(!ok);
+                assert_eq!(error.as_deref(), Some("receiver is busy"));
+            }
+            other => panic!("the refusal was lost: {other:?}"),
+        }
+        // Closed cleanly, not reset with the sender's `done` unread.
+        assert!(matches!(sender.recv_message().await, Ok(None)));
+    }
 
     #[tokio::test(flavor = "current_thread")]
     async fn a_port_that_cannot_be_bound_is_an_error_for_the_caller() {

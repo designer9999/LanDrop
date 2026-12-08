@@ -5,6 +5,7 @@
  */
 import { sanitizeVoiceMeta } from "$lib/audio/voice";
 import { fileNameFromPath, isAudio, isImage, isVideo } from "$lib/utils/file-utils";
+import { clipText, wellFormed } from "$lib/utils/text";
 import { PEER_COLORS, placeholderDevice } from "$lib/state/model";
 import type {
   DiscoveredDevice,
@@ -33,8 +34,12 @@ function isAttachmentType(value: unknown): value is MessageAttachment["type"] {
   );
 }
 
+/**
+ * A string field, holding whole characters only: half of one would make the
+ * history database refuse every write it is part of (utils/text.ts).
+ */
 function stringValue(value: unknown, fallback = ""): string {
-  return typeof value === "string" ? value : fallback;
+  return typeof value === "string" ? wellFormed(value) : fallback;
 }
 
 function numberValue(value: unknown): number | undefined {
@@ -131,7 +136,7 @@ export function sanitizeMessage(raw: unknown): MessageEntry | null {
   const status = sanitizeStatus(raw.status);
   if (status) message.status = status;
   const error = stringValue(raw.error);
-  if (error && status === "failed") message.error = error.slice(0, 300);
+  if (error && status === "failed") message.error = clipText(error, 300);
   if (status === "failed" && raw.status !== "failed") {
     message.error = "Interrupted when LanDrop closed";
   }
@@ -139,15 +144,15 @@ export function sanitizeMessage(raw: unknown): MessageEntry | null {
   const replyTo = stringValue(raw.replyTo);
   if (replyTo) {
     message.replyTo = replyTo;
-    const replyPreview = stringValue(raw.replyPreview).slice(0, 200);
+    const replyPreview = clipText(stringValue(raw.replyPreview), 200);
     if (replyPreview) message.replyPreview = replyPreview;
   }
   const editedAt = stringValue(raw.editedAt);
   if (editedAt) message.editedAt = editedAt;
 
   if (isRecord(raw.reactions)) {
-    const mine = stringValue(raw.reactions.mine).slice(0, 16);
-    const theirs = stringValue(raw.reactions.theirs).slice(0, 16);
+    const mine = clipText(stringValue(raw.reactions.mine), 16);
+    const theirs = clipText(stringValue(raw.reactions.theirs), 16);
     if (mine || theirs) {
       message.reactions = {};
       if (mine) message.reactions.mine = mine;
@@ -156,9 +161,9 @@ export function sanitizeMessage(raw: unknown): MessageEntry | null {
   }
 
   if (Array.isArray(raw.sendPaths)) {
-    const sendPaths = raw.sendPaths.filter(
-      (path): path is string => typeof path === "string" && path.length > 0,
-    );
+    const sendPaths = raw.sendPaths
+      .filter((path): path is string => typeof path === "string" && path.length > 0)
+      .map(wellFormed);
     if (sendPaths.length > 0) message.sendPaths = sendPaths.slice(0, 1000);
   }
   return message;

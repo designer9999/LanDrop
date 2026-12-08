@@ -42,6 +42,21 @@ describe("incoming messages", () => {
     expect(next[0]).toMatchObject({ replyTo: "unknown", replyPreview: "the plan" });
   });
 
+  it("shortens a peer's long reply preview without cutting a character in half", () => {
+    const next = applyIncomingText(
+      [],
+      {
+        peerId: "alice",
+        text: "yes",
+        id: "m2",
+        replyTo: "q1",
+        replyPreview: `${"a".repeat(199)}😀`,
+      },
+      T0,
+    );
+    expect(next[0].replyPreview).toBe("a".repeat(199));
+  });
+
   it("assigns a local ID to messages from older peers", () => {
     const next = applyIncomingText([], { peerId: "alice", text: "legacy" }, T0);
     expect(next[0].id).toMatch(/[0-9a-f-]{36}/);
@@ -188,6 +203,14 @@ describe("peer chat events", () => {
     expect(reacted[0].reactions).toEqual({ theirs: "👍" });
     const cleared = applyChatEvent(reacted, "alice", { kind: "react", id: "m1", emoji: null }, T1);
     expect(cleared[0].reactions).toBeUndefined();
+    // A long one is shortened between characters, never inside one.
+    const long = applyChatEvent(
+      [received("m1")],
+      "alice",
+      { kind: "react", id: "m1", emoji: `${"x".repeat(15)}😀` },
+      T1,
+    );
+    expect(long[0].reactions).toEqual({ theirs: "x".repeat(15) });
     expect(
       applyChatEvent([sent("m1", "bob")], "alice", { kind: "react", id: "m1", emoji: "👍" }, T1)[0]
         .reactions,

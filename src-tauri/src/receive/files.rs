@@ -24,11 +24,13 @@ const RECEIVE_WRITE_BUFFER_BYTES: usize = 1024 * 1024;
 /// A file body must make progress: in every window of this length at least
 /// `MIN_FILE_BYTES_PER_WINDOW` must arrive, or the file must complete. A read
 /// timeout alone lets a sender hold a session slot for ever by sending one
-/// byte just inside it. 64 KiB per 30 s is about 2 KiB/s (17 kbit/s), far
+/// byte just inside it. 64 KiB per 60 s is about 1 KiB/s (9 kbit/s), far
 /// below any working LAN, Wi-Fi or relayed Tailscale link, so only a stalled
-/// or deliberately dripping stream is dropped; a silent one is dropped after
-/// one window instead of the 120 s read timeout used before.
-const FILE_PROGRESS_WINDOW: Duration = Duration::from_secs(30);
+/// or deliberately dripping stream is dropped. A silence survives for one to
+/// two windows, depending on where it falls (the 120 s read timeout of 2.0.1
+/// allowed 120 s): a Wi-Fi drop that TCP rides out, or a sender whose disk
+/// read blocks for a while, must not fail a large transfer.
+const FILE_PROGRESS_WINDOW: Duration = Duration::from_secs(60);
 const MIN_FILE_BYTES_PER_WINDOW: u64 = 64 * 1024;
 
 /// Most entries a `lan_files_received` event lists; the rest are only counted
@@ -703,12 +705,13 @@ mod tests {
             assert!(steady.check(now).is_ok(), "window met its minimum");
         }
 
-        // One byte every 29 s (the old 120 s idle timeout never fired).
+        // One byte just inside every window: a read timeout never fires.
+        let drip_every = FILE_PROGRESS_WINDOW - second;
         let mut drip = StallDetector::new(start);
         drip.add(1);
-        assert!(drip.check(start + second * 29).is_ok());
+        assert!(drip.check(start + drip_every).is_ok());
         drip.add(1);
-        let error = drip.check(start + second * 58).unwrap_err().to_string();
+        let error = drip.check(start + drip_every * 2).unwrap_err().to_string();
         assert!(error.contains("stalled"), "{error}");
 
         // Silence: the window ends with nothing received.
@@ -720,6 +723,27 @@ mod tests {
         burst.add(MIN_FILE_BYTES_PER_WINDOW * 1000);
         assert!(burst.check(start + FILE_PROGRESS_WINDOW).is_ok());
         assert!(burst.check(start + FILE_PROGRESS_WINDOW * 2).is_err());
+    }
+
+    #[test]
+    fn a_pause_of_most_of_a_minute_in_a_file_body_is_survived() {
+        use super::{MIN_FILE_BYTES_PER_WINDOW, StallDetector};
+        let start = tokio::time::Instant::now();
+        let second = std::time::Duration::from_secs(1);
+
+        // A Wi-Fi drop that TCP rides out, or a sender whose disk read blocks
+        // (a cloud file downloading): 45 s of silence that starts just
+        // before a window closes. LanDrop 2.0.1 allowed 120 s of silence.
+        let mut pause = StallDetector::new(start);
+        pause.add(MIN_FILE_BYTES_PER_WINDOW);
+        let resumed = start + second * (29 + 45);
+        // The receive loop closes every window that ends during the silence.
+        while pause.deadline() <= resumed {
+            let at = pause.deadline();
+            assert!(pause.check(at).is_ok(), "dropped {:?} in", at - start);
+        }
+        pause.add(MIN_FILE_BYTES_PER_WINDOW);
+        assert!(pause.check(resumed).is_ok());
     }
 
     #[tokio::test(flavor = "current_thread")]

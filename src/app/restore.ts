@@ -193,9 +193,12 @@ export async function restoreSavedState(context: RestoreContext): Promise<void> 
   }
 
   if (snapshotRead.status === "rejected") {
+    // Safe only once their move out of a version 2 file has run: until then
+    // the file that cannot be read may be the one that holds them.
+    const messagesSafe = historyRead.status === "fulfilled" && historyRead.value.imported;
     notices.push({
       rank: 4,
-      message: historyOpen
+      message: messagesSafe
         ? "Couldn't read your settings and devices, so they won't be saved this session. Your messages are safe."
         : "Couldn't read your settings and devices, so they won't be saved this session.",
       action: { label: "Reset", run: () => void resetUnreadableState(context) },

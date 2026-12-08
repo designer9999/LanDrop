@@ -6,8 +6,9 @@ pub(crate) mod app_state;
 mod aside;
 pub(crate) mod history;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::SystemTime;
 
 use serde::Serialize;
 use serde_json::Value;
@@ -79,6 +80,28 @@ impl History {
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         state.get_or_insert_with(|| self.inner.open());
+    }
+
+    /// Delete the voice notes in `directory` that no stored message shows,
+    /// made before `made_before` (`media::voice::sweep_unshown`). Only when
+    /// the history is what it was: not when it failed to open, and not when
+    /// a damaged database was ever moved aside, since the messages that one
+    /// holds may still show them. Blocking; returns how many were deleted.
+    pub(crate) fn sweep_voice_notes(&self, directory: &Path, made_before: SystemTime) -> usize {
+        let state = self
+            .inner
+            .state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let Some(Ok(opened)) = state.as_ref() else {
+            return 0;
+        };
+        if opened.quarantined.is_some() || history::has_damaged_copy(&self.inner.path) {
+            return 0;
+        }
+        crate::media::voice::sweep_unshown(directory, made_before, |name| {
+            opened.db.mentions(name).unwrap_or(true)
+        })
     }
 
     async fn run<T: Send + 'static>(
@@ -153,6 +176,8 @@ mod tests {
     use crate::error::AppError;
     use crate::test_support::created_test_directory;
     use serde_json::json;
+    use std::path::{Path, PathBuf};
+    use std::time::{Duration, SystemTime};
 
     fn message(id: &str) -> serde_json::Value {
         json!({
@@ -205,6 +230,83 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(serde_json::to_value(page).unwrap(), json!([message("m1")]));
+
+        drop(history);
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    fn voice_message(id: &str, path: &Path) -> serde_json::Value {
+        json!({
+            "id": id,
+            "peerId": "alice",
+            "direction": "sent",
+            "text": "",
+            "timestamp": "2026-12-08T10:00:00.000Z",
+            "attachments": [
+                { "name": "voice-note.m4a", "path": path.to_string_lossy(), "type": "audio" }
+            ],
+        })
+    }
+
+    /// A voice note recorded an hour ago, before this run of the app.
+    fn earlier_voice_note(directory: &Path, name: &str) -> PathBuf {
+        let path = directory.join(name);
+        std::fs::write(&path, b"audio").unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(SystemTime::now() - Duration::from_secs(3600))
+            .unwrap();
+        path
+    }
+
+    #[tokio::test]
+    async fn voice_notes_no_stored_message_shows_are_swept_only_from_a_sound_history() {
+        let directory = created_test_directory("history-voice-sweep");
+        let voice = directory.join("voice");
+        std::fs::create_dir(&voice).unwrap();
+        let shown = earlier_voice_note(&voice, "voice-note-20261201-101010-aaaaaaaa.m4a");
+        let draft = earlier_voice_note(&voice, "voice-note-20261201-101011-bbbbbbbb.m4a");
+        let history = History::new(directory.join(HISTORY_FILE));
+        history.open_now();
+        history
+            .apply(vec![voice_message("m1", &shown)], Vec::new())
+            .await
+            .unwrap();
+
+        // A damaged database moved aside, now or in an earlier run, may still show them.
+        let damaged = directory.join(format!("{HISTORY_FILE}.corrupt-7"));
+        std::fs::write(&damaged, b"not a database").unwrap();
+        assert_eq!(history.sweep_voice_notes(&voice, SystemTime::now()), 0);
+        assert!(draft.exists());
+
+        std::fs::remove_file(&damaged).unwrap();
+        assert_eq!(history.sweep_voice_notes(&voice, SystemTime::now()), 1);
+        assert!(shown.exists(), "a stored message shows it");
+        assert!(!draft.exists(), "no message shows it");
+
+        drop(history);
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn a_history_that_did_not_open_sweeps_nothing() {
+        let directory = created_test_directory("history-voice-sweep-failed");
+        let path = directory.join(HISTORY_FILE);
+        {
+            let conn = rusqlite::Connection::open(&path).unwrap();
+            conn.pragma_update(None, "user_version", 99).unwrap();
+        }
+        let voice = directory.join("voice");
+        std::fs::create_dir(&voice).unwrap();
+        let note = earlier_voice_note(&voice, "voice-note-20261201-101010-aaaaaaaa.m4a");
+
+        let history = History::new(path);
+        assert_eq!(history.sweep_voice_notes(&voice, SystemTime::now()), 0);
+        history.open_now();
+        assert_eq!(history.sweep_voice_notes(&voice, SystemTime::now()), 0);
+        assert!(note.exists());
 
         drop(history);
         std::fs::remove_dir_all(directory).unwrap();

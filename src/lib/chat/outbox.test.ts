@@ -87,6 +87,26 @@ describe("sending the draft", () => {
     expect(app.draft.replyingTo).toBeNull();
   });
 
+  it("quotes a long message with a preview that never ends in half a character", async () => {
+    // Cut inside the emoji, the preview would hold a lone surrogate, which
+    // the backend's JSON parser refuses: the send and every history write fail.
+    const { app, controller, ports } = setupChat();
+    app.messages.receiveText({
+      peerId: laptop.id,
+      text: `${"a".repeat(199)}😀 and more`,
+      id: "q1",
+    });
+    app.draft.setReplyTo("q1");
+    app.draft.text = "yes";
+
+    await controller.sendDraft();
+
+    const preview = ports.sendText.mock.calls[0][2].replyPreview ?? "";
+    expect(preview).toBe("a".repeat(199));
+    expect(preview.isWellFormed()).toBe(true);
+    expect(app.messages.all[1].replyPreview).toBe(preview);
+  });
+
   it("does nothing for an empty draft", async () => {
     const { app, controller, ports } = setupChat();
     app.draft.text = "   ";

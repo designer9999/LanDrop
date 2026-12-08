@@ -328,6 +328,24 @@ describe("what the history database stores", () => {
     });
   });
 
+  it("holds only whole characters: the backend's JSON parser refuses half of one", () => {
+    // Half an emoji, as a cut at 200 characters or a broken source leaves it.
+    const half = "😀".slice(0, 1);
+    const stored = storedMessage({
+      ...message,
+      text: `broken ${half} text`,
+      replyTo: "q1",
+      replyPreview: `${"a".repeat(199)}😀`,
+      reactions: { mine: `${"x".repeat(15)}😀`, theirs: half },
+      attachments: [{ name: `clip${half}.png`, path: "C:\\pics\\clip.png", type: "image" }],
+    });
+    expect(JSON.stringify(stored)).not.toMatch(/\\ud[89a-f]/i);
+    expect(stored?.text).toBe("broken \uFFFD text");
+    expect(stored?.replyPreview).toBe("a".repeat(199));
+    expect(stored?.reactions).toEqual({ mine: "x".repeat(15), theirs: "\uFFFD" });
+    expect(stored?.attachments?.[0].name).toBe("clip\uFFFD.png");
+  });
+
   it("is within the bounds the database checks", () => {
     expect(isStorable(message)).toBe(true);
     expect(isStorable({ ...message, id: "x".repeat(256) })).toBe(true);

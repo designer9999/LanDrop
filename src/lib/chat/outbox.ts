@@ -10,7 +10,7 @@ import { errorCode } from "$lib/platform/bridge";
 import { errorText } from "$lib/utils/errors";
 import { attachmentsFromSelection, voiceOf } from "./attachments";
 import { sendFailureText } from "./delivery";
-import { messagePreview } from "./message-reducers";
+import { replyPreviewFor } from "./message-reducers";
 import type { ChatPorts } from "./ports";
 import type { ProgressTracker } from "./progress-tracker.svelte";
 
@@ -70,7 +70,7 @@ export class Outbox {
       attachments: attachmentsFromSelection(files),
       status: "sending",
       replyTo: draft.replyTo,
-      replyPreview: quoted ? messagePreview(quoted).slice(0, 200) || undefined : undefined,
+      replyPreview: replyPreviewFor(quoted),
       sendPaths: files.length > 0 ? files.map((file) => file.path) : undefined,
     });
     await this.#deliver(message, device);
@@ -105,7 +105,7 @@ export class Outbox {
       attachments: attachmentsFromSelection([file]),
       status: "sending",
       replyTo,
-      replyPreview: quoted ? messagePreview(quoted).slice(0, 200) || undefined : undefined,
+      replyPreview: replyPreviewFor(quoted),
       sendPaths: [file.path],
     });
     await this.#deliver(message, device);

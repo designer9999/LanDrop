@@ -6,6 +6,7 @@
  */
 import type { MessageAttachment, MessageEntry, MessageStatus } from "$lib/state/model";
 import { voiceLabel } from "$lib/audio/voice";
+import { clipText } from "$lib/utils/text";
 import { plainText } from "./rich-text";
 
 export interface IncomingText {
@@ -26,7 +27,7 @@ function withReply(
   if (!replyTo) return;
   entry.replyTo = replyTo;
   const preview = replyPreview?.trim();
-  if (preview) entry.replyPreview = preview.slice(0, MAX_REPLY_PREVIEW);
+  if (preview) entry.replyPreview = clipText(preview, MAX_REPLY_PREVIEW);
 }
 
 export interface IncomingFiles {
@@ -207,7 +208,7 @@ export function applyChatEvent(
     const existing = messages[index];
     if (existing.deleted) return messages;
     const reactions = { ...existing.reactions };
-    if (event.emoji) reactions.theirs = event.emoji.slice(0, 16);
+    if (event.emoji) reactions.theirs = clipText(event.emoji, 16);
     else delete reactions.theirs;
     const next: MessageEntry = { ...existing, reactions };
     if (!reactions.mine && !reactions.theirs) delete next.reactions;
@@ -363,6 +364,14 @@ export function messagePreview(message: MessageEntry | undefined): string {
   if (images === attachments.length) return `${images} photos`;
   if (videos === attachments.length) return `${videos} videos`;
   return `${attachments.length} items`;
+}
+
+/**
+ * The preview a reply carries of the message it answers, for a peer (or a
+ * later restart) without that message: shortened between characters.
+ */
+export function replyPreviewFor(quoted: MessageEntry | undefined): string | undefined {
+  return quoted ? clipText(messagePreview(quoted), MAX_REPLY_PREVIEW) || undefined : undefined;
 }
 
 /**

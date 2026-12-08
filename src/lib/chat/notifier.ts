@@ -6,6 +6,7 @@
  */
 import type { AppState } from "$lib/state/app-state.svelte";
 import { errorText } from "$lib/utils/errors";
+import { clipText } from "$lib/utils/text";
 import type { ChatPorts } from "./ports";
 
 export class Notifier {
@@ -41,7 +42,7 @@ export class Notifier {
     this.#ports
       .nativeNotification(
         this.#alias(peerId, "Someone"),
-        `Reacted ${emoji} to “${preview.slice(0, 60)}”`,
+        `Reacted ${emoji} to “${clipText(preview, 60)}”`,
         { kind: "peer", peerId },
       )
       .catch(() => {});

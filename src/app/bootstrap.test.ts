@@ -266,6 +266,8 @@ describe("the startup sequence", () => {
     backend.load.mockRejectedValue(new Error("expected value at line 1 column 1"));
     backend.loadLegacy.mockReturnValue(savedV2([message("legacy")]));
     backend.db.rows.set("m1", message("m1"));
+    // The messages of the old state file moved into the history in an earlier run.
+    backend.db.imported = true;
     const { app, autosave, history, notify, started } = setup();
     await started();
 
@@ -286,6 +288,19 @@ describe("the startup sequence", () => {
     );
     // The rest of the app still starts.
     expect(backend.calls).toContain("start lan service");
+  });
+
+  it("does not say the messages are safe while the unreadable file may still hold them", async () => {
+    // Their move out of a version 2 state file has never run, and the file
+    // that cannot be read may be that one.
+    backend.load.mockRejectedValue(new Error("Access is denied. (os error 5)"));
+    const { notify, started } = setup();
+    await started();
+
+    expect(notify).toHaveBeenCalledExactlyOnceWith(
+      "Couldn't read your settings and devices, so they won't be saved this session.",
+      { label: "Reset", run: expect.any(Function) },
+    );
   });
 
   it("resets an unreadable state file by moving it aside and starting again", async () => {

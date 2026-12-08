@@ -1,12 +1,24 @@
 use std::path::Path;
 
+/// Invisible marks that reorder how a name is shown: after U+202E,
+/// "invoice\u{202E}fdp.exe" is displayed as "invoiceexe.pdf".
+fn is_direction_mark(ch: char) -> bool {
+    matches!(
+        ch,
+        '\u{061C}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}'
+    )
+}
+
 fn sanitize_component(value: &str) -> String {
-    // Replace only what Windows, macOS or Linux cannot store, so names such as
-    // "photo #1.jpg", ".gitignore" or "naïve 🎉.png" arrive unchanged.
+    // Replace only what Windows, macOS or Linux cannot store, and the marks
+    // that would disguise an extension, so names such as "photo #1.jpg",
+    // ".gitignore" or "naïve 🎉.png" arrive unchanged.
     let replaced = value
         .chars()
         .map(|ch| {
-            if ch.is_control() || matches!(ch, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*')
+            if ch.is_control()
+                || is_direction_mark(ch)
+                || matches!(ch, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*')
             {
                 '_'
             } else {
@@ -192,6 +204,25 @@ mod tests {
     fn sanitizes_single_file_names() {
         assert_eq!(sanitize_file_name(r"C:\tmp\bad:name?.txt"), "bad_name_.txt");
         assert_eq!(sanitize_file_name("..."), "file");
+    }
+
+    #[test]
+    fn a_name_cannot_disguise_its_extension_with_direction_marks() {
+        // Shown right to left after U+202E, "invoice<RLO>fdp.exe" reads as
+        // "invoiceexe.pdf" in Explorer, yet it is a program.
+        assert_eq!(
+            sanitize_file_name("invoice\u{202E}fdp.exe"),
+            "invoice_fdp.exe"
+        );
+        for mark in [
+            '\u{061C}', '\u{200E}', '\u{200F}', '\u{202A}', '\u{202B}', '\u{202C}', '\u{202D}',
+            '\u{2066}', '\u{2067}', '\u{2068}', '\u{2069}',
+        ] {
+            let cleaned = sanitize_relative_path(&format!("dir{mark}/a{mark}b.txt"));
+            assert_eq!(cleaned, "dir_/a_b.txt", "U+{:04X}", u32::from(mark));
+        }
+        // Ordinary right-to-left text is kept.
+        assert_eq!(sanitize_file_name("שלום.txt"), "שלום.txt");
     }
 
     #[test]

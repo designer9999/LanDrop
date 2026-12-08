@@ -61,14 +61,19 @@ pub(crate) fn backup(state_file: &Path) -> Result<bool, AppError> {
 
 /// Move an unreadable `state_file` aside to
 /// `app-state.json.unreadable-<now_secs>` so the next launch starts clean.
-/// Returns its new path, or `None` when there is no state file. A file the
-/// store plugin can read (a JSON object) is refused and left in place.
+/// Returns its new path, or `None` when there is no state file. Only a file
+/// whose bytes can be read but are not what the store plugin reads (a JSON
+/// object) is moved. A file the plugin can read is refused, and so is one
+/// that cannot be read right now (locked, not permitted): either is left in
+/// place, since it may read at the next start, and a version 2 file that was
+/// never imported still holds every message.
 pub(crate) fn quarantine_unreadable(
     state_file: &Path,
     now_secs: u64,
 ) -> Result<Option<PathBuf>, AppError> {
     match std::fs::read(state_file) {
         Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(AppError::io("Could not read app-state.json", error)),
         Ok(bytes)
             if serde_json::from_slice::<serde_json::Map<String, serde_json::Value>>(&bytes)
                 .is_ok() =>
@@ -77,7 +82,7 @@ pub(crate) fn quarantine_unreadable(
                 "app-state.json can be read, so it was left in place",
             ));
         }
-        Ok(_) | Err(_) => {}
+        Ok(_) => {}
     }
     let aside = aside::move_aside(state_file, "unreadable", now_secs, &[])
         .map_err(|error| AppError::io("Could not move app-state.json aside", error))?;
@@ -151,6 +156,23 @@ mod tests {
         );
         assert!(matches!(error, AppError::InvalidInput(_)));
         assert_eq!(std::fs::read(&state_file).unwrap(), STATE);
+        assert_eq!(std::fs::read_dir(&directory).unwrap().count(), 1);
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn a_state_file_that_cannot_be_read_right_now_is_left_in_place() {
+        // Locked by another program, or not permitted: it may read at the next
+        // start, and a version 2 file still holds every message. A directory
+        // in its place fails the read the same way.
+        let directory = created_test_directory("state-quarantine-io");
+        let state_file = directory.join(APP_STATE_FILE);
+        std::fs::create_dir(&state_file).unwrap();
+
+        let error = quarantine_unreadable(&state_file, 1).unwrap_err();
+
+        assert_eq!(error.code(), "io", "{error:?}");
+        assert!(state_file.is_dir());
         assert_eq!(std::fs::read_dir(&directory).unwrap().count(), 1);
         std::fs::remove_dir_all(directory).unwrap();
     }
