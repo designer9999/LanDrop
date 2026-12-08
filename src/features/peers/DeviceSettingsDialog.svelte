@@ -16,6 +16,7 @@
   import { pickSaveFolder } from "$lib/platform/files";
   import { setPeerOutFolder } from "$lib/platform/settings";
   import { AVATAR_COLOR_COUNT } from "$lib/theme/m3-color";
+  import { errorText } from "$lib/utils/errors";
   import { peerRouteDescription } from "$lib/utils/peer-utils";
 
   interface Props {
@@ -67,7 +68,7 @@
     // put the display copy back if the write did not go through.
     setPeerOutFolder(id, outFolder).catch((error) => {
       app.devices.updateSettings(id, { outFolder: previousFolder });
-      app.logs.add("error", `Could not save the folder for ${alias}: ${error}`);
+      app.logs.add("error", `Could not save the folder for ${alias}: ${errorText(error)}`);
       notify(`Couldn't save the folder for ${alias}`);
     });
     open = false;

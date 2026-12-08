@@ -7,6 +7,7 @@ import { sendNativeNotification } from "$lib/platform/notifications";
 import { IS_MOBILE } from "$lib/platform/platform";
 import type { AppState } from "$lib/state/app-state.svelte";
 import type { UpdaterState } from "$lib/state/updater-state.svelte";
+import { errorText } from "$lib/utils/errors";
 
 const FIRST_CHECK_AFTER_MS = 30_000;
 const CHECK_EVERY_MS = 6 * 60 * 60 * 1000;
@@ -36,7 +37,7 @@ export function startUpdatePolling(
         );
       } catch (error) {
         announced.delete(version);
-        app.logs.add("warn", `Update notification unavailable: ${error}`);
+        app.logs.add("warn", `Update notification unavailable: ${errorText(error)}`);
       }
     });
   }

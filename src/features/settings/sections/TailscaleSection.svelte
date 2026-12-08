@@ -9,11 +9,13 @@
   import Icon from "$lib/ui/Icon.svelte";
   import ListItem from "$lib/ui/ListItem.svelte";
   import SettingsSection from "../SettingsSection.svelte";
+  import { errorCode } from "$lib/platform/bridge";
   import { refreshLanDiscovery } from "$lib/platform/lan";
   import { allowThroughFirewall, firewallStatus } from "$lib/platform/settings";
   import type { FirewallStatus } from "$lib/platform/types";
   import { getAppState } from "$lib/state/app-state.svelte";
   import { notify } from "$lib/state/snackbar.svelte";
+  import { errorText } from "$lib/utils/errors";
 
   const { devices } = getAppState();
   let firewall = $state<FirewallStatus | null>(null);
@@ -37,11 +39,10 @@
       notify("LanDrop is allowed on your network and Tailscale");
       await refreshLanDiscovery().catch(() => {});
     } catch (error) {
-      const message = String(error);
       notify(
-        message === "cancelled"
+        errorCode(error) === "cancelled"
           ? "Windows permission was declined; nothing changed"
-          : `Couldn't update the firewall: ${message}`,
+          : `Couldn't update the firewall: ${errorText(error)}`,
       );
     } finally {
       firewallBusy = false;

@@ -1,5 +1,5 @@
 /** This window: its controls, the Mica backdrop, and files dragged onto it. */
-import { invoke } from "@tauri-apps/api/core";
+import { invokeCommand } from "./bridge";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { applyTransparencyToDOM } from "$lib/theme/apply-theme";
@@ -32,7 +32,7 @@ export async function windowShow(): Promise<void> {
 }
 
 async function setMica(enabled: boolean): Promise<void> {
-  return invoke("set_mica", { enabled });
+  return invokeCommand("set_mica", { enabled });
 }
 
 /**

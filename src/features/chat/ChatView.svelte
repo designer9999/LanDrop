@@ -31,6 +31,7 @@
   import type { FilePreview } from "$lib/platform/types";
   import { onDragDrop } from "$lib/platform/window";
   import { attachmentType } from "$lib/chat/attachments";
+  import { errorText } from "$lib/utils/errors";
   import { fileNameFromPath } from "$lib/utils/file-utils";
 
   interface Props {
@@ -108,7 +109,9 @@
     }
     const info = await getFileInfo(path).catch(() => null);
     if (info?.type === "folder") {
-      await openFile(path).catch((error) => notify(`Couldn't open the folder: ${error}`));
+      await openFile(path).catch((error) =>
+        notify(`Couldn't open the folder: ${errorText(error)}`),
+      );
       return;
     }
     preview = { path, data: null, loading: true };

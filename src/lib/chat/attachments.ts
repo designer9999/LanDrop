@@ -34,9 +34,15 @@ export function attachmentsFromSelection(files: readonly SelectedFile[]): Messag
   });
 }
 
-/** Group received files: top-level folders become one folder attachment each. */
+/**
+ * Group received files: top-level folders become one folder attachment each.
+ * `fileCount` is how many files the receive wrote; the details list only some
+ * of a large batch. When they all belong to one folder, that folder counts
+ * every file (its size stays that of the listed ones).
+ */
 export function attachmentsFromReceived(
   details: ReadonlyArray<{ name: string; path: string; size: number }>,
+  fileCount = details.length,
 ): MessageAttachment[] {
   const folders = new Map<string, Array<{ name: string; path: string; size: number }>>();
   const loose: Array<{ name: string; path: string; size: number }> = [];
@@ -52,6 +58,7 @@ export function attachmentsFromReceived(
     }
   }
 
+  const onlyFolder = folders.size === 1 && loose.length === 0;
   const attachments: MessageAttachment[] = [];
   for (const [folder, entries] of folders) {
     const totalSize = entries.reduce((sum, entry) => sum + entry.size, 0);
@@ -60,7 +67,7 @@ export function attachmentsFromReceived(
       path: getReceivedFolderPath(entries[0].path, entries[0].name),
       size: fileSizeStr(totalSize),
       type: "folder",
-      fileCount: entries.length,
+      fileCount: onlyFolder ? Math.max(fileCount, entries.length) : entries.length,
       children: limitHistoryItems(entries, MAX_HISTORY_ITEMS).map((entry) => ({
         name: entry.name,
         path: entry.path,

@@ -1,14 +1,16 @@
 //! The backend's one error type.
 //!
 //! A variant names what a caller can tell apart; its text is what the user
-//! reads. Commands return it as it is: it serialises as its display string, so
-//! the frontend receives the same plain message it always did.
+//! reads. Commands return it as it is, and it crosses the bridge as
+//! `{ "code": string, "message": string }`: `code` is the stable name of the
+//! variant (see [`AppError::code`]) that the frontend tells failures apart by,
+//! and `message` is the display text, which the frontend shows.
 
 /// Why a backend operation failed.
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum AppError {
     /// The user stopped the operation, or the app is quitting. The frontend
-    /// compares against this exact text.
+    /// tells it apart by its code; progress events still carry this text.
     #[error("cancelled")]
     Cancelled,
 
@@ -142,13 +144,65 @@ impl AppError {
             source: Box::new(self),
         }
     }
+
+    /// The stable code of this error, as the frontend receives it. A code is
+    /// never renamed or reused; a new variant gets a new code. An error with
+    /// context has the code of the error it wraps: a cancelled step is still
+    /// `cancelled`, whatever it was called.
+    ///
+    /// | Variant | Code |
+    /// | --- | --- |
+    /// | `Cancelled` | `cancelled` |
+    /// | `PeerUnreachable` | `peer_unreachable` |
+    /// | `DeliveryUnconfirmed` | `delivery_unconfirmed` |
+    /// | `TextTooLong` | `text_too_long` |
+    /// | `Rejected` | `rejected` |
+    /// | `InvalidInput` | `invalid_input` |
+    /// | `Unsupported` | `unsupported` |
+    /// | `Timeout` | `timeout` |
+    /// | `Protocol` | `protocol` |
+    /// | `Connection` | `connection` |
+    /// | `DiskFull` | `disk_full` |
+    /// | `Storage` | `storage` |
+    /// | `Io` | `io` |
+    /// | `Task` | `task` |
+    /// | `Tauri` | `tauri` |
+    /// | `Platform` | `platform` |
+    /// | `Internal` | `internal` |
+    /// | `Context` | the code of its source |
+    pub(crate) fn code(&self) -> &'static str {
+        match self {
+            Self::Cancelled => "cancelled",
+            Self::PeerUnreachable { .. } => "peer_unreachable",
+            Self::DeliveryUnconfirmed => "delivery_unconfirmed",
+            Self::TextTooLong => "text_too_long",
+            Self::Rejected(_) => "rejected",
+            Self::InvalidInput(_) => "invalid_input",
+            Self::Unsupported(_) => "unsupported",
+            Self::Timeout(_) => "timeout",
+            Self::Protocol(_) => "protocol",
+            Self::Connection(_) => "connection",
+            Self::DiskFull { .. } => "disk_full",
+            Self::Storage(_) => "storage",
+            Self::Io(_) => "io",
+            Self::Task(_) => "task",
+            Self::Tauri(_) => "tauri",
+            Self::Platform(_) => "platform",
+            Self::Internal(_) => "internal",
+            Self::Context { source, .. } => source.code(),
+        }
+    }
 }
 
-/// Commands reject with the message alone, as they did when errors were
-/// strings.
+/// Commands reject with `{ "code": .., "message": .. }`: the stable code of
+/// [`AppError::code`] and the display text.
 impl serde::Serialize for AppError {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.collect_str(self)
+        use serde::ser::SerializeStruct as _;
+        let mut error = serializer.serialize_struct("AppError", 2)?;
+        error.serialize_field("code", self.code())?;
+        error.serialize_field("message", &self.to_string())?;
+        error.end()
     }
 }
 
@@ -186,22 +240,111 @@ mod tests {
         );
     }
 
-    #[test]
-    fn commands_reject_with_the_message_as_a_plain_string() {
-        for (error, message) in [
-            (AppError::Cancelled, "cancelled"),
+    /// The JSON every variant crosses the bridge as. The codes are a
+    /// contract with the frontend (`src/lib/platform/bridge.ts`).
+    #[tokio::test]
+    async fn every_variant_rejects_with_its_code_and_message() {
+        let aborted = tokio::spawn(std::future::pending::<()>());
+        aborted.abort();
+        let join_error = aborted.await.unwrap_err();
+        let join_message = join_error.to_string();
+
+        for (error, code, message) in [
+            (AppError::Cancelled, "cancelled", "cancelled".to_string()),
+            (
+                AppError::peer_unreachable("550e8400"),
+                "peer_unreachable",
+                "Peer 550e8400 is offline or unreachable on LAN and Tailscale".to_string(),
+            ),
+            (
+                AppError::DeliveryUnconfirmed,
+                "delivery_unconfirmed",
+                "Delivery was not confirmed".to_string(),
+            ),
+            (
+                AppError::TextTooLong,
+                "text_too_long",
+                "Message is too long to send. Shorten it or send it as a file.".to_string(),
+            ),
+            (
+                AppError::Rejected("Receiver is busy".into()),
+                "rejected",
+                "Receiver is busy".to_string(),
+            ),
+            (
+                AppError::invalid_input("Invalid peer id"),
+                "invalid_input",
+                "Invalid peer id".to_string(),
+            ),
             (
                 AppError::unsupported("Unsupported clipboard media type: text/html"),
-                "Unsupported clipboard media type: text/html",
+                "unsupported",
+                "Unsupported clipboard media type: text/html".to_string(),
+            ),
+            (
+                AppError::timeout("Timed out"),
+                "timeout",
+                "Timed out".to_string(),
+            ),
+            (
+                AppError::protocol("Bad frame"),
+                "protocol",
+                "Bad frame".to_string(),
+            ),
+            (
+                AppError::connection("Connection refused"),
+                "connection",
+                "Connection refused".to_string(),
+            ),
+            (
+                AppError::DiskFull {
+                    needed: "4.2 GB".into(),
+                    available: "1.1 GB".into(),
+                },
+                "disk_full",
+                "Not enough disk space. Need 4.2 GB but only 1.1 GB available".to_string(),
+            ),
+            (
+                AppError::storage("Message history could not be opened: locked"),
+                "storage",
+                "Message history could not be opened: locked".to_string(),
+            ),
+            (
+                AppError::from(not_found()),
+                "io",
+                "no such file".to_string(),
+            ),
+            (AppError::Task(join_error), "task", join_message),
+            (
+                AppError::Tauri(tauri::Error::UnknownPath),
+                "tauri",
+                "unknown path".to_string(),
+            ),
+            (
+                AppError::platform("Explorer refused"),
+                "platform",
+                "Explorer refused".to_string(),
+            ),
+            (
+                AppError::internal("Lock poisoned"),
+                "internal",
+                "Lock poisoned".to_string(),
             ),
             (
                 AppError::io("Failed to open report.pdf", not_found()),
-                "Failed to open report.pdf: no such file",
+                "io",
+                "Failed to open report.pdf: no such file".to_string(),
+            ),
+            (
+                AppError::Cancelled.context("Batch send"),
+                "cancelled",
+                "Batch send: cancelled".to_string(),
             ),
         ] {
+            assert_eq!(error.code(), code, "{error:?}");
             assert_eq!(
                 serde_json::to_value(&error).unwrap(),
-                serde_json::Value::String(message.to_string())
+                serde_json::json!({ "code": code, "message": message })
             );
         }
     }

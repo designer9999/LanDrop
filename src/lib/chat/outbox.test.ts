@@ -1,6 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
+import { BridgeError } from "$lib/platform/bridge";
 import type { PreparedSendPath, SendOutcome } from "$lib/platform/types";
 import { deferred, laptop, phone, setupChat } from "./testing";
+
+/** What the backend rejects a cancelled send with. */
+const CANCELLED = new BridgeError("cancelled", "cancelled");
 
 const report = { name: "report.pdf", size_bytes: 2048, type: ".pdf" } as const;
 const REPORT = "C:\\docs\\report.pdf";
@@ -174,8 +178,7 @@ describe("delivered or only sent", () => {
 describe("failure and retry", () => {
   it("marks the message failed, says why, and logs it", async () => {
     const { app, controller, ports } = setupChat();
-    // Backend commands reject with plain strings.
-    ports.sendText.mockRejectedValueOnce("connection refused");
+    ports.sendText.mockRejectedValueOnce(new BridgeError("connection", "connection refused"));
     app.draft.text = "hello";
 
     await controller.sendDraft();
@@ -193,7 +196,9 @@ describe("failure and retry", () => {
 
   it("says an unconfirmed message may or may not have arrived, and retries it with its ID", async () => {
     const { app, controller, ports } = setupChat();
-    ports.sendText.mockRejectedValueOnce("Delivery was not confirmed");
+    ports.sendText.mockRejectedValueOnce(
+      new BridgeError("delivery_unconfirmed", "Delivery was not confirmed"),
+    );
     app.draft.text = "hello";
 
     await controller.sendDraft();
@@ -295,12 +300,22 @@ describe("cancelling a transfer", () => {
 
   it("shows a cancelled send as cancelled, without an error message", async () => {
     const { app, controller, ports } = setupChat();
-    ports.sendFiles.mockRejectedValueOnce("cancelled");
+    ports.sendFiles.mockRejectedValueOnce(CANCELLED);
     app.drafts.addFile(app.activeDeviceId, REPORT, report);
     await controller.sendDraft();
     expect(app.messages.all[0]).toMatchObject({ status: "failed", error: "Cancelled" });
     expect(ports.notice).not.toHaveBeenCalled();
     expect(app.logs.entries).toEqual([]);
+  });
+
+  it("goes by the backend's code, not by what a message happens to say", async () => {
+    const { app, controller, ports } = setupChat();
+    // A peer's refusal whose text is "cancelled" is still a refusal.
+    ports.sendFiles.mockRejectedValueOnce(new BridgeError("rejected", "cancelled"));
+    app.drafts.addFile(app.activeDeviceId, REPORT, report);
+    await controller.sendDraft();
+    expect(app.messages.all[0]).toMatchObject({ status: "failed", error: "cancelled" });
+    expect(ports.notice).toHaveBeenCalledExactlyOnceWith("Not delivered to Laptop: cancelled");
   });
 });
 
@@ -493,7 +508,7 @@ describe("deleting", () => {
     const { id } = app.messages.all[0];
 
     await controller.deleteForEveryone(id);
-    sending.reject("cancelled");
+    sending.reject(CANCELLED);
     await done;
 
     expect(ports.cancelTransfer).toHaveBeenCalledExactlyOnceWith(id);
@@ -532,7 +547,7 @@ describe("deleting", () => {
     expect(ports.cancelTransfer).toHaveBeenCalledExactlyOnceWith(id);
     expect(app.messages.all).toEqual([]);
 
-    sending.reject("cancelled");
+    sending.reject(CANCELLED);
     await done;
     // The failure of a message that no longer exists is not reported or revived.
     expect(app.messages.all).toEqual([]);

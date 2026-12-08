@@ -1,7 +1,9 @@
 /**
- * The saved form of the app state: what is written, how a saved snapshot is
- * read back in, and the one-time migration from the localStorage keys of
- * LanDrop 1.x.
+ * The saved form of the app state: what is written to app-state.json, how a
+ * saved snapshot is read back in, and the one-time migration from the
+ * localStorage keys of LanDrop 1.x. Messages are not in the snapshot since
+ * version 3: the history database keeps them (src/app/restore.ts moves an
+ * older snapshot's messages there once).
  */
 import type { AppState } from "$lib/state/app-state.svelte";
 import { DEFAULT_HOTKEYS, PERSISTED_STATE_VERSION } from "$lib/state/model";
@@ -19,12 +21,15 @@ import {
   sanitizeMessages,
 } from "./sanitize";
 
+/**
+ * The state as it is saved. It reads nothing of the message list, so the
+ * autosave that follows it does not run for a change to messages alone.
+ */
 export function exportAppState(app: AppState): PersistedAppState {
   return {
     version: PERSISTED_STATE_VERSION,
     devices: devicesForPersistence(app.devices.all),
     activeDeviceId: null,
-    messages: sanitizeMessages(app.messages.all),
     lastReadAt: app.readMarkers.lastReadAt,
     notificationsEnabled: app.settings.notificationsEnabled,
     popOnReceive: app.settings.popOnReceive,
@@ -33,6 +38,20 @@ export function exportAppState(app: AppState): PersistedAppState {
     receiveOptions: {},
     hotkeys: app.settings.hotkeys,
   };
+}
+
+/**
+ * The messages a snapshot from before version 3 still holds, validated: what
+ * the one-time import moves into the history database. Empty when it holds
+ * none. Validated once, so that a message given an id here keeps it.
+ */
+export function snapshotMessages(snapshot: PersistedAppState): MessageEntry[] {
+  return sanitizeMessages(snapshot.messages);
+}
+
+/** Whether a snapshot is older than the format written now: its file is backed up before it is first rewritten. */
+export function isOlderSnapshot(snapshot: PersistedAppState): boolean {
+  return !(typeof snapshot.version === "number" && snapshot.version >= PERSISTED_STATE_VERSION);
 }
 
 /**
@@ -49,22 +68,29 @@ function readUpToLatest(messages: readonly MessageEntry[]): Record<string, strin
   return latest;
 }
 
-/** Replace the app state with a saved snapshot. Everything in it is validated first. */
-export function hydrateAppState(app: AppState, snapshot: PersistedAppState): void {
-  const messages = sanitizeMessages(snapshot.messages);
-  app.devices.restore(normalizeHydratedDevices(snapshot.devices, messages));
+/**
+ * Replace the app state with what was saved: a snapshot (null when there is
+ * none, or it could not be read) and the stored messages, which are already
+ * validated. Everything in the snapshot is validated here.
+ */
+export function hydrateAppState(
+  app: AppState,
+  snapshot: PersistedAppState | null,
+  messages: readonly MessageEntry[],
+): void {
+  app.devices.restore(normalizeHydratedDevices(snapshot?.devices, messages));
   // A saved conversation does not establish current availability.
   app.activeDeviceId = null;
   app.messageSearch = "";
   app.messages.restore(messages);
   app.readMarkers.restore(
-    snapshot.lastReadAt === undefined
+    snapshot?.lastReadAt === undefined
       ? readUpToLatest(messages)
       : sanitizeLastRead(snapshot.lastReadAt),
   );
   // outFolder/sortByDate are owned by the Rust backend; any stale copies
   // carried in older snapshots are dropped.
-  app.settings.restore(snapshot);
+  app.settings.restore(snapshot ?? {});
 }
 
 // ── LanDrop 1.x kept its state in localStorage ──

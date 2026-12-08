@@ -8,7 +8,7 @@ import {
   requestPermission,
   sendNotification,
 } from "@tauri-apps/plugin-notification";
-import { invoke } from "@tauri-apps/api/core";
+import { invokeCommand } from "./bridge";
 import { listen } from "@tauri-apps/api/event";
 import { IS_ANDROID, IS_WINDOWS } from "./platform";
 import type { NotificationTarget } from "./types";
@@ -45,7 +45,7 @@ export async function sendNativeNotification(
   // when the WebView is backgrounded or paused.
   if (IS_ANDROID) return;
   if (IS_WINDOWS) {
-    await invoke("show_native_notification", {
+    await invokeCommand("show_native_notification", {
       notification: { title, body, target, silent: true },
     });
     return;
@@ -86,7 +86,9 @@ export async function onNotificationActivation(
   function drain() {
     const current = drainQueue.then(async () => {
       if (disposed) return;
-      const pending = await invoke<NotificationActivation[]>("take_notification_activations");
+      const pending = await invokeCommand<NotificationActivation[]>(
+        "take_notification_activations",
+      );
       pending.forEach(deliver);
     });
     // Keep later wakeups usable after a failed IPC call.

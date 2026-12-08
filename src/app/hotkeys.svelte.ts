@@ -9,6 +9,7 @@ import { setGlobalShortcut } from "$lib/platform/shortcuts";
 import type { FileInfo } from "$lib/platform/types";
 import { windowShow } from "$lib/platform/window";
 import type { AppState } from "$lib/state/app-state.svelte";
+import { errorText } from "$lib/utils/errors";
 
 export interface QuickSendSources {
   explorerSelection: () => Promise<string[]>;
@@ -57,9 +58,9 @@ export function syncQuickSendHotkey(
       if (stillCurrent()) app.settings.hotkeyError = "";
     },
     (error) => {
-      app.logs.add("warn", `Hotkey registration failed for ${shortcut}: ${error}`);
+      app.logs.add("warn", `Hotkey registration failed for ${shortcut}: ${errorText(error)}`);
       if (!stillCurrent()) return;
-      app.settings.hotkeyError = `${shortcut} could not be registered: ${error}`;
+      app.settings.hotkeyError = `${shortcut} could not be registered: ${errorText(error)}`;
       // At startup the log and the settings page carry it; interrupt only
       // someone who is changing the shortcut right now.
       if (app.activeView === "settings") notify(`Couldn't register ${shortcut}`);

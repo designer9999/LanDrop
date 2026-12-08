@@ -93,8 +93,9 @@ export function sanitizeMessage(raw: unknown): MessageEntry | null {
   const direction = isMessageDirection(raw.direction) ? raw.direction : null;
   if (!peerId || !direction) return null;
 
-  const id = stringValue(raw.id, crypto.randomUUID());
-  const timestamp = stringValue(raw.timestamp, new Date().toISOString());
+  // The history database needs both, so an empty one is replaced like a missing one.
+  const id = stringValue(raw.id) || crypto.randomUUID();
+  const timestamp = stringValue(raw.timestamp) || new Date().toISOString();
   const text = stringValue(raw.text);
   const attachments = sanitizeAttachments(raw.attachments);
 
@@ -173,6 +174,45 @@ export function sanitizeMessages(raw: unknown): MessageEntry[] {
   return raw
     .map((message) => sanitizeMessage(message))
     .filter((message): message is MessageEntry => message !== null);
+}
+
+/**
+ * A message as the history database keeps it: sanitized like any saved
+ * message, so a send or receive still in flight is stored as failed and a
+ * restart shows Retry. Null for something that is not a message.
+ */
+export function storedMessage(message: MessageEntry): MessageEntry | null {
+  return sanitizeMessage(message);
+}
+
+// The bounds the history database checks before it stores a message
+// (src-tauri/src/store/history.rs, `validate`). It refuses a whole write for
+// one message outside them, so nothing outside them is sent.
+const MAX_STORED_ID_BYTES = 256;
+const MAX_STORED_TIMESTAMP_BYTES = 64;
+const MAX_STORED_BODY_BYTES = 8 * 1024 * 1024;
+
+const encoder = new TextEncoder();
+
+/** UTF-8 length, counted only when the string could be longer than `max` bytes. */
+function fitsBytes(text: string, max: number): boolean {
+  if (text.length * 3 <= max) return true;
+  if (text.length > max) return false;
+  return encoder.encode(text).length <= max;
+}
+
+/** Whether the history database accepts this message. */
+export function isStorable(message: MessageEntry): boolean {
+  const { id, peerId, timestamp } = message;
+  return (
+    id.length > 0 &&
+    peerId.length > 0 &&
+    timestamp.length > 0 &&
+    fitsBytes(id, MAX_STORED_ID_BYTES) &&
+    fitsBytes(peerId, MAX_STORED_ID_BYTES) &&
+    fitsBytes(timestamp, MAX_STORED_TIMESTAMP_BYTES) &&
+    fitsBytes(JSON.stringify(message), MAX_STORED_BODY_BYTES)
+  );
 }
 
 export function normalizeHydratedDevices(

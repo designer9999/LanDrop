@@ -120,8 +120,11 @@ export interface TextReceivedEvent {
 
 export interface FilesReceivedEvent {
   peer_id: string;
+  /** At most 200 entries, as `file_details`; `file_count` is how many files were written. */
   files: string[];
   file_details: Array<{ name: string; path: string; size: number }>;
+  /** Files written by this receive, listed or not. Absent from backends before 2.1. */
+  file_count?: number;
   id?: string | null;
   reply_to?: string | null;
   reply_preview?: string | null;

@@ -4,7 +4,7 @@
  * through a FileProvider and exports to shared storage; the backend's
  * read_content_uri command reads their bytes.
  */
-import { invoke } from "@tauri-apps/api/core";
+import { invokeCommand } from "./bridge";
 import type { FileInfo, PreparedSendPath } from "./types";
 
 export function isContentUri(path: string): boolean {
@@ -19,16 +19,19 @@ export function isContentUri(path: string): boolean {
 export async function readContentUri(uri: string): Promise<Uint8Array<ArrayBuffer>> {
   // A raw response arrives as an ArrayBuffer, or as a number array where the
   // IPC cannot carry raw bytes.
-  const data = await invoke<ArrayBuffer | number[]>("read_content_uri", { uri });
+  const data = await invokeCommand<ArrayBuffer | number[]>("read_content_uri", { uri });
   return data instanceof ArrayBuffer ? new Uint8Array(data) : Uint8Array.from(data);
 }
 
 /** The name Android's ContentResolver has for a URI; null when it cannot say. */
 async function getContentFileName(uri: string): Promise<{ name: string; mimeType: string } | null> {
   try {
-    return await invoke<{ name: string; mimeType: string }>("plugin:file-helper|getFileName", {
-      uri,
-    });
+    return await invokeCommand<{ name: string; mimeType: string }>(
+      "plugin:file-helper|getFileName",
+      {
+        uri,
+      },
+    );
   } catch {
     return null;
   }
@@ -83,8 +86,8 @@ export async function prepareSendPaths(paths: string[]): Promise<PreparedSendPat
       const data = await readContentUri(path);
       // Raw request bodies: no JSON number arrays for large media.
       const headers = { "x-file-name": encodeURIComponent(name) };
-      const sendPath = await invoke<string>("save_temp_for_send", data, { headers });
-      const historyPath = await invoke<string>("save_history_file", data, { headers });
+      const sendPath = await invokeCommand<string>("save_temp_for_send", data, { headers });
+      const historyPath = await invokeCommand<string>("save_history_file", data, { headers });
       resolved.push({ originalPath: path, sendPath, historyPath });
     } catch (error) {
       console.error("Failed to resolve content URI:", path, error);
@@ -94,14 +97,25 @@ export async function prepareSendPaths(paths: string[]): Promise<PreparedSendPat
   return resolved;
 }
 
-/** Remove the temporary send copies prepareSendPaths made. Best effort. */
-export async function cleanupSendCache(): Promise<void> {
-  await invoke("cleanup_send_cache").catch(() => {});
+/** The temporary copies prepareSendPaths made for a batch: the paths that are sent from a copy. */
+export function stagedSendPaths(prepared: readonly PreparedSendPath[]): string[] {
+  return prepared
+    .filter((file) => file.sendPath !== file.originalPath)
+    .map((file) => file.sendPath);
+}
+
+/**
+ * Remove the temporary send copies of one batch. Only these: another send in
+ * flight keeps its own. Best effort.
+ */
+export async function cleanupSendCache(paths: readonly string[]): Promise<void> {
+  if (paths.length === 0) return;
+  await invokeCommand("cleanup_send_cache", { paths }).catch(() => {});
 }
 
 /** Open a file in another app through the FileProvider. */
 export async function openWithFileProvider(path: string): Promise<void> {
-  return invoke("plugin:file-helper|openFile", { path });
+  return invokeCommand("plugin:file-helper|openFile", { path });
 }
 
 /**
@@ -110,7 +124,7 @@ export async function openWithFileProvider(path: string): Promise<void> {
  * storage access is requested.
  */
 export async function downloadFile(path: string): Promise<string> {
-  const result = await invoke<{ savedPath: string }>("plugin:file-helper|saveToDownloads", {
+  const result = await invokeCommand<{ savedPath: string }>("plugin:file-helper|saveToDownloads", {
     path,
   });
   if (!result.savedPath) throw new Error("Android did not return a saved destination");

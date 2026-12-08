@@ -39,7 +39,7 @@ describe("session device discovery", () => {
     previous.messages.add({ peerId: laptop.id, direction: "sent", text: "Saved conversation" });
     const saved = { ...exportAppState(previous), activeDeviceId: laptop.id };
     const restored = new AppState();
-    hydrateAppState(restored, saved);
+    hydrateAppState(restored, saved, previous.messages.all);
     expect(restored.devices.online).toEqual([]);
     expect(restored.activeDevice).toBeNull();
     expect(restored.devices.all[0]).toMatchObject({ color: 3, avatarIcon: "computer", ip: "" });
@@ -142,7 +142,7 @@ describe("session device discovery", () => {
     previous.messages.receiveText({ peerId: laptop.id, text: "old news", id: "m1" });
     const { lastReadAt: _ignored, ...v1Snapshot } = exportAppState(previous);
     const restored = new AppState();
-    hydrateAppState(restored, { ...v1Snapshot, version: 1 });
+    hydrateAppState(restored, { ...v1Snapshot, version: 1 }, previous.messages.all);
     restored.upsertDevice({ ...laptop, id: "other" });
     expect(restored.totalUnread).toBe(0);
     restored.messages.receiveText({ peerId: laptop.id, text: "new", id: "m2" });
@@ -236,7 +236,7 @@ describe("forgetting a device", () => {
     app.forgetDevice(laptop.id);
 
     const restored = new AppState();
-    hydrateAppState(restored, exportAppState(app));
+    hydrateAppState(restored, exportAppState(app), app.messages.all);
     expect(restored.devices.all).toEqual([]);
     expect(restored.messages.all).toEqual([]);
   });
@@ -347,7 +347,7 @@ describe("app-owned attachment copies", () => {
     expect(released).toEqual([["/data/media_history/one.jpg"], ["/data/media_history/two.jpg"]]);
   });
 
-  it("releases the files of messages pruned from a full history", () => {
+  it("keeps every message and its files: the history has no cap", () => {
     const { app, released } = withSink();
     app.messages.add({
       peerId: laptop.id,
@@ -355,11 +355,12 @@ describe("app-owned attachment copies", () => {
       text: "",
       attachments: [copy("oldest.jpg")],
     });
-    for (let index = 0; index < 2000; index += 1) {
+    for (let index = 0; index < 2500; index += 1) {
       app.messages.add({ peerId: laptop.id, direction: "sent", text: `m${index}` });
     }
-    expect(app.messages.all).toHaveLength(2000);
-    expect(released).toEqual([["/data/media_history/oldest.jpg"]]);
+    expect(app.messages.all).toHaveLength(2501);
+    expect(app.messages.all[0].attachments?.[0].name).toBe("oldest.jpg");
+    expect(released).toEqual([]);
   });
 
   it("does not release anything for edits, reactions, stars or status changes", () => {
@@ -442,5 +443,29 @@ describe("message search", () => {
     ]);
     expect(app.messages.search("`pnpm", laptop.id)).toHaveLength(1);
     expect(app.messages.search("walk", laptop.id)).toEqual([]);
+  });
+});
+
+describe("changes to the history", () => {
+  it("are reported with the list before and after, for the history database", () => {
+    const app = new AppState();
+    const changes: Array<[readonly unknown[], readonly unknown[]]> = [];
+    app.messages.onChanged = (previous, next) => changes.push([previous, next]);
+    app.messages.restore([]);
+    expect(changes).toEqual([]);
+
+    const sent = app.messages.add({ peerId: laptop.id, direction: "sent", text: "hi" });
+    app.messages.toggleStar(sent.id);
+    app.messages.react("unknown", "👍");
+    app.messages.remove(sent.id);
+
+    expect(changes.map(([previous, next]) => [previous.length, next.length])).toEqual([
+      [0, 1],
+      [1, 1],
+      [1, 0],
+    ]);
+    // Each change starts from where the previous one ended.
+    expect(changes[1][0]).toBe(changes[0][1]);
+    expect(changes[2][0]).toBe(changes[1][1]);
   });
 });

@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { exportAppState } from "$lib/persistence/snapshot";
+import { AppState } from "$lib/state/app-state.svelte";
 import type { PersistedAppState } from "$lib/state/model";
 import { Autosave } from "./autosave.svelte";
 
@@ -81,6 +83,28 @@ describe("Autosave", () => {
     expect(onError).toHaveBeenCalledExactlyOnceWith(new Error("disk full"));
     // The updater must know the state is not on disk before it closes the app.
     await expect(autosave.flush()).rejects.toThrow("disk full");
+  });
+
+  it("does not save the snapshot for a change to messages alone: the history writer has those", async () => {
+    const app = new AppState();
+    app.upsertDevice({ id: "laptop", alias: "Laptop", device_type: "desktop", ip: "192.168.1.10" });
+    const save = vi.fn(async (_snapshot: PersistedAppState) => {});
+    const autosave = new Autosave({ snapshot: () => exportAppState(app), save, onError: vi.fn() });
+    autosave.begin(true);
+
+    const sent = app.messages.add({ peerId: "laptop", direction: "sent", text: "hi" });
+    app.messages.receiveText({ peerId: "phone", text: "hello", id: "m2" });
+    app.messages.toggleStar(sent.id);
+    app.messages.remove(sent.id);
+    autosave.check();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(save).not.toHaveBeenCalled();
+
+    // A read marker is the snapshot's to save.
+    app.markRead("phone");
+    autosave.check();
+    await vi.advanceTimersByTimeAsync(300);
+    expect(save).toHaveBeenCalledOnce();
   });
 
   it("drops a pending save when cancelled", async () => {

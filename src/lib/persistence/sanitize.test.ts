@@ -1,11 +1,13 @@
 import { describe, expect, it } from "vitest";
 import {
   devicesForPersistence,
+  isStorable,
   normalizeHydratedDevices,
   sanitizeAttachment,
   sanitizeAttachments,
   sanitizeMessage,
   sanitizeMessages,
+  storedMessage,
 } from "./sanitize";
 import type { DiscoveredDevice, MessageEntry } from "$lib/state/model";
 
@@ -121,6 +123,12 @@ describe("sanitizeMessage", () => {
     expect(result?.id).toBeTruthy();
     expect(Number.isNaN(Date.parse(result?.timestamp ?? ""))).toBe(false);
     expect(result?.text).toBe("");
+  });
+
+  it("fills in an empty id and timestamp as well: the history database needs both", () => {
+    const result = sanitizeMessage({ id: "", peerId: "p1", direction: "sent", timestamp: "" });
+    expect(result?.id).toBeTruthy();
+    expect(result?.timestamp).toBeTruthy();
   });
 
   it("only keeps starred when it is exactly true", () => {
@@ -257,5 +265,42 @@ describe("devicesForPersistence", () => {
     expect(persisted[0].network).toBeUndefined();
     expect(persisted[0].tailscaleIp).toBeUndefined();
     expect(persisted[0].alias).toBe("A");
+  });
+});
+
+describe("what the history database stores", () => {
+  const message: MessageEntry = {
+    id: "m1",
+    peerId: "laptop",
+    direction: "sent",
+    text: "hi",
+    timestamp: "2026-12-08T10:00:00.000Z",
+  };
+
+  it("stores a send or receive still in flight as failed, so a restart shows Retry", () => {
+    expect(storedMessage({ ...message, status: "sending" })).toEqual({
+      ...message,
+      status: "failed",
+      error: "Interrupted when LanDrop closed",
+    });
+    expect(storedMessage({ ...message, direction: "received", status: "receiving" })?.status).toBe(
+      "failed",
+    );
+    expect(storedMessage({ ...message, status: "delivered" })).toEqual({
+      ...message,
+      status: "delivered",
+    });
+  });
+
+  it("is within the bounds the database checks", () => {
+    expect(isStorable(message)).toBe(true);
+    expect(isStorable({ ...message, id: "x".repeat(256) })).toBe(true);
+    expect(isStorable({ ...message, id: "x".repeat(257) })).toBe(false);
+    // Bytes, not characters: 86 three-byte characters are 258 bytes.
+    expect(isStorable({ ...message, peerId: "€".repeat(86) })).toBe(false);
+    expect(isStorable({ ...message, timestamp: "" })).toBe(false);
+    expect(isStorable({ ...message, timestamp: "t".repeat(65) })).toBe(false);
+    expect(isStorable({ ...message, text: "x".repeat(8 * 1024 * 1024) })).toBe(false);
+    expect(isStorable({ ...message, text: "x".repeat(1024 * 1024) })).toBe(true);
   });
 });

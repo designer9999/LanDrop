@@ -332,19 +332,6 @@ export function replaceAttachmentPath(
   return changed ? replaceAt(messages, index, { ...message, attachments }) : messages;
 }
 
-/** Keep at most `max` messages: every starred one, then the newest of the rest. */
-export function pruneHistory(
-  messages: readonly MessageEntry[],
-  max: number,
-): readonly MessageEntry[] {
-  if (messages.length <= max) return messages;
-  const starred = messages.filter((m) => m.starred);
-  const unstarred = messages.filter((m) => !m.starred);
-  const keep = Math.max(0, max - starred.length);
-  const recentUnstarred = keep > 0 ? unstarred.slice(-keep) : [];
-  return [...recentUnstarred, ...starred].sort((a, b) => a.timestamp.localeCompare(b.timestamp));
-}
-
 /** The messages by ID, for lookups that would otherwise scan the history. */
 export function indexById(messages: readonly MessageEntry[]): ReadonlyMap<string, MessageEntry> {
   return new Map(messages.map((message) => [message.id, message]));

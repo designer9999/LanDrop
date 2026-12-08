@@ -1,5 +1,6 @@
 import { check, type DownloadEvent, type Update } from "@tauri-apps/plugin-updater";
 import { relaunch } from "@tauri-apps/plugin-process";
+import { errorText } from "$lib/utils/errors";
 
 type UpdateResource = Pick<Update, "version" | "body" | "download" | "install" | "close">;
 type AvailableCallback = (version: string) => void | Promise<void>;
@@ -128,7 +129,7 @@ export class UpdaterState {
       if (this.disposed) return;
       this.phase = "error";
       this.errorPhase = "check";
-      this.error = `Could not check for updates: ${String(error)}`;
+      this.error = `Could not check for updates: ${errorText(error)}`;
     }
   }
 
@@ -196,7 +197,7 @@ export class UpdaterState {
       if (!this.disposed) {
         this.phase = "error";
         this.errorPhase = "install";
-        this.error = `Could not install the update: ${String(error)}`;
+        this.error = `Could not install the update: ${errorText(error)}`;
       }
       const failed = this.resource;
       this.resource = null;
@@ -237,7 +238,7 @@ export class UpdaterState {
       return true;
     } catch (error) {
       this.errorPhase = "restart";
-      this.error = `Could not restart LanDrop: ${String(error)}`;
+      this.error = `Could not restart LanDrop: ${errorText(error)}`;
       return false;
     }
   }

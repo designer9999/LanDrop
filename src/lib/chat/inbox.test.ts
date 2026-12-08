@@ -182,6 +182,55 @@ describe("incoming files", () => {
     expect(ports.nativeNotification.mock.calls[0][1]).toBe("Received 1 of 3 items (interrupted)");
   });
 
+  it("counts every file the batch wrote, not only the ones the event lists", () => {
+    const { controller, ports } = setupChat();
+    // The backend lists at most 200 files; file_count is how many were written.
+    const listed = Array.from({ length: 200 }, (_, index) => ({
+      name: `f${index}.txt`,
+      path: `D:\\dl\\f${index}.txt`,
+      size: 1,
+    }));
+    controller.handleFiles({
+      peer_id: laptop.id,
+      id: "m1",
+      files: listed.map((file) => file.name),
+      file_details: listed,
+      file_count: 5000,
+    });
+    controller.handleFiles({
+      peer_id: laptop.id,
+      id: "m2",
+      files: listed.map((file) => file.name),
+      file_details: listed,
+      file_count: 4000,
+      partial: true,
+      expected_files: 5000,
+    });
+    expect(ports.nativeNotification.mock.calls.map((call) => call[1])).toEqual([
+      "Received 5000 items",
+      "Received 4000 of 5000 items (interrupted)",
+    ]);
+  });
+
+  it("gives a received folder the count of every file in it, though only some are listed", () => {
+    const { app, controller } = setupChat();
+    const listed = Array.from({ length: 200 }, (_, index) => ({
+      name: `trip/${index}.jpg`,
+      path: `D:\\dl\\trip\\${index}.jpg`,
+      size: 1,
+    }));
+    controller.handleFiles({
+      peer_id: laptop.id,
+      id: "m1",
+      files: listed.map((file) => file.name),
+      file_details: listed,
+      file_count: 5000,
+    });
+    expect(app.messages.get("m1")?.attachments).toMatchObject([
+      { name: "trip", type: "folder", fileCount: 5000 },
+    ]);
+  });
+
   it("groups the files of a received folder into one attachment", () => {
     const { app, controller } = setupChat();
     controller.handleFiles({

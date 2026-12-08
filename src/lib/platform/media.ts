@@ -8,7 +8,8 @@
  * reference-counted, byte-budgeted cache. Hand every URL from getMediaUrl or
  * getThumbnail back to releaseMediaUrl once its tile or viewer is done with it.
  */
-import { convertFileSrc, invoke } from "@tauri-apps/api/core";
+import { convertFileSrc } from "@tauri-apps/api/core";
+import { invokeCommand } from "./bridge";
 import { canThumbnail, mediaMimeFromName } from "$lib/utils/file-utils";
 import { isContentUri, readContentUri } from "./android";
 import { BlobUrlCache, BLOB_CACHE_BUDGET_BYTES } from "./blob-url-cache";
@@ -27,7 +28,7 @@ function requestMediaScope(path: string): Promise<boolean> {
     const allowed = new Promise<Set<string>>((resolve) => {
       queueMicrotask(() => {
         pendingScope = null;
-        invoke<string[]>("allow_media_paths", { paths })
+        invokeCommand<string[]>("allow_media_paths", { paths })
           .then((granted) => resolve(new Set(granted)))
           .catch(() => resolve(new Set()));
       });
@@ -103,7 +104,7 @@ export function getThumbnail(
   const key = `${maxPx}|${path}`;
   const cached = thumbnailUrls.get(key);
   if (cached) return cached;
-  const load = invoke<string | null>("get_thumbnail", { path, maxPx })
+  const load = invokeCommand<string | null>("get_thumbnail", { path, maxPx })
     .then((thumbPath) => (thumbPath ? convertFileSrc(thumbPath) : null))
     .catch(() => null);
   thumbnailUrls.set(key, load);

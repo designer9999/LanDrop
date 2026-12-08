@@ -1,5 +1,27 @@
 import { describe, expect, it } from "vitest";
-import { describeSendFailure } from "./delivery";
+import { BridgeError } from "$lib/platform/bridge";
+import { describeSendFailure, sendFailureText } from "./delivery";
+
+describe("sendFailureText", () => {
+  it("stores the two failures that read differently as their fixed texts, by code", () => {
+    expect(sendFailureText(new BridgeError("cancelled", "cancelled"))).toBe("Cancelled");
+    expect(
+      sendFailureText({ code: "delivery_unconfirmed", message: "Delivery was not confirmed" }),
+    ).toBe("Delivery was not confirmed");
+    expect(describeSendFailure(sendFailureText(new BridgeError("cancelled", "x"))).kind).toBe(
+      "cancelled",
+    );
+  });
+
+  it("stores any other failure as the backend worded it", () => {
+    expect(sendFailureText(new BridgeError("timeout", "Timed out sending"))).toBe(
+      "Timed out sending",
+    );
+    expect(sendFailureText(new Error("ipc"))).toBe("ipc");
+    // Text alone is not a code.
+    expect(sendFailureText("cancelled")).toBe("cancelled");
+  });
+});
 
 describe("describeSendFailure", () => {
   it("says that an unconfirmed message may or may not have arrived, and can be sent again", () => {

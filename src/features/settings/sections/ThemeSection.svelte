@@ -24,6 +24,7 @@
     type SchemeVariant,
   } from "$lib/theme/m3-color";
   import { getThemeState } from "$lib/theme/theme-store.svelte";
+  import { errorText } from "$lib/utils/errors";
 
   const app = getAppState();
   const theme = getThemeState();
@@ -70,7 +71,7 @@
   function setMica(enabled: boolean) {
     theme.mica = enabled;
     applyMica(enabled).catch((error) =>
-      app.logs.add("warn", `Could not change the window transparency: ${error}`),
+      app.logs.add("warn", `Could not change the window transparency: ${errorText(error)}`),
     );
   }
 

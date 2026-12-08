@@ -1,15 +1,32 @@
 /**
  * What to tell the user about one of their messages that did not get a
- * delivery receipt. The backend says "Delivery was not confirmed" when the
- * peer may have received the message but its acknowledgement never came
+ * delivery receipt. The backend rejects with code `delivery_unconfirmed` when
+ * the peer may have received the message but its acknowledgement never came
  * back: that is not a failure, it is not knowing. Sending again is safe
  * either way, because the receiver merges a retry by its message ID.
+ *
+ * A failed message keeps its reason as text (`MessageEntry.error`), in history
+ * too, so the two failures that read differently are stored as fixed texts.
  */
+import { errorCode } from "$lib/platform/bridge";
+import { errorText } from "$lib/utils/errors";
 
-/** The backend's error when a message was sent but its receipt never arrived. */
+/** The error a message is stored with when it was sent but its receipt never arrived. */
 export const DELIVERY_UNCONFIRMED = "Delivery was not confirmed";
 /** The error a send that the user cancelled is stored with. */
 export const SEND_CANCELLED = "Cancelled";
+
+/** The text a failed send is stored with, from what the send rejected with. */
+export function sendFailureText(error: unknown): string {
+  switch (errorCode(error)) {
+    case "cancelled":
+      return SEND_CANCELLED;
+    case "delivery_unconfirmed":
+      return DELIVERY_UNCONFIRMED;
+    default:
+      return errorText(error);
+  }
+}
 
 export interface SendFailure {
   kind: "cancelled" | "unconfirmed" | "failed";

@@ -1,8 +1,11 @@
 /**
  * Saves the app state shortly after it changes, and at once when the window
- * loses focus or closes. Nothing is ever saved before the stored state has
- * been read: a file that could not be read must not be replaced.
+ * loses focus, is hidden (an app paused on Android) or closes. Nothing is ever
+ * saved before the stored state has been read: a file that could not be read
+ * must not be replaced. Messages are not part of it: the history writer
+ * keeps them, and is flushed at the same moments.
  */
+import type { HistoryWriter } from "$lib/persistence/history-writer";
 import type { PersistedAppState } from "$lib/state/model";
 
 export interface AutosaveDeps {
@@ -65,20 +68,31 @@ export class Autosave {
 }
 
 /**
- * Run an autosave for the life of the calling component: follow state changes,
- * and flush when the window is hidden or closed.
+ * Run an autosave and the history writer for the life of the calling
+ * component: follow state changes, and flush both when the window loses
+ * focus, is hidden or closes.
  */
-export function useAutosave(autosave: Autosave): void {
+export function useAutosave(autosave: Autosave, history: HistoryWriter): void {
   $effect(() => autosave.check());
   $effect(() => {
-    // Best effort: there is nobody left to tell when the window is going away.
-    const flush = () => void autosave.flush().catch(() => {});
+    // Best effort: a failed write is reported by its own writer, and there is
+    // nobody left to tell when the window is going away.
+    const flush = () => {
+      void autosave.flush().catch(() => {});
+      void history.flush().catch(() => {});
+    };
+    const flushWhenHidden = () => {
+      if (document.visibilityState === "hidden") flush();
+    };
     window.addEventListener("blur", flush);
     window.addEventListener("beforeunload", flush);
+    document.addEventListener("visibilitychange", flushWhenHidden);
     return () => {
       window.removeEventListener("blur", flush);
       window.removeEventListener("beforeunload", flush);
+      document.removeEventListener("visibilitychange", flushWhenHidden);
       autosave.cancel();
+      history.cancel();
     };
   });
 }

@@ -97,7 +97,7 @@ describe("reading a content URI", () => {
   it("passes the backend's refusal on", async () => {
     mocks.invoke.mockRejectedValue("Only content:// URIs can be read");
     const { readContentUri } = await import("./android");
-    await expect(readContentUri("file:///data/device_id.txt")).rejects.toBe(
+    await expect(readContentUri("file:///data/device_id.txt")).rejects.toThrow(
       "Only content:// URIs can be read",
     );
   });
@@ -155,10 +155,22 @@ describe("preparing an outgoing batch", () => {
     vi.restoreAllMocks();
   });
 
-  it("removes the send copies afterwards without failing when that does not work", async () => {
+  it("removes its own send copies afterwards without failing when that does not work", async () => {
     mocks.invoke.mockRejectedValue(new Error("busy"));
+    const { cleanupSendCache, stagedSendPaths } = await import("./android");
+    const paths = stagedSendPaths([
+      { originalPath: "/sdcard/a.txt", sendPath: "/sdcard/a.txt", historyPath: "/sdcard/a.txt" },
+      { originalPath: "content://7", sendPath: "/cache/send/1/b.jpg", historyPath: "/h/b.jpg" },
+    ]);
+    expect(paths).toEqual(["/cache/send/1/b.jpg"]);
+    await expect(cleanupSendCache(paths)).resolves.toBeUndefined();
+    // Only this batch's copies: a send still in flight keeps its own.
+    expect(mocks.invoke).toHaveBeenCalledExactlyOnceWith("cleanup_send_cache", { paths });
+  });
+
+  it("asks nothing of the backend when the batch staged no copies", async () => {
     const { cleanupSendCache } = await import("./android");
-    await expect(cleanupSendCache()).resolves.toBeUndefined();
-    expect(mocks.invoke).toHaveBeenCalledExactlyOnceWith("cleanup_send_cache");
+    await cleanupSendCache([]);
+    expect(mocks.invoke).not.toHaveBeenCalled();
   });
 });

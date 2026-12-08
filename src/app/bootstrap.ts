@@ -7,8 +7,6 @@
  * listeners stay, the reason is shown where the devices would be, and a
  * Refresh starts it again.
  */
-import { loadPersistedAppState, savePersistedAppState } from "$lib/persistence/app-store";
-import { clearLegacyState, hydrateAppState, loadLegacyState } from "$lib/persistence/snapshot";
 import {
   onLanChatEvent,
   onLanFilesReceived,
@@ -25,16 +23,19 @@ import { onNotificationActivation } from "$lib/platform/notifications";
 import { getReceiveFolderSettings } from "$lib/platform/settings";
 import type { NotificationTarget, UnlistenFn } from "$lib/platform/types";
 import { applyMica } from "$lib/platform/window";
-import type { AppState } from "$lib/state/app-state.svelte";
 import type { LogEntry } from "$lib/state/model";
+import type { SnackbarAction } from "$lib/state/snackbar.svelte";
 import { errorText } from "$lib/utils/errors";
 import { describeDiscoveryFailure } from "../features/peers/discovery";
+import { restoreSavedState } from "./restore";
 import type { AppServices } from "./services";
 import { repairStoredMessagePaths } from "./stored-paths";
 
 export interface StartupHooks {
-  /** Show a short message to the user. */
-  notify: (message: string) => void;
+  /** Show a short message to the user, with an action when it offers one. */
+  notify: (message: string, action?: SnackbarAction) => void;
+  /** Start the app again from what is stored (reload the page). */
+  reload: () => void;
   /** A native notification was clicked. */
   onNotificationTarget: (target: NotificationTarget) => void;
   /** Whether the translucent window backdrop is switched on. */
@@ -46,10 +47,10 @@ class Disposed extends Error {}
 
 /** Start the app. Returns the function that stops listening to the backend. */
 export function startApp(
-  services: Pick<AppServices, "app" | "controller" | "autosave">,
+  services: Pick<AppServices, "app" | "controller" | "autosave" | "history">,
   hooks: StartupHooks,
 ): () => void {
-  const { app, controller, autosave } = services;
+  const { app, controller, autosave, history } = services;
   const listeners: UnlistenFn[] = [];
   let disposed = false;
 
@@ -72,35 +73,12 @@ export function startApp(
     if (disposed) throw new Disposed();
   }
 
-  async function restoreSavedState() {
-    let saved = null;
-    let readable = true;
-    try {
-      saved = await loadPersistedAppState();
-    } catch (error) {
-      // A failed read is not "no history": saving now would replace the file.
-      readable = false;
-      app.logs.add(
-        "error",
-        `Saved history could not be read: ${error}. Nothing is saved in this session, so app-state.json stays as it is.`,
-      );
-      hooks.notify("Couldn't read saved history — nothing will be saved this session");
-    }
-    alive();
-    if (saved) {
-      hydrateAppState(app, saved);
-    } else if (readable) {
-      await migrateLegacyState(app);
-    }
-    autosave.begin(readable);
-  }
-
   async function listenForNotificationClicks() {
     try {
       keep(await onNotificationActivation(hooks.onNotificationTarget));
     } catch (error) {
       if (error instanceof Disposed) throw error;
-      app.logs.add("warn", `Notification activation unavailable: ${error}`);
+      app.logs.add("warn", `Notification activation unavailable: ${errorText(error)}`);
     }
   }
 
@@ -126,7 +104,7 @@ export function startApp(
       devices.setPeerFolders(saved.peer_folders ?? {});
     } catch (error) {
       if (error instanceof Disposed) throw error;
-      app.logs.add("warn", `Could not read the receive folder settings: ${error}`);
+      app.logs.add("warn", `Could not read the receive folder settings: ${errorText(error)}`);
     }
   }
 
@@ -177,17 +155,26 @@ export function startApp(
         );
       }
     } catch (error) {
-      app.logs.add("warn", `Could not repair stored message paths: ${error}`);
+      app.logs.add("warn", `Could not repair stored message paths: ${errorText(error)}`);
     }
   }
 
   async function run() {
-    await restoreSavedState();
+    await restoreSavedState({
+      app,
+      autosave,
+      history,
+      notify: hooks.notify,
+      reload: hooks.reload,
+      alive,
+    });
     await listenForNotificationClicks();
     await readStatus();
     await readReceiveFolders();
     if (hooks.micaEnabled()) {
-      applyMica(true).catch((error) => app.logs.add("warn", `Transparency unavailable: ${error}`));
+      applyMica(true).catch((error) =>
+        app.logs.add("warn", `Transparency unavailable: ${errorText(error)}`),
+      );
     }
     await listenToBackend();
     // Start mDNS discovery only after every frontend listener is ready.
@@ -199,7 +186,7 @@ export function startApp(
   run().catch((error) => {
     if (disposed || error instanceof Disposed) return;
     stopListening();
-    app.logs.add("error", `Application startup failed: ${error}`);
+    app.logs.add("error", `Application startup failed: ${errorText(error)}`);
     // Shown where the devices would be; a snackbar would only say it again.
     app.devices.discoveryError = "LanDrop could not start. Check the debug log in Settings.";
   });
@@ -208,22 +195,6 @@ export function startApp(
     disposed = true;
     stopListening();
   };
-}
-
-/**
- * LanDrop 1.x kept its state in localStorage. Take it over once: the old keys
- * are removed only after their content has been saved in the new place.
- */
-async function migrateLegacyState(app: AppState) {
-  const legacy = loadLegacyState();
-  if (!legacy) return;
-  hydrateAppState(app, legacy);
-  try {
-    await savePersistedAppState(legacy);
-    clearLegacyState();
-  } catch (error) {
-    app.logs.add("warn", `Could not save the migrated history yet, the old copy is kept: ${error}`);
-  }
 }
 
 function logLevel(level: string): LogEntry["level"] {

@@ -4,6 +4,7 @@
  * All three follow the notification settings.
  */
 import type { AppState } from "$lib/state/app-state.svelte";
+import { errorText } from "$lib/utils/errors";
 import type { ChatPorts } from "./ports";
 
 export class Notifier {
@@ -26,7 +27,7 @@ export class Notifier {
             kind: "peer",
             peerId,
           })
-          .catch((error) => logs.add("warn", `Notification unavailable: ${error}`));
+          .catch((error) => logs.add("warn", `Notification unavailable: ${errorText(error)}`));
       }
     }
     if (settings.popOnReceive) void this.#ports.showWindow();

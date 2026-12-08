@@ -12,7 +12,6 @@ import {
   editOwnMessage,
   failIncomingTransfer,
   indexById,
-  pruneHistory,
   removeMessage,
   replaceAttachmentPath,
   setMessageStatus,
@@ -26,9 +25,6 @@ import { textMatches } from "$lib/chat/rich-text";
 import { isoNow } from "./clock";
 import type { MessageEntry, MessageStatus } from "./model";
 
-/** History cap; starred messages are always kept. */
-const MAX_MESSAGES = 2000;
-
 export class MessagesState {
   /** Every message of every conversation, oldest first. */
   all = $state.raw<readonly MessageEntry[]>([]);
@@ -40,6 +36,13 @@ export class MessagesState {
    * its own media-history folder.
    */
   onFilesUnreferenced: ((paths: string[]) => void) | null = null;
+
+  /**
+   * Called after every change with the list before and after it, so the
+   * change can be written to the history database. Not called by restore().
+   */
+  onChanged: ((previous: readonly MessageEntry[], next: readonly MessageEntry[]) => void) | null =
+    null;
 
   // ── Reading ──
 
@@ -88,24 +91,19 @@ export class MessagesState {
   // ── Changing ──
 
   /**
-   * Replace the message list. Every change goes through here, so attachment
-   * files that just lost their last reference — a message deleted, turned into
-   * a tombstone, pruned, cleared or forgotten — are reported in one place.
+   * Replace the message list. Every change goes through here, so it is
+   * reported in one place: to the history database, and as the attachment
+   * files that just lost their last reference — a message deleted, turned
+   * into a tombstone, cleared or forgotten. There is no cap on the history.
    */
   #commit(next: readonly MessageEntry[]) {
     const previous = this.all;
     if (next === previous) return;
     this.all = next;
+    this.onChanged?.(previous, next);
     if (!this.onFilesUnreferenced) return;
     const orphaned = unreferencedAttachmentPaths(previous, next);
     if (orphaned.length > 0) this.onFilesUnreferenced(orphaned);
-  }
-
-  /** Commit a change that may have added a message, then enforce the history cap. */
-  #apply(next: readonly MessageEntry[]) {
-    if (next === this.all) return;
-    this.#commit(next);
-    this.#commit(pruneHistory(this.all, MAX_MESSAGES));
   }
 
   add(entry: Omit<MessageEntry, "id" | "timestamp"> & { id?: string }): MessageEntry {
@@ -117,49 +115,49 @@ export class MessagesState {
       timestamp: isoNow(),
     };
     if (!attachments) delete message.attachments;
-    this.#apply([...this.all, message]);
+    this.#commit([...this.all, message]);
     return message;
   }
 
   receiveText(incoming: IncomingText) {
-    this.#apply(applyIncomingText(this.all, incoming, isoNow()));
+    this.#commit(applyIncomingText(this.all, incoming, isoNow()));
   }
 
   receiveFiles(incoming: IncomingFiles) {
-    this.#apply(applyIncomingFiles(this.all, incoming, isoNow()));
+    this.#commit(applyIncomingFiles(this.all, incoming, isoNow()));
   }
 
   beginReceiving(peerId: string, id: string) {
-    this.#apply(beginIncomingTransfer(this.all, peerId, id, isoNow()));
+    this.#commit(beginIncomingTransfer(this.all, peerId, id, isoNow()));
   }
 
   failReceiving(peerId: string, id: string) {
-    this.#apply(failIncomingTransfer(this.all, peerId, id));
+    this.#commit(failIncomingTransfer(this.all, peerId, id));
   }
 
   receiveChatEvent(peerId: string, event: ChatEvent) {
-    this.#apply(applyChatEvent(this.all, peerId, event, isoNow()));
+    this.#commit(applyChatEvent(this.all, peerId, event, isoNow()));
   }
 
   setStatus(id: string, status: MessageStatus | null, error?: string) {
-    this.#apply(setMessageStatus(this.all, id, status, error));
+    this.#commit(setMessageStatus(this.all, id, status, error));
   }
 
   editOwn(id: string, text: string) {
-    this.#apply(editOwnMessage(this.all, id, text, isoNow()));
+    this.#commit(editOwnMessage(this.all, id, text, isoNow()));
   }
 
   deleteOwnForEveryone(id: string) {
-    this.#apply(deleteOwnMessageForEveryone(this.all, id));
+    this.#commit(deleteOwnMessageForEveryone(this.all, id));
   }
 
   /** Remove a message from this device only. */
   remove(id: string) {
-    this.#apply(removeMessage(this.all, id));
+    this.#commit(removeMessage(this.all, id));
   }
 
   react(id: string, emoji: string | null) {
-    this.#apply(setMyReaction(this.all, id, emoji));
+    this.#commit(setMyReaction(this.all, id, emoji));
   }
 
   toggleStar(id: string) {
@@ -190,8 +188,11 @@ export class MessagesState {
     if (unused.length > 0) this.onFilesUnreferenced(unused);
   }
 
-  /** Replace the history with a saved one. Nothing is released: these files are all still shown. */
-  restore(messages: MessageEntry[]) {
+  /**
+   * Replace the history with the stored one. Nothing is released and nothing
+   * is reported as changed: this is what is on disk.
+   */
+  restore(messages: readonly MessageEntry[]) {
     this.all = messages;
   }
 }

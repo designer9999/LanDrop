@@ -38,7 +38,7 @@
   const theme = getThemeState();
   const snackbar = getSnackbar();
   const services = createServices();
-  const { app, updater, controller, autosave } = services;
+  const { app, updater, controller, autosave, history } = services;
 
   let windowWidth = $state(window.innerWidth);
   /** Wide enough for the conversation list to have its own pane. */
@@ -83,13 +83,14 @@
   $effect(() => {
     applyThemeToDOM(theme.tokens, theme.isDark);
   });
-  useAutosave(autosave);
+  useAutosave(autosave, history);
   useQuickSendHotkey(app, notify);
   useReadTracking(app);
 
   onMount(() =>
     startApp(services, {
       notify,
+      reload: () => location.reload(),
       onNotificationTarget: followNotification,
       micaEnabled: () => theme.mica,
     }),
@@ -173,7 +174,14 @@
 {/if}
 
 <ContextMenu />
-<Snackbar message={snackbar.message} seq={snackbar.seq} bind:visible={snackbar.visible} />
+<Snackbar
+  message={snackbar.message}
+  seq={snackbar.seq}
+  actionLabel={snackbar.action?.label}
+  onaction={() => snackbar.action?.run()}
+  closable={snackbar.action !== null}
+  bind:visible={snackbar.visible}
+/>
 
 <style>
   .shell {

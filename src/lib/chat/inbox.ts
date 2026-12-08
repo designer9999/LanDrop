@@ -48,7 +48,10 @@ export class Inbox {
 
   handleFiles(event: FilesReceivedEvent) {
     this.#revealPeer(event.peer_id);
-    const attachments = attachmentsFromReceived(event.file_details ?? []);
+    const files = event.files ?? [];
+    // The event lists at most 200 files; file_count is how many were written.
+    const count = Math.max(event.file_count ?? 0, files.length);
+    const attachments = attachmentsFromReceived(event.file_details ?? [], count);
     if (attachments.length > 0) {
       this.#app.messages.receiveFiles({
         peerId: event.peer_id,
@@ -60,12 +63,11 @@ export class Inbox {
       });
     }
     if (event.id) this.#transfers.forget(event.id);
-    const files = event.files ?? [];
     const body = event.partial
-      ? `Received ${files.length} of ${event.expected_files ?? files.length} items (interrupted)`
-      : files.length === 1
+      ? `Received ${count} of ${event.expected_files ?? count} items (interrupted)`
+      : count === 1 && files.length === 1
         ? `Received ${files[0]}`
-        : `Received ${files.length} items`;
+        : `Received ${count} items`;
     this.#arrived(event.peer_id, body);
   }
 

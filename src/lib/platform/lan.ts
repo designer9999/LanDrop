@@ -1,6 +1,6 @@
 /** The LAN service: discovery control and everything that is sent to a peer. */
-import { invoke } from "@tauri-apps/api/core";
-import { cleanupSendCache, prepareSendPaths } from "./android";
+import { invokeCommand } from "./bridge";
+import { cleanupSendCache, prepareSendPaths, stagedSendPaths } from "./android";
 import { IS_MOBILE } from "./platform";
 import type {
   ChatEventPayload,
@@ -11,16 +11,16 @@ import type {
 } from "./types";
 
 export async function getStatus(): Promise<StatusResponse> {
-  return invoke<StatusResponse>("get_status");
+  return invokeCommand<StatusResponse>("get_status");
 }
 
 /** Start discovery (mDNS, LAN scan, Tailscale). Register every event listener first. */
 export async function startLanService(): Promise<void> {
-  return invoke("start_lan_service");
+  return invokeCommand("start_lan_service");
 }
 
 export async function refreshLanDiscovery(): Promise<void> {
-  return invoke("refresh_lan_discovery");
+  return invokeCommand("refresh_lan_discovery");
 }
 
 export async function lanSendText(
@@ -28,7 +28,7 @@ export async function lanSendText(
   text: string,
   options: SendOptions = {},
 ): Promise<SendOutcome> {
-  return invoke<SendOutcome>("lan_send_text", {
+  return invokeCommand<SendOutcome>("lan_send_text", {
     peerId,
     text,
     peerIp: options.peerIp,
@@ -56,7 +56,7 @@ export async function lanSendFiles(
   onPrepared?.(prepared);
 
   try {
-    return await invoke<SendOutcome>("lan_send_files", {
+    return await invokeCommand<SendOutcome>("lan_send_files", {
       peerId,
       paths: prepared.map((file) => file.sendPath),
       peerIp: options.peerIp,
@@ -65,8 +65,8 @@ export async function lanSendFiles(
       replyPreview: options.replyPreview,
     });
   } finally {
-    // Always remove temporary Android send copies, including after failed sends.
-    if (IS_MOBILE) await cleanupSendCache();
+    // Always remove this batch's temporary Android copies, including after a failed send.
+    if (IS_MOBILE) await cleanupSendCache(stagedSendPaths(prepared));
   }
 }
 
@@ -75,10 +75,10 @@ export async function lanSendChatEvent(
   event: ChatEventPayload,
   peerIp?: string,
 ): Promise<SendOutcome> {
-  return invoke<SendOutcome>("lan_send_chat_event", { peerId, event, peerIp });
+  return invokeCommand<SendOutcome>("lan_send_chat_event", { peerId, event, peerIp });
 }
 
-/** Cancel an in-flight file send; the pending lanSendFiles call rejects with "cancelled". */
+/** Cancel an in-flight file send; the pending lanSendFiles call rejects with code `cancelled`. */
 export async function lanCancelTransfer(messageId: string): Promise<boolean> {
-  return invoke<boolean>("lan_cancel_transfer", { messageId });
+  return invokeCommand<boolean>("lan_cancel_transfer", { messageId });
 }

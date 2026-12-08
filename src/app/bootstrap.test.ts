@@ -1,9 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ChatController } from "$lib/chat/chat-controller";
 import { fakePorts } from "$lib/chat/testing";
+import { HistoryWriter } from "$lib/persistence/history-writer";
 import { exportAppState } from "$lib/persistence/snapshot";
+import { BridgeError } from "$lib/platform/bridge";
 import { AppState } from "$lib/state/app-state.svelte";
-import type { PersistedAppState } from "$lib/state/model";
+import type { MessageEntry, PersistedAppState } from "$lib/state/model";
+import type { SnackbarAction } from "$lib/state/snackbar.svelte";
 import { Autosave } from "./autosave.svelte";
 import { startApp } from "./bootstrap";
 
@@ -21,15 +24,45 @@ const backend = vi.hoisted(() => {
       return unlisten[name];
     });
   }
+  /** The history database: its rows by id, in the order stored, and whether the import ran. */
+  const db = { rows: new Map<string, { id: string }>(), imported: false };
   return {
     calls,
     handlers,
     unlisten,
     listener,
+    db,
     load: vi.fn(),
     save: vi.fn(),
     loadLegacy: vi.fn(),
     clearLegacy: vi.fn(),
+    historyLoad: vi.fn(async () => {
+      calls.push("load history");
+      return {
+        messages: [...db.rows.values()],
+        imported: db.imported,
+        quarantined: null as string | null,
+      };
+    }),
+    historyImport: vi.fn(async (messages: readonly { id: string }[]) => {
+      calls.push("import");
+      if (db.imported) return { inserted: 0, alreadyImported: true };
+      let inserted = 0;
+      for (const message of messages) {
+        if (db.rows.has(message.id)) continue;
+        db.rows.set(message.id, message);
+        inserted += 1;
+      }
+      db.imported = true;
+      return { inserted, alreadyImported: false };
+    }),
+    historyApply: vi.fn(async (upserts: readonly { id: string }[], deletes: readonly string[]) => {
+      calls.push("apply");
+      for (const id of deletes) db.rows.delete(id);
+      for (const message of upserts) db.rows.set(message.id, message);
+    }),
+    backup: vi.fn(),
+    quarantine: vi.fn(),
     getStatus: vi.fn(),
     startLanService: vi.fn(),
     refreshLanDiscovery: vi.fn(),
@@ -48,6 +81,13 @@ vi.mock("$lib/persistence/snapshot", async (original) => ({
   ...(await original<typeof import("$lib/persistence/snapshot")>()),
   loadLegacyState: backend.loadLegacy,
   clearLegacyState: backend.clearLegacy,
+}));
+vi.mock("$lib/platform/history", () => ({
+  historyLoad: backend.historyLoad,
+  historyImportLegacy: backend.historyImport,
+  historyApply: backend.historyApply,
+  backupAppStateFile: backend.backup,
+  quarantineAppStateFile: backend.quarantine,
 }));
 vi.mock("$lib/platform/events", () => ({
   onLanLog: backend.listener("log"),
@@ -95,38 +135,73 @@ function setup({ mica = false } = {}) {
     save: backend.save,
     onError: vi.fn(),
   });
-  const notify = vi.fn<(message: string) => void>();
+  const history = new HistoryWriter({ apply: backend.historyApply, onError: vi.fn() });
+  app.messages.onChanged = (previous, next) => history.record(previous, next);
+  const notify = vi.fn<(message: string, action?: SnackbarAction) => void>();
+  const reload = vi.fn();
   const onNotificationTarget = vi.fn();
   const stop = startApp(
-    { app, controller, autosave },
-    { notify, onNotificationTarget, micaEnabled: () => mica },
+    { app, controller, autosave, history },
+    { notify, reload, onNotificationTarget, micaEnabled: () => mica },
   );
   /** Resolves once the sequence has run to its end: discovery started, then one last quiet step. */
   const started = async () => {
     await vi.waitFor(() => expect(backend.calls).toContain("start lan service"));
     await nextTask();
   };
-  return { app, autosave, notify, onNotificationTarget, stop, started };
+  return { app, autosave, history, notify, reload, onNotificationTarget, stop, started };
 }
 
-const saved = (messages: PersistedAppState["messages"] = []): PersistedAppState => ({
-  version: 2,
+const message = (id: string, extra: Partial<MessageEntry> = {}): MessageEntry => ({
+  id,
+  peerId: "laptop",
+  direction: "received",
+  text: id,
+  timestamp: `2026-01-01T00:00:0${id.length}.000Z`,
+  ...extra,
+});
+
+/** A snapshot as the current version writes it: no messages. */
+const saved = (): PersistedAppState => ({
+  version: 3,
   devices: [],
   activeDeviceId: null,
-  messages,
   notificationsEnabled: false,
   popOnReceive: false,
   receiveOptions: {},
   hotkeys: { quickSend: "F3", enabled: false },
 });
 
+/** A snapshot as LanDrop 2.0 wrote it, messages and all. */
+const savedV2 = (messages: MessageEntry[]): PersistedAppState => ({
+  ...saved(),
+  version: 2,
+  messages,
+});
+
+/** What the snapshot write was called with last. */
+const lastSaved = () => backend.save.mock.lastCall?.[0] as PersistedAppState | undefined;
+
 beforeEach(() => {
   backend.calls.length = 0;
+  backend.db.rows.clear();
+  backend.db.imported = false;
   for (const name of EVENTS) backend.unlisten[name].mockClear();
   backend.load.mockReset().mockResolvedValue(null);
-  backend.save.mockReset().mockResolvedValue(undefined);
+  backend.save.mockReset().mockImplementation(async () => {
+    backend.calls.push("save");
+  });
   backend.loadLegacy.mockReset().mockReturnValue(null);
   backend.clearLegacy.mockReset();
+  // Back to the fake database, dropping what a test asked of one call.
+  backend.historyLoad.mockReset();
+  backend.historyImport.mockReset();
+  backend.historyApply.mockReset();
+  backend.backup.mockReset().mockImplementation(async () => {
+    backend.calls.push("backup");
+    return true;
+  });
+  backend.quarantine.mockReset().mockResolvedValue("C:\\data\\app-state.json.unreadable-1");
   backend.getStatus
     .mockReset()
     .mockResolvedValue({ ok: true, app_version: "2.0.1", local_ip: "192.168.1.5" });
@@ -155,48 +230,234 @@ describe("the startup sequence", () => {
     }
   });
 
-  it("applies the saved state and only then lets autosave write", async () => {
-    backend.load.mockResolvedValue(
-      saved([
-        { id: "m1", peerId: "laptop", direction: "received", text: "hi", timestamp: "2026-01-01" },
-      ]),
-    );
-    const { app, autosave, started } = setup();
+  it("restores the snapshot and the stored history, and only then lets either be written", async () => {
+    backend.load.mockResolvedValue(saved());
+    backend.db.rows.set("m1", message("m1", { text: "hi" }));
+    const { app, autosave, history, started } = setup();
     expect(autosave.ready).toBe(false);
+    expect(history.ready).toBe(false);
     await started();
     expect(app.messages.get("m1")?.text).toBe("hi");
     expect(app.settings.notificationsEnabled).toBe(false);
     expect(autosave.ready).toBe(true);
+    expect(history.ready).toBe(true);
     // What was just read is not written back.
     autosave.check();
+    await history.flush();
+    expect(backend.save).not.toHaveBeenCalled();
+    expect(backend.historyApply).not.toHaveBeenCalled();
+  });
+
+  it("writes each later change to the history, and leaves the snapshot alone for it", async () => {
+    backend.load.mockResolvedValue(saved());
+    const { app, autosave, history, started } = setup();
+    await started();
+    app.messages.receiveText({ peerId: "laptop", text: "new", id: "m1" });
+    autosave.check();
+    await history.flush();
+    expect(backend.historyApply).toHaveBeenCalledExactlyOnceWith(
+      [expect.objectContaining({ id: "m1", text: "new" })],
+      [],
+    );
     expect(backend.save).not.toHaveBeenCalled();
   });
 
-  it("never lets autosave write when the saved state could not be read", async () => {
+  it("writes no snapshot over a state file it could not read, and offers to reset it", async () => {
     backend.load.mockRejectedValue(new Error("expected value at line 1 column 1"));
-    backend.loadLegacy.mockReturnValue(saved());
-    const { app, autosave, notify, started } = setup();
+    backend.loadLegacy.mockReturnValue(savedV2([message("legacy")]));
+    backend.db.rows.set("m1", message("m1"));
+    const { app, autosave, history, notify, started } = setup();
     await started();
 
     expect(autosave.ready).toBe(false);
-    app.messages.receiveText({ peerId: "laptop", text: "new", id: "m1" });
+    app.settings.setNotifications(false);
     autosave.check();
     await autosave.flush();
     expect(backend.save).not.toHaveBeenCalled();
     // An unreadable file is not a first run: the 1.x state is not migrated over it.
     expect(backend.loadLegacy).not.toHaveBeenCalled();
-    expect(notify).toHaveBeenCalledExactlyOnceWith(
-      "Couldn't read saved history — nothing will be saved this session",
-    );
     expect(app.logs.entries.some((entry) => entry.level === "error")).toBe(true);
+    // The history is a file of its own: read, and written as usual.
+    expect(app.messages.get("m1")).toBeDefined();
+    expect(history.ready).toBe(true);
+    expect(notify).toHaveBeenCalledExactlyOnceWith(
+      "Couldn't read your settings and devices, so they won't be saved this session. Your messages are safe.",
+      { label: "Reset", run: expect.any(Function) },
+    );
     // The rest of the app still starts.
     expect(backend.calls).toContain("start lan service");
   });
 
-  it("takes over the state of LanDrop 1.x once: saved first, old keys removed after", async () => {
-    const legacy = saved([
-      { id: "old", peerId: "laptop", direction: "sent", text: "1.x", timestamp: "2025-01-01" },
+  it("resets an unreadable state file by moving it aside and starting again", async () => {
+    backend.load.mockRejectedValue(new Error("expected value at line 1 column 1"));
+    const { app, history, notify, reload, started } = setup();
+    await started();
+    app.messages.receiveText({ peerId: "laptop", text: "just now", id: "m1" });
+
+    notify.mock.lastCall?.[1]?.run();
+    await vi.waitFor(() => expect(reload).toHaveBeenCalledOnce());
+    expect(backend.quarantine).toHaveBeenCalledOnce();
+    // What was waiting for the history is written before the page goes.
+    expect(backend.db.rows.has("m1")).toBe(true);
+    expect(history.pending).toBe(0);
+  });
+
+  it("starts again when the state file turns out to be readable, and stays put when it cannot be moved", async () => {
+    backend.load.mockRejectedValue(new Error("Access is denied. (os error 5)"));
+    const readable = setup();
+    await readable.started();
+    backend.quarantine.mockRejectedValueOnce(
+      new BridgeError("invalid_input", "app-state.json can be read, so it was left in place"),
+    );
+    readable.notify.mock.lastCall?.[1]?.run();
+    await vi.waitFor(() => expect(readable.reload).toHaveBeenCalledOnce());
+
+    backend.calls.length = 0;
+    const stuck = setup();
+    await stuck.started();
+    backend.quarantine.mockRejectedValueOnce(new BridgeError("io", "Access is denied"));
+    stuck.notify.mock.lastCall?.[1]?.run();
+    await vi.waitFor(() =>
+      expect(stuck.notify).toHaveBeenLastCalledWith(
+        "Couldn't reset your settings: Access is denied",
+      ),
+    );
+    expect(stuck.reload).not.toHaveBeenCalled();
+  });
+
+  it("moves a version 2 snapshot's messages into the history: import, verify, back up, then rewrite", async () => {
+    const old = [message("a"), message("b", { direction: "sent", status: "sending" })];
+    backend.load.mockResolvedValue(savedV2(old));
+    const { app, autosave, history, started } = setup();
+    await started();
+
+    expect(
+      backend.calls.filter((call) => call !== "start lan service" && !call.startsWith("listen")),
+    ).toEqual(["load history", "import", "load history", "backup", "save"]);
+    expect(backend.historyImport).toHaveBeenCalledExactlyOnceWith([
+      message("a"),
+      // Stored the way the snapshot stored a send still in flight: failed, to retry.
+      message("b", {
+        direction: "sent",
+        status: "failed",
+        error: "Interrupted when LanDrop closed",
+      }),
     ]);
+    expect(lastSaved()).toMatchObject({ version: 3 });
+    expect(lastSaved()).not.toHaveProperty("messages");
+    expect(app.messages.all.map((entry) => entry.id)).toEqual(["a", "b"]);
+    expect(autosave.ready).toBe(true);
+    expect(history.ready).toBe(true);
+  });
+
+  it("keeps a version 2 snapshot as it is when the import fails, and still shows its messages", async () => {
+    backend.load.mockResolvedValue(savedV2([message("a")]));
+    backend.historyImport.mockRejectedValueOnce(
+      new BridgeError("storage", "Message history could not be saved: disk I/O error"),
+    );
+    const { app, autosave, notify, started } = setup();
+    await started();
+
+    expect(app.messages.get("a")).toBeDefined();
+    expect(backend.backup).not.toHaveBeenCalled();
+    expect(backend.save).not.toHaveBeenCalled();
+    expect(autosave.ready).toBe(false);
+    app.settings.setNotifications(true);
+    await autosave.flush();
+    expect(backend.save).not.toHaveBeenCalled();
+    expect(notify).toHaveBeenCalledExactlyOnceWith(
+      "Couldn't move your saved messages to the new history. They stay where they were for now.",
+      undefined,
+    );
+  });
+
+  it("does not drop the messages from the snapshot when the history does not show all of them", async () => {
+    backend.load.mockResolvedValue(savedV2([message("a"), message("b")]));
+    // The import reports success, but one message never reached the database.
+    backend.historyImport.mockImplementationOnce(async (messages) => {
+      backend.db.rows.set(messages[0].id, messages[0]);
+      backend.db.imported = true;
+      return { inserted: 2, alreadyImported: false };
+    });
+    const { app, autosave, started } = setup();
+    await started();
+    expect(backend.save).not.toHaveBeenCalled();
+    expect(autosave.ready).toBe(false);
+    expect(app.messages.all.map((entry) => entry.id)).toEqual(["a", "b"]);
+    expect(app.logs.entries.some((entry) => entry.text.includes("1 of 2 messages"))).toBe(true);
+  });
+
+  it("adds what an earlier import missed, replacing nothing that is stored", async () => {
+    backend.db.imported = true;
+    const edited = message("a", { text: "edited since the import" });
+    backend.db.rows.set("a", edited);
+    backend.load.mockResolvedValue(savedV2([message("a"), message("b")]));
+    const { app, started } = setup();
+    await started();
+    expect(backend.historyApply).toHaveBeenCalledExactlyOnceWith([message("b")], []);
+    expect(backend.db.rows.get("a")).toBe(edited);
+    expect(app.messages.get("a")?.text).toBe("edited since the import");
+    expect(lastSaved()).toMatchObject({ version: 3 });
+  });
+
+  it("leaves everything as it is when the history cannot be opened, and says so", async () => {
+    backend.load.mockResolvedValue(savedV2([message("a")]));
+    backend.historyLoad.mockRejectedValueOnce(
+      new BridgeError("storage", "Message history could not be opened: database is locked"),
+    );
+    const { app, autosave, history, notify, started } = setup();
+    await started();
+
+    // Shown from the snapshot, which stays as it is; the history is not touched.
+    expect(app.messages.get("a")).toBeDefined();
+    expect(history.ready).toBe(false);
+    expect(autosave.ready).toBe(false);
+    app.messages.receiveText({ peerId: "laptop", text: "new", id: "m2" });
+    await history.flush();
+    expect(backend.historyImport).not.toHaveBeenCalled();
+    expect(backend.historyApply).not.toHaveBeenCalled();
+    expect(backend.save).not.toHaveBeenCalled();
+    expect(notify).toHaveBeenCalledExactlyOnceWith(
+      "Couldn't open your message history — new messages won't be saved this session",
+      undefined,
+    );
+    expect(app.logs.entries.some((entry) => entry.text.includes("database is locked"))).toBe(true);
+  });
+
+  it("says that a damaged history was set aside", async () => {
+    backend.load.mockResolvedValue(saved());
+    backend.historyLoad.mockResolvedValueOnce({
+      messages: [],
+      imported: false,
+      quarantined: "C:\\data\\history.sqlite3.corrupt-1765188000",
+    });
+    const { app, history, notify, started } = setup();
+    await started();
+    expect(history.ready).toBe(true);
+    expect(notify).toHaveBeenCalledExactlyOnceWith(
+      "Your message history was damaged and has been set aside. A new one was started.",
+      undefined,
+    );
+    expect(
+      app.logs.entries.some((entry) => entry.text.includes("history.sqlite3.corrupt-1765188000")),
+    ).toBe(true);
+  });
+
+  it("does not rewrite a version 2 snapshot it could not back up", async () => {
+    backend.load.mockResolvedValue(savedV2([message("a")]));
+    backend.backup.mockRejectedValueOnce(
+      new BridgeError("io", "Could not create app-state.v2.backup.json: denied"),
+    );
+    const { autosave, history, started } = setup();
+    await started();
+    expect(backend.db.rows.has("a")).toBe(true);
+    expect(history.ready).toBe(true);
+    expect(autosave.ready).toBe(false);
+    expect(backend.save).not.toHaveBeenCalled();
+  });
+
+  it("takes over the state of LanDrop 1.x once: messages stored, saved, old keys removed after", async () => {
+    const legacy = { ...savedV2([message("old", { direction: "sent" })]), version: 1 };
     backend.loadLegacy.mockReturnValue(legacy);
     backend.save.mockImplementation(async () => {
       expect(backend.clearLegacy).not.toHaveBeenCalled();
@@ -204,12 +465,16 @@ describe("the startup sequence", () => {
     const { app, started } = setup();
     await started();
     expect(app.messages.get("old")).toBeDefined();
-    expect(backend.save).toHaveBeenCalledExactlyOnceWith(legacy);
+    expect(backend.db.rows.has("old")).toBe(true);
+    // There is no file to back up: the state was in localStorage.
+    expect(backend.backup).not.toHaveBeenCalled();
+    expect(backend.save).toHaveBeenCalledOnce();
+    expect(lastSaved()).toMatchObject({ version: 3 });
     expect(backend.clearLegacy).toHaveBeenCalledOnce();
   });
 
   it("keeps the 1.x keys when their content could not be saved in the new place", async () => {
-    backend.loadLegacy.mockReturnValue(saved());
+    backend.loadLegacy.mockReturnValue({ ...saved(), version: 1 });
     backend.save.mockRejectedValue(new Error("disk full"));
     const { app, started } = setup();
     await started();
@@ -308,17 +573,10 @@ describe("the startup sequence", () => {
 
   it("still repairs stored paths when discovery cannot start", async () => {
     backend.startLanService.mockRejectedValue(new Error("network down"));
-    backend.load.mockResolvedValue(
-      saved([
-        {
-          id: "m1",
-          peerId: "laptop",
-          direction: "received",
-          text: "",
-          timestamp: "2026-01-01",
-          attachments: [{ name: "a.txt", path: "C:\\gone\\a.txt", type: "file" }],
-        },
-      ]),
+    backend.load.mockResolvedValue(saved());
+    backend.db.rows.set(
+      "m1",
+      message("m1", { attachments: [{ name: "a.txt", path: "C:\\gone\\a.txt", type: "file" }] }),
     );
     const { app } = setup();
     await vi.waitFor(() => expect(app.devices.discoveryError).not.toBe(""));
@@ -366,7 +624,8 @@ describe("the startup sequence", () => {
     early.stop();
     await vi.waitFor(() => expect(backend.load).toHaveBeenCalledTimes(2));
     await nextTask();
-    expect(backend.calls).toEqual([]);
+    // Only the reads that had started: nothing applied, nothing subscribed to.
+    expect(backend.calls).toEqual(["load history"]);
     expect(early.notify).not.toHaveBeenCalled();
   });
 });

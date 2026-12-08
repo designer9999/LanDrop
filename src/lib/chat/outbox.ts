@@ -6,15 +6,13 @@
 import type { ChatEventPayload, PreparedSendPath, SendOutcome } from "$lib/platform/types";
 import type { AppState } from "$lib/state/app-state.svelte";
 import type { DiscoveredDevice, MessageEntry } from "$lib/state/model";
+import { errorCode } from "$lib/platform/bridge";
 import { errorText } from "$lib/utils/errors";
 import { attachmentsFromSelection } from "./attachments";
-import { DELIVERY_UNCONFIRMED, SEND_CANCELLED } from "./delivery";
+import { sendFailureText } from "./delivery";
 import { messagePreview } from "./message-reducers";
 import type { ChatPorts } from "./ports";
 import type { ProgressTracker } from "./progress-tracker.svelte";
-
-/** What the backend rejects a cancelled send with. */
-const CANCELLED = "cancelled";
 
 export class Outbox {
   readonly #app: AppState;
@@ -153,14 +151,14 @@ export class Outbox {
         messages.setStatus(message.id, delivered ? "delivered" : "sent");
       }
     } catch (error) {
-      const detail = errorText(error);
-      const cancelled = detail === CANCELLED;
+      const code = errorCode(error);
+      const detail = sendFailureText(error);
       // Deleted for everyone while sending: the tombstone needs no retry state.
       if (messages.get(message.id)?.deleted) return;
-      messages.setStatus(message.id, "failed", cancelled ? SEND_CANCELLED : detail);
-      if (!cancelled) {
+      messages.setStatus(message.id, "failed", detail);
+      if (code !== "cancelled") {
         this.#ports.notice(
-          detail === DELIVERY_UNCONFIRMED
+          code === "delivery_unconfirmed"
             ? `${device.alias} didn't confirm your message. It may or may not have arrived.`
             : `Not delivered to ${device.alias}: ${detail}`,
         );

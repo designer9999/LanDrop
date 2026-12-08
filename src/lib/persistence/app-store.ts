@@ -20,8 +20,10 @@ async function getStore() {
 }
 
 /**
- * The backend reports a missing file as the operating system's "not found"
- * error: code 2 everywhere, and code 3 on Windows when the folder is missing.
+ * The store plugin reports a missing file as the operating system's "not
+ * found" error: code 2 everywhere, and code 3 on Windows when the folder is
+ * missing. Its errors are its own plain strings, not the app backend's coded
+ * errors (BridgeError), so the code can only be read from the text.
  */
 function isMissingFile(error: unknown): boolean {
   return /\(os error [23]\)/.test(errorText(error));

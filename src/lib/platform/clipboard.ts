@@ -1,5 +1,5 @@
 /** The system clipboard: text and images out, copied files and pasted image bytes in. */
-import { invoke } from "@tauri-apps/api/core";
+import { invokeCommand } from "./bridge";
 import { writeImage, writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { getMediaUrl, releaseMediaUrl } from "./media";
 
@@ -28,11 +28,11 @@ export async function copyImageToClipboard(path: string): Promise<void> {
 
 /** Paths of the files copied in the system file manager; empty when the clipboard holds none. */
 export async function getClipboardFiles(): Promise<string[]> {
-  return invoke<string[]>("get_clipboard_files");
+  return invokeCommand<string[]>("get_clipboard_files");
 }
 
 /** Save pasted image bytes to a private cache file and return its path. */
 export async function saveClipboardImage(data: Blob | Uint8Array, mime: string): Promise<string> {
   const bytes = data instanceof Uint8Array ? data : new Uint8Array(await data.arrayBuffer());
-  return invoke<string>("save_clipboard_image", bytes, { headers: { "x-mime": mime } });
+  return invokeCommand<string>("save_clipboard_image", bytes, { headers: { "x-mime": mime } });
 }
