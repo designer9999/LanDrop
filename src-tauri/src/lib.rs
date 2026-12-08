@@ -109,6 +109,17 @@ pub fn run() {
             let data_dir = app.path().app_data_dir().expect("app data dir");
             let identity = lan::identity::DeviceIdentity::load_or_create(&data_dir);
             app.manage(lan::LanState::new(handle, identity, data_dir));
+
+            // Cache maintenance. Files staged for a send cannot outlive the
+            // process that staged them, so the send cache is emptied before
+            // any command can stage a new one. Thumbnails and pasted media
+            // are bounded by age and size, off the startup path.
+            if let Ok(cache_dir) = app.path().app_cache_dir() {
+                commands::storage::clear_send_cache(&cache_dir);
+                tauri::async_runtime::spawn_blocking(move || {
+                    commands::fs_info::prune_media_caches(&cache_dir);
+                });
+            }
             notifications::handle_launch_args(
                 app.handle(),
                 std::env::args_os()
@@ -165,7 +176,19 @@ pub fn run() {
                             if let Some(tray) = app.tray_by_id("main-tray") {
                                 let _ = tray.set_visible(false);
                             }
-                            app.exit(0);
+                            if let Some(win) = app.get_webview_window("main") {
+                                let _ = win.hide();
+                            }
+                            // Receives in flight are cancelled first and get a
+                            // bounded moment to delete their part files; the
+                            // senders see their connections close. Then exit.
+                            let app = app.clone();
+                            tauri::async_runtime::spawn(async move {
+                                if let Some(state) = app.try_state::<lan::LanState>() {
+                                    state.service.shutdown(lan::QUIT_CLEANUP_GRACE).await;
+                                }
+                                app.exit(0);
+                            });
                         }
                         _ => {}
                     })
@@ -201,7 +224,6 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::get_status,
             commands::start_lan_service,
-            commands::stop_lan_service,
             commands::refresh_lan_discovery,
             commands::lan_send_text,
             commands::lan_send_files,
@@ -221,7 +243,6 @@ pub fn run() {
             commands::save_clipboard_image,
             commands::get_clipboard_files,
             commands::read_file_preview,
-            commands::read_file_bytes,
             commands::set_mica,
             commands::get_explorer_selection,
             commands::open_file,

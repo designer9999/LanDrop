@@ -2,7 +2,8 @@ use serde::Serialize;
 use std::future::Future;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -22,6 +23,12 @@ const CONTROL_IO_TIMEOUT: Duration = Duration::from_secs(30);
 const FILE_IDLE_TIMEOUT: Duration = Duration::from_secs(120);
 /// How long a sender waits after `done` for the receiver's `ack`.
 const ACK_TIMEOUT: Duration = Duration::from_secs(5);
+/// The same wait after a file batch sent to a peer that advertises `ack`. Such
+/// a peer acknowledges only after its last file is on disk, and it may still
+/// be flushing megabytes of buffered data to slow storage when the sender has
+/// finished writing; a timeout here is reported as a failure, so it gets the
+/// receiver's full control-frame budget.
+const BATCH_ACK_TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_CONTROL_FRAME_BYTES: usize = 1024 * 1024;
 const MAX_TEXT_BYTES: usize = 1024 * 1024;
 const MAX_TRANSFER_PATH_BYTES: usize = 4096;
@@ -41,7 +48,313 @@ const RECEIVE_WRITE_BUFFER_BYTES: usize = 1024 * 1024;
 /// Error string a cancelled send rejects with. The frontend matches it exactly.
 pub const CANCELLED: &str = "cancelled";
 
-static RECEIVE_FINALIZE_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+/// Error a send rejects with when a peer that advertises `ack` neither
+/// acknowledged nor refused the unit. The unit may or may not have arrived.
+pub const DELIVERY_UNCONFIRMED: &str = "Delivery was not confirmed";
+
+/// Error a text send rejects with before connecting when the text cannot fit
+/// one control frame.
+pub const TEXT_TOO_LONG: &str = "Message is too long to send. Shorten it or send it as a file.";
+
+/// A file body must make progress: in every window of this length at least
+/// `MIN_FILE_BYTES_PER_WINDOW` must arrive, or the file must complete. A read
+/// timeout alone lets a sender hold a session slot for ever by sending one
+/// byte just inside it. 64 KiB per 30 s is about 2 KiB/s (17 kbit/s), far
+/// below any working LAN, Wi-Fi or relayed Tailscale link, so only a stalled
+/// or deliberately dripping stream is dropped; a silent one is dropped after
+/// one window instead of the 120 s read timeout used before.
+const FILE_PROGRESS_WINDOW: Duration = Duration::from_secs(30);
+const MIN_FILE_BYTES_PER_WINDOW: u64 = 64 * 1024;
+
+/// Most entries a `lan_files_received` event lists; the rest are only counted
+/// (`file_count`). A batch may hold 100,000 files with 4 KiB names; listing
+/// them all would put hundreds of megabytes into one event.
+pub const MAX_EVENT_FILES: usize = 200;
+
+/// Files finalized by one receive.
+#[derive(Default)]
+pub struct ReceivedFiles {
+    listed: Vec<(String, String, u64)>,
+    total: u32,
+}
+
+impl ReceivedFiles {
+    pub(super) fn push(&mut self, name: String, path: String, size: u64) {
+        self.total = self.total.saturating_add(1);
+        if self.listed.len() < MAX_EVENT_FILES {
+            self.listed.push((name, path, size));
+        }
+    }
+
+    /// `(name, path, size)` of the files to list.
+    pub fn listed(&self) -> &[(String, String, u64)] {
+        &self.listed
+    }
+
+    /// Number of files written, listed or not.
+    pub fn total(&self) -> u32 {
+        self.total
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.total == 0
+    }
+}
+
+/// Minimum-progress rule for one file body.
+struct StallDetector {
+    window_start: time::Instant,
+    window_bytes: u64,
+}
+
+impl StallDetector {
+    fn new(now: time::Instant) -> Self {
+        Self {
+            window_start: now,
+            window_bytes: 0,
+        }
+    }
+
+    /// When the current window ends; no read waits past it.
+    fn deadline(&self) -> time::Instant {
+        self.window_start + FILE_PROGRESS_WINDOW
+    }
+
+    fn add(&mut self, bytes: u64) {
+        self.window_bytes = self.window_bytes.saturating_add(bytes);
+    }
+
+    /// Close the window if it has ended: an error when too little arrived in
+    /// it, otherwise a fresh window starting at `now`.
+    fn check(&mut self, now: time::Instant) -> Result<(), String> {
+        if now < self.deadline() {
+            return Ok(());
+        }
+        if self.window_bytes < MIN_FILE_BYTES_PER_WINDOW {
+            return Err(format!(
+                "File transfer stalled: {} bytes in {} s",
+                self.window_bytes,
+                FILE_PROGRESS_WINDOW.as_secs()
+            ));
+        }
+        self.window_start = now;
+        self.window_bytes = 0;
+        Ok(())
+    }
+}
+
+const PART_FILE_PREFIX: &str = ".landrop-";
+const PART_FILE_SUFFIX: &str = ".part";
+
+/// Exactly the names `create_partial_file` generates: `.landrop-<uuid>.part`
+/// with a lowercase hyphenated UUID. Nothing else is ever swept.
+fn is_part_file_name(name: &str) -> bool {
+    name.strip_prefix(PART_FILE_PREFIX)
+        .and_then(|rest| rest.strip_suffix(PART_FILE_SUFFIX))
+        .is_some_and(|id| {
+            uuid::Uuid::try_parse(id).is_ok_and(|uuid| uuid.hyphenated().to_string() == id)
+        })
+}
+
+/// `dd.mm.yyyy`, the subfolder name used when receives are sorted by date.
+fn is_date_folder_name(name: &str) -> bool {
+    name.len() == 10
+        && name.bytes().enumerate().all(|(index, byte)| match index {
+            2 | 5 => byte == b'.',
+            _ => byte.is_ascii_digit(),
+        })
+}
+
+/// Delete one stale part file. "Stale" means last written before this run
+/// started: a part file of a receive in flight is always newer.
+fn remove_stale_part_file(path: &Path, started: std::time::SystemTime) -> bool {
+    std::fs::symlink_metadata(path).is_ok_and(|metadata| {
+        metadata.is_file()
+            && metadata.modified().is_ok_and(|modified| modified < started)
+            && std::fs::remove_file(path).is_ok()
+    })
+}
+
+fn sweep_part_files_in(directory: &Path, started: std::time::SystemTime, is_root: bool) -> usize {
+    let Ok(entries) = std::fs::read_dir(directory) else {
+        return 0;
+    };
+    let mut removed = 0;
+    for entry in entries.filter_map(Result::ok) {
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else {
+            continue;
+        };
+        // `DirEntry::file_type` does not follow links.
+        let Ok(kind) = entry.file_type() else {
+            continue;
+        };
+        if kind.is_file() && is_part_file_name(name) {
+            removed += usize::from(remove_stale_part_file(&entry.path(), started));
+        } else if is_root && kind.is_dir() && is_date_folder_name(name) {
+            removed += sweep_part_files_in(&entry.path(), started, false);
+        }
+    }
+    removed
+}
+
+/// Delete part files that an earlier run left behind (crash, kill, power
+/// loss) in the receive roots and their date subfolders, which is where
+/// `receive_file` creates them. Only regular files with the exact part-file
+/// name, last written before `started`, are removed. Returns the count.
+/// Blocking filesystem work: run it off the async workers.
+pub fn sweep_stale_part_files(roots: &[PathBuf], started: std::time::SystemTime) -> usize {
+    let mut swept: Vec<&PathBuf> = Vec::new();
+    let mut removed = 0;
+    for root in roots {
+        if swept.contains(&root) {
+            continue;
+        }
+        swept.push(root);
+        removed += sweep_part_files_in(root, started, true);
+    }
+    removed
+}
+
+/// Where files go when no receive folder is configured.
+pub fn default_receive_root(data_dir: &Path) -> PathBuf {
+    #[cfg(target_os = "android")]
+    {
+        data_dir.join("files").join("received")
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = data_dir;
+        PathBuf::from(dirs_next_downloads())
+    }
+}
+
+const NO_SPACE_ERROR_PREFIX: &str = "Not enough disk space";
+/// Receive errors that describe this device's storage. Their text holds
+/// absolute paths and OS error detail that the sender has no business seeing.
+const STORAGE_ERROR_PREFIXES: &[&str] = &[
+    "Failed to create receive directory",
+    "Failed to resolve receive directory",
+    "Failed to inspect receive directory",
+    "Receive directory escapes",
+    "Receive path has no",
+    "Path traversal detected",
+    "Failed to check disk space",
+    "File size exceeds supported disk-space accounting",
+    "Failed to create partial receive file",
+    "Failed to allocate a unique partial receive file",
+    "Failed to write received file",
+    "Failed to flush received file",
+    "Failed to finalize received file",
+    "Failed to inspect receive path",
+    "Could not choose a unique destination",
+    "Android receive storage is unavailable",
+];
+
+/// Short reason sent to the (unauthenticated) peer in a negative
+/// acknowledgement. The full error stays in the local log.
+pub fn nack_reason(error: &str) -> &'static str {
+    if error.starts_with(NO_SPACE_ERROR_PREFIX) {
+        "not enough disk space"
+    } else if STORAGE_ERROR_PREFIXES
+        .iter()
+        .any(|prefix| error.starts_with(prefix))
+    {
+        "could not write file"
+    } else {
+        "transfer was interrupted"
+    }
+}
+
+/// Sent when a unit arrived but could not be handed to the app.
+const NACK_NOT_DELIVERED: &str = "receiver could not process the message";
+
+/// Counts the bytes of an encoding without storing them.
+struct ByteCounter(usize);
+
+impl std::io::Write for ByteCounter {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0 += buf.len();
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+fn ensure_frame_fits(msg: &Message) -> Result<(), String> {
+    let mut counter = ByteCounter(0);
+    serde_json::to_writer(&mut counter, msg)
+        .map_err(|e| format!("Failed to encode message: {e}"))?;
+    if counter.0 > MAX_CONTROL_FRAME_BYTES {
+        return Err(TEXT_TOO_LONG.into());
+    }
+    Ok(())
+}
+
+/// Refuse, before connecting, a text whose frame cannot be sent. The limit
+/// applies to the encoded frame: JSON escapes (quotes, backslashes, control
+/// characters) and the optional fields all count, so a text can be within
+/// `MAX_TEXT_BYTES` and still not fit.
+pub fn ensure_sendable_text(text: &str, meta: &UnitMeta) -> Result<(), String> {
+    if text.len() > MAX_TEXT_BYTES {
+        return Err(TEXT_TOO_LONG.into());
+    }
+    ensure_frame_fits(&Message::Text {
+        text: text.to_string(),
+        id: meta.id.clone(),
+        reply_to: meta.reply_to.clone(),
+        reply_preview: meta.reply_preview.clone(),
+        // The widest timestamp, so the real one always fits.
+        sent_at: meta.id.as_ref().map(|_| u64::MAX),
+    })
+}
+
+/// Refuse, before connecting, a chat event whose frame cannot be sent.
+pub fn ensure_sendable_chat(event: &ChatEvent) -> Result<(), String> {
+    if let ChatEvent::Edit { text, .. } = event
+        && text.len() > MAX_TEXT_BYTES
+    {
+        return Err(TEXT_TOO_LONG.into());
+    }
+    ensure_frame_fits(&event.clone().into_message())
+}
+
+/// A session carries one unit (text, chat event, or file batch), as every
+/// released sender since 1.2 sends it. After the unit only `done` may follow,
+/// or a clean close where `allow_clean_eof` (legacy text senders). Anything
+/// else ends the session, so one connection cannot loop units for ever.
+pub async fn expect_unit_end(conn: &Connection, allow_clean_eof: bool) -> Result<(), String> {
+    match conn.recv_message().await? {
+        Some(Message::Done) => Ok(()),
+        None if allow_clean_eof => Ok(()),
+        None => Err("Peer closed the session before sending Done".into()),
+        Some(other) => Err(format!(
+            "Unexpected {} message after the unit; a session carries one unit",
+            message_kind(&other)
+        )),
+    }
+}
+
+/// Acknowledge a unit only when it was committed and its event reached the
+/// app; refuse it otherwise. Units without an id (1.8.x senders) get no
+/// frame. Returns the local error to log, if any.
+pub async fn ack_committed_unit<E: std::fmt::Display>(
+    conn: &Connection,
+    id: Option<&str>,
+    emitted: Result<(), E>,
+) -> Result<(), String> {
+    let outcome = emitted
+        .map_err(|error| format!("Received unit could not be delivered to the app: {error}"));
+    if let Some(id) = id {
+        let reply = outcome.as_ref().map(|_| ()).map_err(|_| NACK_NOT_DELIVERED);
+        let _ = send_ack(conn, id, reply).await;
+    }
+    outcome
+}
+
+static RECEIVE_FINALIZE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 const PROGRESS_EMIT_MIN_INTERVAL: Duration = Duration::from_millis(100);
 
@@ -84,8 +397,10 @@ impl ProgressThrottle {
 pub enum SendStatus {
     /// The receiver acknowledged committing the unit.
     Delivered,
-    /// Written and terminated with `done`, but not acknowledged (1.8.x peer,
-    /// no message id, EOF or acknowledgement timeout).
+    /// Written and terminated with `done`, and the peer is not known to
+    /// acknowledge (1.8.x peer, capabilities unknown, or no message id). For
+    /// a peer that advertises `ack`, a missing acknowledgement is an error
+    /// (`DELIVERY_UNCONFIRMED`) instead.
     Sent,
     /// The peer does not support this operation (chat frame to a non-`chat2` peer).
     Unsupported,
@@ -256,6 +571,8 @@ fn truncate_utf8(text: &str, max_bytes: usize) -> String {
 pub struct Connection {
     reader: Mutex<OwnedReadHalf>,
     writer: Mutex<OwnedWriteHalf>,
+    /// The peer advertises `ack` (see `mark_ack_capable`).
+    ack_capable: AtomicBool,
     #[cfg(windows)]
     tailnet_route: Option<(
         std::net::Ipv4Addr,
@@ -279,9 +596,20 @@ impl Connection {
         Self {
             reader: Mutex::new(reader),
             writer: Mutex::new(writer),
+            ack_capable: AtomicBool::new(false),
             #[cfg(windows)]
             tailnet_route,
         }
+    }
+
+    /// The peer is known to advertise `ack`. From then on a unit that carried
+    /// an id and gets no acknowledgement is a failed send, not `Sent`.
+    pub fn mark_ack_capable(&self) {
+        self.ack_capable.store(true, Ordering::Relaxed);
+    }
+
+    fn is_ack_capable(&self) -> bool {
+        self.ack_capable.load(Ordering::Relaxed)
     }
 
     /// Windows tailnet sockets must never continue under a stale adapter/profile
@@ -389,8 +717,11 @@ impl Connection {
         let mut r = self.reader.lock().await;
         self.ensure_current_route()?;
         let mut len_buf = [0u8; 4];
+        // One budget for the whole frame: three separate timeouts would let a
+        // peer stretch a single frame to three times the limit.
+        let deadline = time::Instant::now() + CONTROL_IO_TIMEOUT;
 
-        let first_byte_count = time::timeout(CONTROL_IO_TIMEOUT, r.read(&mut len_buf[..1]))
+        let first_byte_count = time::timeout_at(deadline, r.read(&mut len_buf[..1]))
             .await
             .map_err(|_| "Timed out waiting for a control message".to_string())?
             .map_err(|e| format!("Failed to read control frame: {e}"))?;
@@ -398,7 +729,7 @@ impl Connection {
             return Ok(None);
         }
 
-        time::timeout(CONTROL_IO_TIMEOUT, r.read_exact(&mut len_buf[1..]))
+        time::timeout_at(deadline, r.read_exact(&mut len_buf[1..]))
             .await
             .map_err(|_| "Timed out reading control frame length".to_string())?
             .map_err(|e| format!("Truncated control frame length: {e}"))?;
@@ -415,7 +746,7 @@ impl Connection {
         }
 
         let mut buf = vec![0u8; len];
-        time::timeout(CONTROL_IO_TIMEOUT, r.read_exact(&mut buf))
+        time::timeout_at(deadline, r.read_exact(&mut buf))
             .await
             .map_err(|_| "Timed out reading control frame payload".to_string())?
             .map_err(|e| format!("Truncated control frame payload: {e}"))?;
@@ -427,22 +758,37 @@ impl Connection {
         Ok(Some(message))
     }
 
+    #[cfg(all(test, windows))]
     pub async fn recv_raw(&self, buf: &mut [u8]) -> Result<usize, String> {
+        let deadline = time::Instant::now() + FILE_IDLE_TIMEOUT;
+        match self.recv_raw_until(buf, deadline).await? {
+            Some(read) => Ok(read),
+            None => Err("File transfer timed out waiting for data".into()),
+        }
+    }
+
+    /// Read file bytes, waiting no later than `deadline`. `Ok(None)` means
+    /// nothing arrived in time; the caller decides whether that is a stall.
+    async fn recv_raw_until(
+        &self,
+        buf: &mut [u8],
+        deadline: time::Instant,
+    ) -> Result<Option<usize>, String> {
         if buf.is_empty() {
-            return Ok(0);
+            return Ok(Some(0));
         }
 
         let mut r = self.reader.lock().await;
         self.ensure_current_route()?;
-        let read = time::timeout(FILE_IDLE_TIMEOUT, r.read(buf))
-            .await
-            .map_err(|_| "File transfer timed out waiting for data".to_string())?
-            .map_err(|e| format!("Failed to receive file data: {e}"))?;
+        let Ok(read) = time::timeout_at(deadline, r.read(buf)).await else {
+            return Ok(None);
+        };
+        let read = read.map_err(|e| format!("Failed to receive file data: {e}"))?;
         self.ensure_current_route()?;
         if read == 0 {
             return Err("Peer closed the connection before the file was complete".into());
         }
-        Ok(read)
+        Ok(Some(read))
     }
 }
 
@@ -623,7 +969,7 @@ pub async fn send_text_on_connection(
     .await?;
     conn.send_message(&Message::Done).await?;
     match &meta.id {
-        Some(id) => await_ack(conn, id).await,
+        Some(id) => await_ack(conn, id, ACK_TIMEOUT).await,
         None => Ok(SendStatus::Sent),
     }
 }
@@ -637,13 +983,13 @@ pub async fn send_chat_on_connection(
     let id = event.id().to_string();
     conn.send_message(&event.into_message()).await?;
     conn.send_message(&Message::Done).await?;
-    await_ack(conn, &id).await
+    await_ack(conn, &id, ACK_TIMEOUT).await
 }
 
-/// After `done`, wait briefly for the receiver's acknowledgement of `id`.
+/// After `done`, wait for the receiver's acknowledgement of `id`.
 /// LanDrop 1.8.x receivers close right after `done`, so EOF returns at once.
-async fn await_ack(conn: &Connection, id: &str) -> Result<SendStatus, String> {
-    match time::timeout(ACK_TIMEOUT, conn.recv_message()).await {
+async fn await_ack(conn: &Connection, id: &str, wait: Duration) -> Result<SendStatus, String> {
+    match time::timeout(wait, conn.recv_message()).await {
         Ok(Ok(Some(Message::Ack {
             id: acked,
             ok,
@@ -658,7 +1004,11 @@ async fn await_ack(conn: &Connection, id: &str) -> Result<SendStatus, String> {
             }
         }
         // EOF, timeout, a reset after `done`, or an unrelated frame: the unit
-        // was written in full but its commit cannot be confirmed.
+        // was written in full but its commit cannot be confirmed. A peer that
+        // advertises `ack` always answers, so for it this is a failure the
+        // user can retry (receivers merge a retry by its id). A 1.8.x peer
+        // never answers; for it "sent" is all that can be said.
+        _ if conn.is_ack_capable() => Err(DELIVERY_UNCONFIRMED.into()),
         _ => Ok(SendStatus::Sent),
     }
 }
@@ -979,7 +1329,14 @@ where
     drop(w);
 
     let status = match &meta.id {
-        Some(id) => await_ack(&conn, id).await?,
+        Some(id) => {
+            let wait = if conn.is_ack_capable() {
+                BATCH_ACK_TIMEOUT
+            } else {
+                ACK_TIMEOUT
+            };
+            await_ack(&conn, id, wait).await?
+        }
         None => SendStatus::Sent,
     };
 
@@ -1039,50 +1396,58 @@ pub async fn receive_file(
         return Err("Path traversal detected".into());
     }
 
-    check_disk_space(&desired_out_path, size)?;
+    // A system call (and a child-free one), but it can block on a slow volume.
+    let space_path = desired_out_path.clone();
+    tokio::task::spawn_blocking(move || check_disk_space(&space_path, size))
+        .await
+        .map_err(|e| format!("Failed to check disk space: {e}"))??;
 
-    let (file, partial_path) = create_partial_file(parent).await?;
+    // The part file lives in the receive base directory (the root or its date
+    // folder), not in a nested folder of the transfer: that is the one place
+    // the startup sweep has to look. `part` deletes it on every exit that does
+    // not finalize it, including this future being dropped mid-receive.
+    let (file, mut part) = create_partial_file(&base_dir).await?;
     // Network reads arrive in small pieces; batch them into large disk writes.
+    // Declared after `part`, so the handle is released before the file goes.
     let mut file = tokio::io::BufWriter::with_capacity(RECEIVE_WRITE_BUFFER_BYTES, file);
     let mut remaining = size;
     let mut buf = vec![0u8; CHUNK_SIZE];
+    let mut stall = StallDetector::new(time::Instant::now());
 
-    let receive_result: Result<(), String> = async {
-        while remaining > 0 {
-            let to_read = remaining.min(CHUNK_SIZE as u64) as usize;
-            let read = conn.recv_raw(&mut buf[..to_read]).await?;
-            file.write_all(&buf[..read])
-                .await
-                .map_err(|e| format!("Failed to write received file: {e}"))?;
-            remaining -= read as u64;
-            if let Some(progress) = progress.as_deref_mut() {
-                progress.add_bytes(read as u64, name);
+    while remaining > 0 {
+        let to_read = remaining.min(CHUNK_SIZE as u64) as usize;
+        let read = loop {
+            match conn
+                .recv_raw_until(&mut buf[..to_read], stall.deadline())
+                .await?
+            {
+                Some(read) => break read,
+                // The window ended in silence: fail, or open the next window.
+                None => stall.check(time::Instant::now())?,
             }
-        }
-
-        file.flush()
+        };
+        file.write_all(&buf[..read])
             .await
-            .map_err(|e| format!("Failed to flush received file: {e}"))
+            .map_err(|e| format!("Failed to write received file: {e}"))?;
+        remaining -= read as u64;
+        stall.add(read as u64);
+        if remaining > 0 {
+            stall.check(time::Instant::now())?;
+        }
+        if let Some(progress) = progress.as_deref_mut() {
+            progress.add_bytes(read as u64, name);
+        }
     }
-    .await;
 
-    if let Err(error) = receive_result {
-        drop(file);
-        let _ = tokio::fs::remove_file(&partial_path).await;
-        return Err(error);
-    }
+    file.flush()
+        .await
+        .map_err(|e| format!("Failed to flush received file: {e}"))?;
 
     // Close the handle before renaming; Windows does not permit renaming an open
     // file in all configurations.
     drop(file);
 
-    let out_path = match finalize_partial_file(&partial_path, &desired_out_path).await {
-        Ok(path) => path,
-        Err(error) => {
-            let _ = tokio::fs::remove_file(&partial_path).await;
-            return Err(error);
-        }
-    };
+    let out_path = finalize_partial_file(&mut part, &desired_out_path).await?;
 
     Ok(out_path.to_string_lossy().to_string())
 }
@@ -1094,7 +1459,7 @@ pub async fn receive_batch(
     out_folder: &str,
     sort_by_date: bool,
 ) -> Result<Vec<(String, String, u64)>, String> {
-    let mut files = Vec::new();
+    let mut files = ReceivedFiles::default();
     let mut progress = ReceiveProgress::new(ProgressSink::default(), count);
     receive_batch_into(
         conn,
@@ -1105,7 +1470,7 @@ pub async fn receive_batch(
         &mut files,
     )
     .await?;
-    Ok(files)
+    Ok(files.listed)
 }
 
 /// Receive a batch, pushing each finalized file into `files` as soon as it is on
@@ -1117,7 +1482,7 @@ pub async fn receive_batch_into(
     out_folder: &str,
     sort_by_date: bool,
     progress: &mut ReceiveProgress<'_>,
-    files: &mut Vec<(String, String, u64)>,
+    files: &mut ReceivedFiles,
 ) -> Result<(), String> {
     // Emit before validation: the caller emits a terminal error even for an
     // invalid batch. Every terminal event must have its own matching start,
@@ -1129,7 +1494,7 @@ pub async fn receive_batch_into(
             "Batch contains too many files: {count} (maximum {MAX_BATCH_FILES})"
         ));
     }
-    files.reserve(count as usize);
+    files.listed.reserve((count as usize).min(MAX_EVENT_FILES));
 
     for file_index in 0..count {
         let msg = recv_required_message(conn, "batch item").await?;
@@ -1149,7 +1514,7 @@ pub async fn receive_batch_into(
             Message::Done => {
                 return Err(format!(
                     "Batch ended early after {} of {count} files",
-                    files.len()
+                    files.total()
                 ));
             }
             other => {
@@ -1172,7 +1537,7 @@ pub async fn receive_batch_into(
         )
         .await?;
         progress.finish_file(&name);
-        files.push((name, path, size));
+        files.push(name, path, size);
     }
 
     match recv_required_message(conn, "batch completion").await? {
@@ -1278,16 +1643,45 @@ fn message_kind(message: &Message) -> &'static str {
     }
 }
 
-async fn create_partial_file(parent: &Path) -> Result<(tokio::fs::File, PathBuf), String> {
+/// Owns one partial receive file. Dropping it deletes the file unless the
+/// receive finalized it, so no exit path can orphan one: an error, a cancelled
+/// session, or the app quitting mid-receive.
+struct PartFile {
+    path: PathBuf,
+    finalized: bool,
+}
+
+impl Drop for PartFile {
+    fn drop(&mut self) {
+        if !self.finalized {
+            // Synchronous on purpose: this also runs when the receive future
+            // is dropped, where nothing can be awaited.
+            let _ = std::fs::remove_file(&self.path);
+        }
+    }
+}
+
+async fn create_partial_file(directory: &Path) -> Result<(tokio::fs::File, PartFile), String> {
     for _ in 0..PART_FILE_CREATE_ATTEMPTS {
-        let path = parent.join(format!(".landrop-{}.part", uuid::Uuid::new_v4()));
+        let path = directory.join(format!(
+            "{PART_FILE_PREFIX}{}{PART_FILE_SUFFIX}",
+            uuid::Uuid::new_v4()
+        ));
         match tokio::fs::OpenOptions::new()
             .write(true)
             .create_new(true)
             .open(&path)
             .await
         {
-            Ok(file) => return Ok((file, path)),
+            Ok(file) => {
+                return Ok((
+                    file,
+                    PartFile {
+                        path,
+                        finalized: false,
+                    },
+                ));
+            }
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
             Err(error) => {
                 return Err(format!(
@@ -1302,22 +1696,33 @@ async fn create_partial_file(parent: &Path) -> Result<(tokio::fs::File, PathBuf)
 }
 
 async fn finalize_partial_file(
-    partial_path: &Path,
+    part: &mut PartFile,
     desired_out_path: &Path,
 ) -> Result<PathBuf, String> {
-    // Serialize final-name selection within this process so simultaneous receives
-    // of the same name cannot choose and overwrite the same destination.
-    let lock = RECEIVE_FINALIZE_LOCK.get_or_init(|| Mutex::new(()));
-    let _guard = lock.lock().await;
-    let out_path = deduplicate_path(desired_out_path)?;
-    tokio::fs::rename(partial_path, &out_path)
-        .await
-        .map_err(|e| {
+    let partial_path = part.path.clone();
+    let desired_out_path = desired_out_path.to_path_buf();
+    // Directory probing and the rename block, so they run on the blocking
+    // pool. The lock is taken there too: dropping this future can then never
+    // release it between choosing the name and renaming.
+    let out_path = tokio::task::spawn_blocking(move || {
+        // Serialize final-name selection within this process so simultaneous
+        // receives of the same name cannot choose and overwrite the same
+        // destination.
+        let _guard = RECEIVE_FINALIZE_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let out_path = deduplicate_path(&desired_out_path)?;
+        std::fs::rename(&partial_path, &out_path).map_err(|e| {
             format!(
                 "Failed to finalize received file {}: {e}",
                 out_path.display()
             )
         })?;
+        Ok::<PathBuf, String>(out_path)
+    })
+    .await
+    .map_err(|e| format!("Failed to finalize received file: {e}"))??;
+    part.finalized = true;
     Ok(out_path)
 }
 
@@ -1350,14 +1755,14 @@ fn check_disk_space(path: &Path, needed: u64) -> Result<(), String> {
 
         if result.is_ok() && free_bytes < required {
             return Err(format!(
-                "Not enough disk space. Need {} but only {} available",
+                "{NO_SPACE_ERROR_PREFIX}. Need {} but only {} available",
                 format_size(needed),
                 format_size(free_bytes)
             ));
         }
     }
 
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "android"))]
     {
         use std::ffi::CString;
         let dir = path.parent().unwrap_or(path);
@@ -1380,7 +1785,12 @@ fn check_disk_space(path: &Path, needed: u64) -> Result<(), String> {
         }
     }
 
-    #[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "macos")))]
+    #[cfg(not(any(
+        target_os = "windows",
+        target_os = "linux",
+        target_os = "macos",
+        target_os = "android"
+    )))]
     {
         let _ = (path, needed, required);
     }
@@ -1421,7 +1831,12 @@ fn deduplicate_path(path: &Path) -> Result<PathBuf, String> {
     ))
 }
 
-#[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
+#[cfg(any(
+    target_os = "windows",
+    target_os = "linux",
+    target_os = "macos",
+    target_os = "android"
+))]
 fn format_size(bytes: u64) -> String {
     if bytes < 1024 {
         format!("{} B", bytes)
@@ -2445,6 +2860,501 @@ mod tests {
 
         let message = connection.recv_message().await.expect("clean EOF is Ok");
         assert!(message.is_none());
+    }
+
+    fn part_files_in(directory: &Path) -> Vec<PathBuf> {
+        std::fs::read_dir(directory)
+            .map(|entries| {
+                entries
+                    .filter_map(Result::ok)
+                    .map(|entry| entry.path())
+                    .filter(|path| path.to_string_lossy().ends_with(".part"))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// The paused clock fires timers on a 1 ms wheel, so "exactly at the
+    /// timeout" means within a few ticks after it, never before.
+    fn assert_within_a_tick(elapsed: std::time::Duration, expected: std::time::Duration) {
+        let slack = std::time::Duration::from_millis(10);
+        assert!(
+            elapsed >= expected && elapsed <= expected + slack,
+            "expected {expected:?}, took {elapsed:?}"
+        );
+    }
+
+    /// Poll (in real time) until `ready` holds, for at most two seconds.
+    async fn eventually(mut ready: impl FnMut() -> bool) -> bool {
+        for _ in 0..400 {
+            if ready() {
+                return true;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        ready()
+    }
+
+    // ── Minimum progress on file bodies ──
+
+    #[test]
+    fn stall_detector_requires_minimum_progress_in_every_window() {
+        use super::{FILE_PROGRESS_WINDOW, MIN_FILE_BYTES_PER_WINDOW, StallDetector};
+        let start = tokio::time::Instant::now();
+        let second = std::time::Duration::from_secs(1);
+
+        // A steady stream at exactly the minimum rate is never dropped.
+        let mut steady = StallDetector::new(start);
+        let mut now = start;
+        for _ in 0..10 {
+            assert_eq!(steady.deadline(), now + FILE_PROGRESS_WINDOW);
+            steady.add(MIN_FILE_BYTES_PER_WINDOW);
+            assert!(steady.check(now + second).is_ok(), "mid-window");
+            now += FILE_PROGRESS_WINDOW;
+            assert!(steady.check(now).is_ok(), "window met its minimum");
+        }
+
+        // One byte every 29 s (the old 120 s idle timeout never fired).
+        let mut drip = StallDetector::new(start);
+        drip.add(1);
+        assert!(drip.check(start + second * 29).is_ok());
+        drip.add(1);
+        let error = drip.check(start + second * 58).unwrap_err();
+        assert!(error.contains("stalled"), "{error}");
+
+        // Silence: the window ends with nothing received.
+        let mut silent = StallDetector::new(start);
+        assert!(silent.check(start + FILE_PROGRESS_WINDOW).is_err());
+
+        // A burst does not buy silence in the following window.
+        let mut burst = StallDetector::new(start);
+        burst.add(MIN_FILE_BYTES_PER_WINDOW * 1000);
+        assert!(burst.check(start + FILE_PROGRESS_WINDOW).is_ok());
+        assert!(burst.check(start + FILE_PROGRESS_WINDOW * 2).is_err());
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn silent_file_body_is_dropped_after_one_progress_window() {
+        let directory = test_directory("stall-silent");
+        std::fs::create_dir_all(&directory).unwrap();
+        let folder = directory.to_string_lossy().into_owned();
+        // The sender announces a file, keeps the socket open and sends nothing.
+        let (_client, server) = tcp_pair().await;
+        let connection = Connection::from_stream(server);
+
+        tokio::time::pause();
+        let started = tokio::time::Instant::now();
+        let error = receive_file(&connection, "big.bin", 8 << 20, &folder, false, None)
+            .await
+            .unwrap_err();
+        assert!(error.contains("stalled"), "{error}");
+        assert_within_a_tick(started.elapsed(), super::FILE_PROGRESS_WINDOW);
+        assert_no_partial_files(&directory);
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn dripping_file_body_is_dropped() {
+        let directory = test_directory("stall-drip");
+        std::fs::create_dir_all(&directory).unwrap();
+        let folder = directory.to_string_lossy().into_owned();
+        let (mut client, server) = tcp_pair().await;
+        let connection = Connection::from_stream(server);
+
+        tokio::time::pause();
+        // One byte every 20 s: never idle for the old 120 s read timeout.
+        let drip = async {
+            for _ in 0..12 {
+                if client.write_all(&[0]).await.is_err() {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_secs(20)).await;
+            }
+        };
+        let receive = receive_file(&connection, "drip.bin", 8 << 20, &folder, false, None);
+        let (result, ()) = tokio::join!(receive, drip);
+        let error = result.unwrap_err();
+        assert!(error.contains("stalled"), "{error}");
+        assert_no_partial_files(&directory);
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    // ── Part files ──
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn dropping_a_receive_in_flight_removes_its_part_file() {
+        let directory = test_directory("drop-part");
+        std::fs::create_dir_all(&directory).unwrap();
+        let folder = directory.to_string_lossy().into_owned();
+        let (mut client, server) = tcp_pair().await;
+        let connection = Connection::from_stream(server);
+        client.write_all(&[7u8; 4096]).await.unwrap();
+        {
+            let receive = receive_file(
+                &connection,
+                "album/movie.mkv",
+                8 << 20,
+                &folder,
+                false,
+                None,
+            );
+            tokio::pin!(receive);
+            let mut started = false;
+            for _ in 0..400 {
+                tokio::select! {
+                    biased;
+                    result = &mut receive => panic!("receive ended early: {result:?}"),
+                    () = tokio::time::sleep(std::time::Duration::from_millis(5)) => {}
+                }
+                if !part_files_in(&directory).is_empty()
+                    || !part_files_in(&directory.join("album")).is_empty()
+                {
+                    started = true;
+                    break;
+                }
+            }
+            assert!(started, "the receive never created its part file");
+            // Part files live in the receive root, where the startup sweep looks,
+            // not in a nested folder of the transfer.
+            assert_eq!(part_files_in(&directory).len(), 1);
+            assert!(part_files_in(&directory.join("album")).is_empty());
+            // Dropped here: the app quits, or the session is cancelled.
+        }
+        assert!(
+            eventually(|| part_files_in(&directory).is_empty()).await,
+            "an abandoned receive left its part file behind"
+        );
+        assert!(!directory.join("album").join("movie.mkv").exists());
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn only_exact_part_file_names_are_recognised() {
+        use super::{is_date_folder_name, is_part_file_name};
+        assert!(is_part_file_name(
+            ".landrop-550e8400-e29b-41d4-a716-446655440000.part"
+        ));
+        for other in [
+            "landrop-550e8400-e29b-41d4-a716-446655440000.part",
+            ".landrop-550e8400-e29b-41d4-a716-446655440000.part.txt",
+            ".landrop-550E8400-E29B-41D4-A716-446655440000.part",
+            ".landrop-550e8400e29b41d4a716446655440000.part",
+            ".landrop-{550e8400-e29b-41d4-a716-446655440000}.part",
+            ".landrop-.part",
+            ".landrop-notes.part",
+            "movie.part",
+            ".landrop-550e8400-e29b-41d4-a716-446655440000",
+            "",
+        ] {
+            assert!(!is_part_file_name(other), "{other}");
+        }
+        assert!(is_date_folder_name("08.12.2026"));
+        for other in [
+            "8.12.2026",
+            "08-12-2026",
+            "08.12.26",
+            "aa.bb.cccc",
+            "08.12.20260",
+            "",
+        ] {
+            assert!(!is_date_folder_name(other), "{other}");
+        }
+    }
+
+    #[test]
+    fn startup_sweep_removes_stale_part_files_and_nothing_else() {
+        use std::time::{Duration, SystemTime};
+        let root = test_directory("sweep");
+        let dated = root.join("08.12.2026");
+        let album = root.join("album");
+        std::fs::create_dir_all(&dated).unwrap();
+        std::fs::create_dir_all(&album).unwrap();
+        let started = SystemTime::now();
+        let part = |n: u8| format!(".landrop-550e8400-e29b-41d4-a716-4466554400{n:02}.part");
+        let write = |path: &Path, age: Option<Duration>| {
+            std::fs::write(path, b"partial").unwrap();
+            if let Some(age) = age {
+                std::fs::File::options()
+                    .write(true)
+                    .open(path)
+                    .unwrap()
+                    .set_modified(started - age)
+                    .unwrap();
+            }
+        };
+        let hour = Duration::from_secs(3600);
+
+        // Left behind by an earlier run: in the root and in a date subfolder.
+        write(&root.join(part(1)), Some(hour));
+        write(&dated.join(part(2)), Some(hour));
+        // Created after this run started: an in-flight receive.
+        std::thread::sleep(Duration::from_millis(20));
+        write(&root.join(part(3)), None);
+        // Never touched: other names, other folders, directories.
+        write(&root.join("holiday.part"), Some(hour));
+        write(&root.join(".landrop-notes.part"), Some(hour));
+        write(&root.join("report.pdf"), Some(hour));
+        write(&album.join(part(4)), Some(hour));
+        std::fs::create_dir_all(root.join(part(5))).unwrap();
+
+        let removed = super::sweep_stale_part_files(&[root.clone(), root.clone()], started);
+        assert_eq!(removed, 2);
+        assert!(!root.join(part(1)).exists());
+        assert!(!dated.join(part(2)).exists());
+        assert!(
+            root.join(part(3)).exists(),
+            "an in-flight part file survives"
+        );
+        assert!(root.join("holiday.part").exists());
+        assert!(root.join(".landrop-notes.part").exists());
+        assert!(root.join("report.pdf").exists());
+        assert!(
+            album.join(part(4)).exists(),
+            "only roots and date folders are swept"
+        );
+        assert!(root.join(part(5)).is_dir());
+        // A root that does not exist is not an error.
+        assert_eq!(
+            super::sweep_stale_part_files(&[root.join("missing")], started),
+            0
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    // ── One unit per session, bounded events ──
+
+    #[test]
+    fn received_file_lists_are_capped_but_counted_in_full() {
+        let mut files = super::ReceivedFiles::default();
+        assert!(files.is_empty());
+        for index in 0..super::MAX_EVENT_FILES + 50 {
+            files.push(format!("f{index}"), format!("/tmp/f{index}"), 1);
+        }
+        assert_eq!(files.listed().len(), super::MAX_EVENT_FILES);
+        assert_eq!(files.listed()[0].0, "f0");
+        assert_eq!(files.total() as usize, super::MAX_EVENT_FILES + 50);
+        assert!(!files.is_empty());
+    }
+
+    fn text_frame(text: &str) -> Message {
+        Message::Text {
+            text: text.into(),
+            id: None,
+            reply_to: None,
+            reply_preview: None,
+            sent_at: None,
+        }
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_session_ends_after_its_unit() {
+        // `done` ends the session.
+        let (mut client, server) = tcp_pair().await;
+        let connection = Connection::from_stream(server);
+        write_frame(&mut client, &Message::Done).await;
+        assert!(super::expect_unit_end(&connection, false).await.is_ok());
+
+        // A second unit on the same session is refused.
+        let (mut client, server) = tcp_pair().await;
+        let connection = Connection::from_stream(server);
+        write_frame(&mut client, &text_frame("again")).await;
+        let error = super::expect_unit_end(&connection, true).await.unwrap_err();
+        assert!(error.contains("text"), "{error}");
+        assert!(error.contains("one unit"), "{error}");
+
+        // A clean close is accepted only where legacy text senders need it.
+        let (client, server) = tcp_pair().await;
+        let connection = Connection::from_stream(server);
+        drop(client);
+        assert!(super::expect_unit_end(&connection, true).await.is_ok());
+        let (client, server) = tcp_pair().await;
+        let connection = Connection::from_stream(server);
+        drop(client);
+        assert!(super::expect_unit_end(&connection, false).await.is_err());
+    }
+
+    // ── Acknowledgements ──
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn ack_capable_peer_that_never_acknowledges_fails_the_send_at_the_timeout() {
+        // The peer reads nothing and never answers, but keeps the socket open.
+        let (client, _server) = tcp_pair().await;
+        let connection = Connection::from_stream(client);
+        connection.mark_ack_capable();
+        tokio::time::pause();
+        let started = tokio::time::Instant::now();
+        let result = super::send_text_on_connection(&connection, "hello", &v2_meta("m-7")).await;
+        assert_eq!(result.unwrap_err(), super::DELIVERY_UNCONFIRMED);
+        assert_within_a_tick(started.elapsed(), super::ACK_TIMEOUT);
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn legacy_peer_that_never_acknowledges_still_reports_sent_at_the_timeout() {
+        let (client, _server) = tcp_pair().await;
+        let connection = Connection::from_stream(client);
+        tokio::time::pause();
+        let started = tokio::time::Instant::now();
+        let result = super::send_text_on_connection(&connection, "hello", &v2_meta("m-8")).await;
+        assert_eq!(result.unwrap(), super::SendStatus::Sent);
+        assert_within_a_tick(started.elapsed(), super::ACK_TIMEOUT);
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn ack_capable_peer_closing_without_an_ack_fails_the_send() {
+        use crate::lan::protocol::ChatEvent;
+        for kind in ["text", "chat"] {
+            let (client, mut server) = tcp_pair().await;
+            let connection = Connection::from_stream(client);
+            connection.mark_ack_capable();
+            // Reads the unit, then closes without acknowledging it.
+            let peer = async {
+                let mut sink = Vec::new();
+                let _ = tokio::time::timeout(
+                    std::time::Duration::from_millis(200),
+                    server.read_to_end(&mut sink),
+                )
+                .await;
+                drop(server);
+            };
+            let send = async {
+                if kind == "text" {
+                    super::send_text_on_connection(&connection, "hello", &v2_meta("m-9")).await
+                } else {
+                    super::send_chat_on_connection(
+                        &connection,
+                        ChatEvent::Delete { id: "m-9".into() },
+                    )
+                    .await
+                }
+            };
+            let (result, ()) = tokio::join!(send, peer);
+            assert_eq!(result.unwrap_err(), super::DELIVERY_UNCONFIRMED, "{kind}");
+        }
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn receiver_acknowledges_only_units_whose_event_was_delivered() {
+        for (emitted, expect_ok) in [(Ok(()), true), (Err("webview is gone"), false)] {
+            let (mut client, server) = tcp_pair().await;
+            let connection = Connection::from_stream(server);
+            let outcome = super::ack_committed_unit(&connection, Some("m-10"), emitted).await;
+            assert_eq!(outcome.is_ok(), expect_ok);
+            drop(connection);
+            let mut raw = Vec::new();
+            client.read_to_end(&mut raw).await.unwrap();
+            let Message::Ack { id, ok, error } = serde_json::from_slice(&raw[4..]).unwrap() else {
+                panic!("expected an ack frame");
+            };
+            assert_eq!(id, "m-10");
+            assert_eq!(ok, expect_ok);
+            if !expect_ok {
+                // The local failure detail is logged, never sent to the peer.
+                let error = error.unwrap();
+                assert!(!error.contains("webview"), "{error}");
+                assert!(outcome.unwrap_err().contains("webview is gone"));
+            }
+        }
+        // A unit without an id (1.8.x sender) gets no frame at all.
+        let (mut client, server) = tcp_pair().await;
+        let connection = Connection::from_stream(server);
+        assert!(
+            super::ack_committed_unit(&connection, None, Err("failed"))
+                .await
+                .is_err()
+        );
+        drop(connection);
+        let mut raw = Vec::new();
+        client.read_to_end(&mut raw).await.unwrap();
+        assert!(raw.is_empty());
+    }
+
+    #[test]
+    fn negative_acknowledgements_carry_a_category_never_local_detail() {
+        use super::nack_reason;
+        let disk = "Not enough disk space. Need 4.2 GB but only 1.1 GB available";
+        assert_eq!(nack_reason(disk), "not enough disk space");
+        for storage in [
+            r"Failed to create receive directory C:\Users\ann\Downloads\LanDrop: Access is denied.",
+            r"Failed to resolve receive directory C:\Users\ann\Downloads: not found",
+            r"Failed to inspect receive directory C:\Users\ann\Downloads\a: denied",
+            "Receive directory escapes the configured root",
+            "Receive path has no parent directory",
+            "Receive path has no existing ancestor",
+            "Path traversal detected",
+            r"Failed to create partial receive file D:\Inbox\.landrop-x.part: denied",
+            "Failed to allocate a unique partial receive file",
+            "Failed to write received file: There is not enough space on the disk.",
+            "Failed to flush received file: I/O error",
+            r"Failed to finalize received file C:\Users\ann\Downloads\tax.pdf: Access is denied.",
+            r"Failed to inspect receive path C:\Users\ann\Downloads\tax.pdf: denied",
+            r"Could not choose a unique destination for C:\Users\ann\Downloads\tax.pdf",
+            "Android receive storage is unavailable",
+            "File size exceeds supported disk-space accounting",
+            "Failed to check disk space: task failed",
+        ] {
+            assert_eq!(nack_reason(storage), "could not write file", "{storage}");
+        }
+        for network in [
+            "Peer closed the connection before the file was complete",
+            "File transfer stalled: 12 bytes in 30 s",
+            "Batch ended early after 1 of 2 files",
+            "Timed out waiting for a control message",
+            "anything else",
+        ] {
+            assert_eq!(
+                nack_reason(network),
+                "transfer was interrupted",
+                "{network}"
+            );
+        }
+    }
+
+    // ── Text size ──
+
+    #[test]
+    fn over_long_text_is_refused_before_sending_with_a_clear_error() {
+        use super::{TEXT_TOO_LONG, ensure_sendable_chat, ensure_sendable_text};
+        use crate::lan::protocol::ChatEvent;
+        let plain = super::UnitMeta::default();
+        assert!(ensure_sendable_text("hello", &plain).is_ok());
+        assert!(ensure_sendable_text(&"a".repeat(900 * 1024), &v2_meta("m-1")).is_ok());
+
+        // Within the receive limit, but the JSON frame around it is not.
+        let near_limit = "a".repeat(MAX_TEXT_BYTES - 10);
+        assert!(super::encode_frame(&text_frame(&near_limit)).is_err());
+        assert_eq!(
+            ensure_sendable_text(&near_limit, &plain).unwrap_err(),
+            TEXT_TOO_LONG
+        );
+        // Characters that JSON must escape double in size on the wire.
+        let quotes = "\"".repeat(600 * 1024);
+        assert_eq!(
+            ensure_sendable_text(&quotes, &plain).unwrap_err(),
+            TEXT_TOO_LONG
+        );
+        // The optional fields count too.
+        let with_meta = "a".repeat(MAX_CONTROL_FRAME_BYTES - 40);
+        assert!(ensure_sendable_text(&with_meta, &plain).is_ok());
+        assert_eq!(
+            ensure_sendable_text(&with_meta, &v2_meta("m-1")).unwrap_err(),
+            TEXT_TOO_LONG
+        );
+        assert_eq!(
+            ensure_sendable_text(&"a".repeat(MAX_TEXT_BYTES + 1), &plain).unwrap_err(),
+            TEXT_TOO_LONG
+        );
+        // Whatever is accepted really encodes.
+        assert!(super::encode_frame(&text_frame(&with_meta)).is_ok());
+
+        let edit = |text: String| ChatEvent::Edit {
+            id: "m-1".into(),
+            text,
+        };
+        assert!(ensure_sendable_chat(&edit("fixed".into())).is_ok());
+        assert_eq!(
+            ensure_sendable_chat(&edit(near_limit)).unwrap_err(),
+            TEXT_TOO_LONG
+        );
     }
 
     #[test]

@@ -1,5 +1,6 @@
 //! Clipboard access: pasted images and copied file lists.
 
+use std::borrow::Cow;
 use tauri::ipc::{InvokeBody, Request};
 
 /// Largest raw body accepted by the byte-upload commands.
@@ -7,9 +8,21 @@ const MAX_UPLOAD_BYTES: usize = 512 * 1024 * 1024;
 
 /// Bytes of a raw-body command. Desktop delivers `InvokeBody::Raw`; Android's
 /// IPC has no raw bodies, so the same JS call arrives as a JSON number array.
-pub(crate) fn request_bytes(request: &Request<'_>) -> Result<Vec<u8>, String> {
-    let bytes = match request.body() {
-        InvokeBody::Raw(bytes) => bytes.clone(),
+pub(crate) fn request_bytes<'a>(request: &'a Request<'_>) -> Result<Cow<'a, [u8]>, String> {
+    body_bytes(request.body(), MAX_UPLOAD_BYTES)
+}
+
+/// The limit is enforced on the length alone, before a raw body is touched or
+/// a JSON array is converted, so an oversized body is never duplicated.
+fn body_bytes(body: &InvokeBody, max_bytes: usize) -> Result<Cow<'_, [u8]>, String> {
+    match body {
+        InvokeBody::Raw(bytes) if bytes.len() > max_bytes => {
+            Err("Request body is too large".into())
+        }
+        InvokeBody::Raw(bytes) => Ok(Cow::Borrowed(bytes.as_slice())),
+        InvokeBody::Json(serde_json::Value::Array(values)) if values.len() > max_bytes => {
+            Err("Request body is too large".into())
+        }
         InvokeBody::Json(serde_json::Value::Array(values)) => values
             .iter()
             .map(|value| {
@@ -18,13 +31,10 @@ pub(crate) fn request_bytes(request: &Request<'_>) -> Result<Vec<u8>, String> {
                     .and_then(|byte| u8::try_from(byte).ok())
                     .ok_or_else(|| "Request body is not a byte array".to_string())
             })
-            .collect::<Result<Vec<u8>, String>>()?,
-        InvokeBody::Json(_) => return Err("Expected a raw byte request body".into()),
-    };
-    if bytes.len() > MAX_UPLOAD_BYTES {
-        return Err("Request body is too large".into());
+            .collect::<Result<Vec<u8>, String>>()
+            .map(Cow::Owned),
+        InvokeBody::Json(_) => Err("Expected a raw byte request body".into()),
     }
-    Ok(bytes)
 }
 
 /// A request header as text (`None` when absent or not visible ASCII).
@@ -36,31 +46,72 @@ pub(crate) fn request_header(request: &Request<'_>, name: &str) -> Option<String
         .map(str::to_string)
 }
 
-fn clipboard_image_extension(mime: &str) -> &'static str {
-    match mime.trim().to_ascii_lowercase().as_str() {
-        "image/jpeg" | "image/jpg" => "jpg",
+/// File extension for pasted media, by MIME type: the image and video types a
+/// webview can paste, and common audio types. An unknown type is refused; it
+/// is never saved under a misleading `.png` name. Without a type, the bytes
+/// decide (image formats only).
+fn clipboard_media_extension(mime: &str, bytes: &[u8]) -> Result<&'static str, String> {
+    let essence = mime
+        .split(';')
+        .next()
+        .unwrap_or_default()
+        .trim()
+        .to_ascii_lowercase();
+    let extension = match essence.as_str() {
+        "image/png" => "png",
+        "image/apng" => "apng",
+        "image/jpeg" | "image/jpg" | "image/pjpeg" => "jpg",
         "image/gif" => "gif",
         "image/webp" => "webp",
-        "image/bmp" => "bmp",
-        _ => "png",
-    }
+        "image/bmp" | "image/x-ms-bmp" => "bmp",
+        "image/avif" => "avif",
+        "image/heic" => "heic",
+        "image/heif" => "heif",
+        "image/tiff" => "tiff",
+        "image/svg+xml" => "svg",
+        "image/x-icon" | "image/vnd.microsoft.icon" => "ico",
+        "video/mp4" => "mp4",
+        "video/x-m4v" => "m4v",
+        "video/webm" => "webm",
+        "video/quicktime" => "mov",
+        "video/x-matroska" => "mkv",
+        "video/ogg" => "ogv",
+        "video/mpeg" => "mpg",
+        "video/3gpp" => "3gp",
+        "video/x-msvideo" => "avi",
+        "audio/mp4" | "audio/x-m4a" => "m4a",
+        "audio/webm" => "weba",
+        "audio/ogg" => "ogg",
+        "audio/mpeg" | "audio/mp3" => "mp3",
+        "audio/wav" | "audio/x-wav" | "audio/wave" => "wav",
+        "audio/aac" => "aac",
+        "audio/flac" | "audio/x-flac" => "flac",
+        "" => {
+            return image::guess_format(bytes)
+                .ok()
+                .and_then(|format| format.extensions_str().first().copied())
+                .ok_or_else(|| "Pasted content has no media type and is not an image".to_string());
+        }
+        _ => return Err(format!("Unsupported clipboard media type: {essence}")),
+    };
+    Ok(extension)
 }
 
-/// Write pasted image bytes to a new, unpredictably named file in the app's
+/// Write pasted media bytes to a new, unpredictably named file in the app's
 /// own cache directory (never shared /tmp, never a timestamp-only name).
 async fn write_pasted_image(
     cache_dir: &std::path::Path,
     bytes: &[u8],
     mime: &str,
 ) -> Result<std::path::PathBuf, String> {
+    let extension = clipboard_media_extension(mime, bytes)?;
     let directory = cache_dir.join("paste");
     tokio::fs::create_dir_all(&directory)
         .await
         .map_err(|e| e.to_string())?;
     let path = directory.join(format!(
-        "paste_{}.{}",
+        "paste_{}.{extension}",
         uuid::Uuid::new_v4().simple(),
-        clipboard_image_extension(mime)
     ));
     let mut file = tokio::fs::OpenOptions::new()
         .write(true)
@@ -82,7 +133,8 @@ async fn write_pasted_image(
     Ok(path)
 }
 
-/// Raw request body = image bytes; header `x-mime` = image MIME type.
+/// Raw request body = media bytes; header `x-mime` = their MIME type
+/// (image, video or audio). An unsupported type is rejected.
 #[tauri::command]
 pub async fn save_clipboard_image(
     request: Request<'_>,
@@ -254,7 +306,97 @@ mod tests {
         assert_eq!(stem.len(), "paste_".len() + 32, "{stem}");
         assert_eq!(tokio::fs::read(&first).await.unwrap(), b"one");
         assert_eq!(tokio::fs::read(&second).await.unwrap(), b"two");
-        assert_eq!(super::clipboard_image_extension("text/html"), "png");
         tokio::fs::remove_dir_all(cache).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn unsupported_paste_types_are_rejected_without_writing_a_file() {
+        let cache = std::env::temp_dir().join(format!("landrop-paste-{}", uuid::Uuid::new_v4()));
+        let error = super::write_pasted_image(&cache, b"<p>hi</p>", "text/html")
+            .await
+            .unwrap_err();
+        assert!(error.contains("text/html"), "{error}");
+        assert!(!cache.join("paste").exists(), "nothing may be written");
+    }
+
+    #[test]
+    fn pasted_media_is_named_by_its_mime_type() {
+        let cases = [
+            ("image/png", "png"),
+            ("image/jpeg", "jpg"),
+            (" IMAGE/JPG ", "jpg"),
+            ("image/gif", "gif"),
+            ("image/webp", "webp"),
+            ("image/bmp", "bmp"),
+            ("image/avif", "avif"),
+            ("image/svg+xml", "svg"),
+            ("video/mp4", "mp4"),
+            ("video/webm", "webm"),
+            ("video/quicktime", "mov"),
+            ("video/x-matroska", "mkv"),
+            ("video/ogg", "ogv"),
+            ("audio/mp4", "m4a"),
+            ("audio/webm", "weba"),
+            ("audio/webm;codecs=opus", "weba"),
+            ("audio/ogg", "ogg"),
+            ("audio/mpeg", "mp3"),
+            ("audio/wav", "wav"),
+        ];
+        for (mime, extension) in cases {
+            assert_eq!(
+                super::clipboard_media_extension(mime, b"").as_deref(),
+                Ok(extension),
+                "{mime}"
+            );
+        }
+        for unsupported in ["text/html", "application/pdf", "video/unknown-codec"] {
+            let error = super::clipboard_media_extension(unsupported, b"x").unwrap_err();
+            assert!(error.contains(unsupported), "{error}");
+        }
+        // A caller that sends no type still gets an honest name, from the bytes.
+        let png = [0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0];
+        assert_eq!(
+            super::clipboard_media_extension("", &png).as_deref(),
+            Ok("png")
+        );
+        assert!(super::clipboard_media_extension("", b"plain text").is_err());
+    }
+
+    #[test]
+    fn oversized_bodies_are_rejected_before_they_are_copied_or_converted() {
+        use std::borrow::Cow;
+        use tauri::ipc::InvokeBody;
+
+        // Raw body: accepted without a copy, refused by length alone.
+        let raw = InvokeBody::Raw(vec![7; 16]);
+        assert!(matches!(
+            super::body_bytes(&raw, 16),
+            Ok(Cow::Borrowed(bytes)) if bytes == [7; 16]
+        ));
+        assert_eq!(
+            super::body_bytes(&raw, 15).unwrap_err(),
+            "Request body is too large"
+        );
+
+        // JSON array (Android): the length is checked before any element is
+        // converted, so an oversized body never reaches the conversion.
+        let mut values = vec![serde_json::json!(1); 17];
+        values[16] = serde_json::json!("not a byte");
+        let oversized = InvokeBody::Json(serde_json::Value::Array(values));
+        assert_eq!(
+            super::body_bytes(&oversized, 16).unwrap_err(),
+            "Request body is too large"
+        );
+
+        let json = InvokeBody::Json(serde_json::json!([0, 127, 255]));
+        assert_eq!(
+            super::body_bytes(&json, 16).unwrap().as_ref(),
+            [0, 127, 255]
+        );
+        assert_eq!(
+            super::body_bytes(&InvokeBody::Json(serde_json::json!([256])), 16).unwrap_err(),
+            "Request body is not a byte array"
+        );
+        assert!(super::body_bytes(&InvokeBody::Json(serde_json::json!({"a": 1})), 16).is_err());
     }
 }

@@ -93,7 +93,11 @@ pub async fn allow_through_firewall() -> Result<(), String> {
         tokio::task::spawn_blocking(move || run_elevated(&script))
             .await
             .map_err(|e| e.to_string())??;
-        if rule_exists(TCP_RULE) {
+        // `netsh` again: a child process, so not on an async worker.
+        let added = tokio::task::spawn_blocking(|| rule_exists(TCP_RULE))
+            .await
+            .unwrap_or(false);
+        if added {
             Ok(())
         } else {
             Err("Windows did not add the firewall rule".into())

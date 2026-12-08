@@ -31,15 +31,11 @@ pub struct ReceiveFolderSettingsResponse {
     pub sort_by_date: bool,
 }
 
+/// Resolves once the transfer listener is bound and discovery is running;
+/// rejects with the bind error when TCP 29171 cannot be opened.
 #[tauri::command]
 pub async fn start_lan_service(state: State<'_, LanState>) -> Result<(), String> {
     state.service.start().await
-}
-
-#[tauri::command]
-pub async fn stop_lan_service(state: State<'_, LanState>) -> Result<(), String> {
-    state.service.stop().await;
-    Ok(())
 }
 
 /// Force a fresh mDNS scan by restarting the discovery service.

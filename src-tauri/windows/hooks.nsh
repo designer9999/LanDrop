@@ -40,8 +40,13 @@
   Pop $0
 !macroend
 
-; Add Windows Firewall rule after installation so LanDrop can accept
-; incoming LAN connections without the user having to manually allow it.
+; Windows Firewall is deliberately not touched here. LanDrop installs per user
+; (installMode "currentUser"), so this installer runs without elevation and
+; `netsh advfirewall firewall add|delete rule` can only fail with "requires
+; elevation". Inbound access comes from Windows' own first-run prompt
+; (private networks) or from the in-app helper in src/commands/firewall.rs,
+; which adds the rules "LanDrop (LAN and Tailscale)" and "LanDrop discovery
+; (LAN)" after the user approves a UAC prompt.
 !macro NSIS_HOOK_POSTINSTALL
   ; Both executable and URI must remain separately quoted. No cmd.exe or
   ; PowerShell is involved. SHCTX follows the installer's user/machine scope.
@@ -54,25 +59,18 @@
   !else
     !insertmacro LandropSetToastActivator "$SMPROGRAMS\${PRODUCTNAME}.lnk"
   !endif
-  ; Add inbound TCP rule for LanDrop
-  nsExec::ExecToLog 'netsh advfirewall firewall delete rule name="LanDrop (LAN and Tailscale)"'
-  nsExec::ExecToLog 'netsh advfirewall firewall add rule name="LanDrop (LAN and Tailscale)" dir=in action=allow program="$INSTDIR\landrop.exe" protocol=TCP localport=29171 remoteip=LocalSubnet,100.64.0.0/10 profile=any enable=yes'
-  ; Add inbound UDP rule for mDNS discovery
-  nsExec::ExecToLog 'netsh advfirewall firewall delete rule name="LanDrop discovery (LAN)"'
-  nsExec::ExecToLog 'netsh advfirewall firewall add rule name="LanDrop discovery (LAN)" dir=in action=allow program="$INSTDIR\landrop.exe" protocol=UDP localport=5353 remoteip=LocalSubnet profile=any enable=yes'
 !macroend
 
-; Remove firewall rules on uninstall
+; The per-user uninstaller is not elevated either, so it cannot remove the
+; firewall rules that the in-app helper added; they stay behind. Each rule
+; applies only to this install's landrop.exe path, TCP 29171 / UDP 5353, from
+; the local subnet (and the Tailscale range for TCP). To delete them, open
+; "Windows Defender Firewall with Advanced Security" > Inbound Rules and remove
+; "LanDrop (LAN and Tailscale)" and "LanDrop discovery (LAN)".
 !macro NSIS_HOOK_PREUNINSTALL
   ; Do not remove a scheme subsequently registered by a different installation.
   ReadRegStr $0 SHCTX "Software\Classes\landrop-notification\shell\open\command" ""
   ${If} $0 == '"$INSTDIR\landrop.exe" "%1"'
     DeleteRegKey SHCTX "Software\Classes\landrop-notification"
   ${EndIf}
-  nsExec::ExecToLog 'netsh advfirewall firewall delete rule name="LanDrop TCP" program="$INSTDIR\landrop.exe"'
-  nsExec::ExecToLog 'netsh advfirewall firewall delete rule name="LanDrop (LAN and Tailscale)" program="$INSTDIR\landrop.exe"'
-  nsExec::ExecToLog 'netsh advfirewall firewall delete rule name="LanDrop discovery (LAN)" program="$INSTDIR\landrop.exe"'
-  nsExec::ExecToLog 'netsh advfirewall firewall delete rule name="LanDrop mDNS" program="$INSTDIR\landrop.exe"'
-  ; Clean up the broad legacy rule used by releases before the rules were scoped.
-  nsExec::ExecToLog 'netsh advfirewall firewall delete rule name="LanDrop" program="$INSTDIR\landrop.exe"'
 !macroend

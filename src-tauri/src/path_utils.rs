@@ -87,15 +87,25 @@ pub(crate) fn sanitize_relative_path(name: &str) -> String {
     }
 }
 
-/// Replace `path` with `contents` so a crash or power loss leaves either the old
-/// file or the new one, never a torn mix that parses as defaults.
-pub(crate) fn write_atomic(path: &std::path::Path, contents: &[u8]) -> std::io::Result<()> {
-    use std::io::Write;
+/// Temporary sibling that `write_atomic` writes before renaming over `path`.
+/// Unique per call: concurrent writers of one file in this process (or in two
+/// processes) must never share a staging file.
+fn staging_path(path: &Path) -> std::path::PathBuf {
     let file_name = path
         .file_name()
         .and_then(|name| name.to_str())
         .unwrap_or("settings");
-    let staging = path.with_file_name(format!(".{file_name}.{}.tmp", std::process::id()));
+    path.with_file_name(format!(
+        ".{file_name}.{}.tmp",
+        uuid::Uuid::new_v4().simple()
+    ))
+}
+
+/// Replace `path` with `contents` so a crash or power loss leaves either the old
+/// file or the new one, never a torn mix that parses as defaults.
+pub(crate) fn write_atomic(path: &std::path::Path, contents: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let staging = staging_path(path);
     let result = (|| {
         let mut file = std::fs::File::create(&staging)?;
         file.write_all(contents)?;
@@ -123,6 +133,53 @@ mod tests {
         assert_eq!(std::fs::read(&target).unwrap(), b"second");
         let leftovers = std::fs::read_dir(&dir).unwrap().count();
         assert_eq!(leftovers, 1, "staging file must not remain");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn atomic_write_staging_names_are_unique_per_call() {
+        // Two writers of the same file in one process must never share a
+        // staging file: one would rename the other's half-written bytes.
+        let target = std::path::Path::new("settings.json");
+        let first = super::staging_path(target);
+        let second = super::staging_path(target);
+        assert_ne!(first, second);
+        for staging in [first, second] {
+            let name = staging.file_name().and_then(|n| n.to_str()).unwrap();
+            assert!(name.starts_with(".settings.json."), "{name}");
+            assert!(name.ends_with(".tmp"), "{name}");
+        }
+    }
+
+    #[test]
+    fn concurrent_atomic_writes_never_tear_or_leave_staging_files() {
+        let dir = std::env::temp_dir().join(format!("landrop-atomic-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let target = dir.join("settings.json");
+        let payloads: Vec<Vec<u8>> = (0..8u8).map(|i| vec![b'a' + i; 64 * 1024]).collect();
+        std::thread::scope(|scope| {
+            for payload in &payloads {
+                let target = &target;
+                scope.spawn(move || {
+                    for _ in 0..20 {
+                        // A racing rename may lose on Windows; it must never
+                        // publish another writer's partial content.
+                        let _ = write_atomic(target, payload);
+                    }
+                });
+            }
+        });
+        let written = std::fs::read(&target).unwrap();
+        assert!(
+            payloads.contains(&written),
+            "the file must hold exactly one writer's complete content"
+        );
+        let leftovers: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(Result::ok)
+            .map(|entry| entry.file_name())
+            .collect();
+        assert_eq!(leftovers.len(), 1, "staging files remain: {leftovers:?}");
         std::fs::remove_dir_all(dir).unwrap();
     }
 

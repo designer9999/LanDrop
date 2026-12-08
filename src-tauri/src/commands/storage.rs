@@ -1,9 +1,13 @@
 //! App-owned storage: Android send cache and durable media history copies.
 
 use super::clipboard::{request_bytes, request_header};
+use crate::lan::StagedSends;
 use crate::path_utils::sanitize_file_name;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use tauri::ipc::Request;
+
+/// Directory under the app cache that holds one staging directory per file.
+const SEND_CACHE_DIR: &str = "send_cache";
 
 fn history_directory(data_dir: PathBuf) -> PathBuf {
     #[cfg(target_os = "android")]
@@ -22,17 +26,26 @@ async fn stage_send_file(
 ) -> Result<PathBuf, String> {
     // Preserve the display name on the wire without collisions between picks.
     let directory = cache_dir
-        .join("send_cache")
+        .join(SEND_CACHE_DIR)
         .join(uuid::Uuid::new_v4().to_string());
     tokio::fs::create_dir_all(&directory)
         .await
         .map_err(|e| e.to_string())?;
     let path = directory.join(sanitize_file_name(name));
-    if let Err(error) = tokio::fs::write(&path, data).await {
+    if let Err(error) = write_file(&path, data).await {
         let _ = tokio::fs::remove_dir_all(&directory).await;
         return Err(error.to_string());
     }
     Ok(path)
+}
+
+/// Write `data` in the runtime's chunks. `tokio::fs::write` would first copy
+/// the whole borrowed body (up to the upload limit) for its blocking task.
+async fn write_file(path: &Path, data: &[u8]) -> std::io::Result<()> {
+    use tokio::io::AsyncWriteExt;
+    let mut file = tokio::fs::File::create(path).await?;
+    file.write_all(data).await?;
+    file.flush().await
 }
 
 /// File name from the URL-encoded `x-file-name` header of a raw-body command.
@@ -56,6 +69,15 @@ pub async fn save_temp_for_send(
     let data = request_bytes(&request)?;
     let cache_dir = app.path().app_cache_dir().map_err(|e| e.to_string())?;
     let out_path = stage_send_file(&cache_dir, &name, &data).await?;
+    // Until its send starts, a cleanup after another send must not delete it.
+    if let Some(parent) = out_path.parent()
+        && let Ok(directory) = tokio::fs::canonicalize(parent).await
+    {
+        app.state::<crate::lan::LanState>()
+            .service
+            .staged_sends()
+            .mark_staged(directory);
+    }
     Ok(out_path.to_string_lossy().to_string())
 }
 
@@ -77,9 +99,10 @@ pub async fn save_history_file(
         .map_err(|e| e.to_string())?;
 
     let out_path = history_dir.join(history_file_name(&name));
-    tokio::fs::write(&out_path, &data)
-        .await
-        .map_err(|e| e.to_string())?;
+    if let Err(error) = write_file(&out_path, &data).await {
+        let _ = tokio::fs::remove_file(&out_path).await;
+        return Err(error.to_string());
+    }
     Ok(out_path.to_string_lossy().to_string())
 }
 
@@ -106,16 +129,82 @@ pub async fn delete_history_files(paths: Vec<String>, app: tauri::AppHandle) -> 
     Ok(())
 }
 
-/// Clean up temp files from send cache
+/// Remove Android send-cache staging directories.
+///
+/// With `paths`, only the staging directories holding those files are removed.
+/// Without it, everything is removed except directories that a send still
+/// needs: staged for a send that has not started, or in flight.
 #[tauri::command]
-pub async fn cleanup_send_cache(app: tauri::AppHandle) -> Result<(), String> {
+pub async fn cleanup_send_cache(
+    app: tauri::AppHandle,
+    paths: Option<Vec<String>>,
+) -> Result<(), String> {
     use tauri::Manager;
     let cache_dir = app.path().app_cache_dir().map_err(|e| e.to_string())?;
-    let send_dir = cache_dir.join("send_cache");
-    if send_dir.exists() {
-        let _ = tokio::fs::remove_dir_all(&send_dir).await;
-    }
+    let state = app.state::<crate::lan::LanState>();
+    cleanup_send_cache_in(
+        &cache_dir.join(SEND_CACHE_DIR),
+        paths.as_deref(),
+        state.service.staged_sends(),
+    )
+    .await;
     Ok(())
+}
+
+/// The staging directory (a direct child of the canonical send-cache `root`)
+/// that holds `path`. `None` for anything that is not inside the send cache.
+async fn staging_directory(root: &Path, path: &Path) -> Option<PathBuf> {
+    let directory = tokio::fs::canonicalize(path.parent()?).await.ok()?;
+    (directory.parent() == Some(root)).then_some(directory)
+}
+
+async fn cleanup_send_cache_in(send_dir: &Path, paths: Option<&[String]>, staged: &StagedSends) {
+    // Nothing was ever staged when the directory does not exist.
+    let Ok(root) = tokio::fs::canonicalize(send_dir).await else {
+        return;
+    };
+    let mut directories: Vec<PathBuf> = Vec::new();
+    match paths {
+        Some(paths) => {
+            for path in paths {
+                if let Some(directory) = staging_directory(&root, Path::new(path)).await
+                    && !directories.contains(&directory)
+                {
+                    directories.push(directory);
+                }
+            }
+        }
+        None => {
+            let Ok(mut entries) = tokio::fs::read_dir(&root).await else {
+                return;
+            };
+            while let Ok(Some(entry)) = entries.next_entry().await {
+                match entry.file_type().await {
+                    Ok(kind) if kind.is_dir() => directories.push(root.join(entry.file_name())),
+                    // Staging only ever creates directories here.
+                    Ok(_) => {
+                        let _ = tokio::fs::remove_file(entry.path()).await;
+                    }
+                    Err(_) => {}
+                }
+            }
+        }
+    }
+    for directory in directories {
+        // A send in flight always keeps its files. A sweep without paths also
+        // spares files staged for a send that has not started yet.
+        if staged.is_in_flight(&directory) || (paths.is_none() && staged.is_awaiting(&directory)) {
+            continue;
+        }
+        let _ = tokio::fs::remove_dir_all(&directory).await;
+        staged.forget(&directory);
+    }
+}
+
+/// Staged files cannot outlive the process that staged them: at startup no
+/// send is in flight, so the whole send cache is stale.
+pub(crate) fn clear_send_cache(cache_dir: &Path) {
+    let _ = std::fs::remove_dir_all(cache_dir.join(SEND_CACHE_DIR));
 }
 
 #[cfg(test)]
@@ -152,5 +241,95 @@ mod tests {
             directory.join("send_cache")
         );
         tokio::fs::remove_dir_all(directory).await.unwrap();
+    }
+
+    /// Stage a file the way `save_temp_for_send` does and return its path.
+    async fn staged(cache: &std::path::Path, name: &str) -> std::path::PathBuf {
+        super::stage_send_file(cache, name, b"payload")
+            .await
+            .unwrap()
+    }
+
+    fn staging_dir(path: &std::path::Path) -> std::path::PathBuf {
+        std::fs::canonicalize(path.parent().unwrap()).unwrap()
+    }
+
+    #[tokio::test]
+    async fn cleanup_with_paths_removes_only_the_named_staging_directories() {
+        let cache =
+            std::env::temp_dir().join(format!("landrop-clean-test-{}", uuid::Uuid::new_v4()));
+        let send_dir = cache.join("send_cache");
+        let registry = crate::lan::StagedSends::default();
+        let mine = staged(&cache, "mine.jpg").await;
+        let other = staged(&cache, "other.jpg").await;
+        let outside = cache.join("outside.txt");
+        tokio::fs::write(&outside, b"keep").await.unwrap();
+
+        let paths = [
+            mine.to_string_lossy().into_owned(),
+            // Not inside the send cache: must be ignored, never deleted.
+            outside.to_string_lossy().into_owned(),
+            send_dir
+                .join("..")
+                .join("outside.txt")
+                .to_string_lossy()
+                .into_owned(),
+            // The cache root itself is not a staging directory.
+            send_dir.to_string_lossy().into_owned(),
+        ];
+        super::cleanup_send_cache_in(&send_dir, Some(&paths), &registry).await;
+
+        assert!(!mine.exists());
+        assert!(!mine.parent().unwrap().exists(), "its directory goes too");
+        assert!(other.exists(), "a concurrent send's file must survive");
+        assert!(outside.exists());
+        assert!(send_dir.exists());
+        tokio::fs::remove_dir_all(cache).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn cleanup_never_deletes_a_directory_an_in_flight_send_registered() {
+        let cache =
+            std::env::temp_dir().join(format!("landrop-clean-test-{}", uuid::Uuid::new_v4()));
+        let send_dir = cache.join("send_cache");
+        let registry = crate::lan::StagedSends::default();
+        let finished = staged(&cache, "finished.jpg").await;
+        let sending = staged(&cache, "sending.jpg").await;
+        let in_flight = registry.begin_send(vec![staging_dir(&sending)]);
+
+        // Old frontend: no paths. Everything goes except the in-flight send.
+        super::cleanup_send_cache_in(&send_dir, None, &registry).await;
+        assert!(!finished.exists());
+        assert!(sending.exists(), "an in-flight send keeps its staged file");
+
+        // Even when named explicitly, an in-flight directory is kept.
+        let paths = [sending.to_string_lossy().into_owned()];
+        super::cleanup_send_cache_in(&send_dir, Some(&paths), &registry).await;
+        assert!(sending.exists());
+
+        drop(in_flight);
+        super::cleanup_send_cache_in(&send_dir, None, &registry).await;
+        assert!(!sending.exists(), "released once the send has finished");
+        tokio::fs::remove_dir_all(cache).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn pathless_cleanup_keeps_files_staged_for_a_send_that_has_not_started() {
+        let cache =
+            std::env::temp_dir().join(format!("landrop-clean-test-{}", uuid::Uuid::new_v4()));
+        let send_dir = cache.join("send_cache");
+        let registry = crate::lan::StagedSends::default();
+        let waiting = staged(&cache, "waiting.jpg").await;
+        registry.mark_staged(staging_dir(&waiting));
+
+        // Another send finishes and cleans up while this one is still preparing.
+        super::cleanup_send_cache_in(&send_dir, None, &registry).await;
+        assert!(waiting.exists());
+
+        // Its own send starts, finishes, and then cleans up.
+        drop(registry.begin_send(vec![staging_dir(&waiting)]));
+        super::cleanup_send_cache_in(&send_dir, None, &registry).await;
+        assert!(!waiting.exists());
+        tokio::fs::remove_dir_all(cache).await.unwrap();
     }
 }

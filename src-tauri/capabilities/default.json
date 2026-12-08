@@ -13,7 +13,6 @@
     "clipboard-manager:allow-write-image",
     "core:event:default",
     "core:event:allow-listen",
-    "core:event:allow-emit",
     "core:webview:default",
     "core:window:default",
     "core:window:allow-minimize",

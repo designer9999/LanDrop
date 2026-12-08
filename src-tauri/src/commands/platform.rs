@@ -17,16 +17,20 @@ pub(crate) fn is_wayland_session() -> bool {
 
 #[derive(Serialize)]
 pub struct StatusResponse {
+    /// The LAN service is running with its transfer listener bound. False
+    /// before `start_lan_service` succeeded and while the listener is down.
     pub ok: bool,
     pub app_version: String,
     pub local_ip: String,
 }
 
 #[tauri::command]
-pub async fn get_status() -> Result<StatusResponse, String> {
+pub async fn get_status(
+    state: tauri::State<'_, crate::lan::LanState>,
+) -> Result<StatusResponse, String> {
     let local_ip = get_local_ip_inner();
     Ok(StatusResponse {
-        ok: true,
+        ok: state.service.is_listening(),
         app_version: env!("CARGO_PKG_VERSION").to_string(),
         local_ip,
     })
