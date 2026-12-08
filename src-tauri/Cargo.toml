@@ -86,7 +86,7 @@ codegen-units = 1
 lto = "thin"
 opt-level = "s"
 # Deliberately "unwind", not "abort". Every inbound LAN connection is handled in
-# a detached `tokio::spawn` task (lan/discovery.rs) that parses frames supplied
+# a detached `tokio::spawn` task (session/inbound.rs) that parses frames supplied
 # by an arbitrary peer on the network. With unwinding, a panic in that parser
 # kills only that one session -- tokio catches it, the concurrency permit is
 # released by its Drop guard, and other in-flight transfers survive. With

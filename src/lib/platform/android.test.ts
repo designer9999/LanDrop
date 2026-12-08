@@ -1,8 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const mocks = vi.hoisted(() => ({ invoke: vi.fn(), readFile: vi.fn(), writeFile: vi.fn() }));
+const mocks = vi.hoisted(() => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: mocks.invoke }));
-vi.mock("@tauri-apps/plugin-fs", () => ({ readFile: mocks.readFile, writeFile: mocks.writeFile }));
 
 beforeEach(() => {
   vi.resetAllMocks();
@@ -20,15 +19,12 @@ describe("Android attachment export", () => {
     expect(mocks.invoke).toHaveBeenCalledExactlyOnceWith("plugin:file-helper|saveToDownloads", {
       path: "/data/user/0/app/files/received/report.pdf",
     });
-    expect(mocks.readFile).not.toHaveBeenCalled();
-    expect(mocks.writeFile).not.toHaveBeenCalled();
   });
 
   it("surfaces native cancellation and storage errors", async () => {
     mocks.invoke.mockRejectedValue(new Error("Save cancelled"));
     const { downloadFile } = await import("./android");
     await expect(downloadFile("/attachment.pdf")).rejects.toThrow("Save cancelled");
-    expect(mocks.readFile).not.toHaveBeenCalled();
   });
 
   it("does not report success when Android returns no destination", async () => {
@@ -83,6 +79,30 @@ describe("naming a content URI", () => {
   });
 });
 
+describe("reading a content URI", () => {
+  it("asks the backend's content-URI reader, never the fs plugin", async () => {
+    mocks.invoke.mockResolvedValue(new Uint8Array([7, 8]).buffer);
+    const { readContentUri } = await import("./android");
+    const uri = "content://media/external/images/media/7";
+    expect(await readContentUri(uri)).toEqual(new Uint8Array([7, 8]));
+    expect(mocks.invoke).toHaveBeenCalledExactlyOnceWith("read_content_uri", { uri });
+  });
+
+  it("accepts the bytes as a number array where the IPC has no raw responses", async () => {
+    mocks.invoke.mockResolvedValue([0, 127, 255]);
+    const { readContentUri } = await import("./android");
+    expect(await readContentUri("content://x/1")).toEqual(new Uint8Array([0, 127, 255]));
+  });
+
+  it("passes the backend's refusal on", async () => {
+    mocks.invoke.mockRejectedValue("Only content:// URIs can be read");
+    const { readContentUri } = await import("./android");
+    await expect(readContentUri("file:///data/device_id.txt")).rejects.toBe(
+      "Only content:// URIs can be read",
+    );
+  });
+});
+
 describe("preparing an outgoing batch", () => {
   it("passes real file paths through without touching them", async () => {
     const { prepareSendPaths } = await import("./android");
@@ -90,14 +110,13 @@ describe("preparing an outgoing batch", () => {
       { originalPath: "/sdcard/a.txt", sendPath: "/sdcard/a.txt", historyPath: "/sdcard/a.txt" },
     ]);
     expect(mocks.invoke).not.toHaveBeenCalled();
-    expect(mocks.readFile).not.toHaveBeenCalled();
   });
 
   it("copies a content URI once into a send file and a history file, under its real name", async () => {
     const uri = "content://media/external/images/media/7";
     const bytes = new Uint8Array([1, 2, 3]);
-    mocks.readFile.mockResolvedValue(bytes);
     mocks.invoke.mockImplementation(async (command: string) => {
+      if (command === "read_content_uri") return bytes.slice().buffer;
       if (command === "plugin:file-helper|getFileName") return { name: "été.jpg", mimeType: "" };
       if (command === "save_temp_for_send") return "/cache/send/été.jpg";
       if (command === "save_history_file") return "/files/media_history/été.jpg";
@@ -112,7 +131,11 @@ describe("preparing an outgoing batch", () => {
         historyPath: "/files/media_history/été.jpg",
       },
     ]);
-    expect(mocks.readFile).toHaveBeenCalledExactlyOnceWith(uri);
+    expect(mocks.invoke).toHaveBeenCalledWith("read_content_uri", { uri });
+    expect(
+      mocks.invoke.mock.calls.filter(([command]) => command === "read_content_uri"),
+    ).toHaveLength(1);
+    // The fs plugin is never used: the webview holds no file-read permission.
     const headers = { headers: { "x-file-name": encodeURIComponent("été.jpg") } };
     expect(mocks.invoke).toHaveBeenCalledWith("save_temp_for_send", bytes, headers);
     expect(mocks.invoke).toHaveBeenCalledWith("save_history_file", bytes, headers);
@@ -120,8 +143,10 @@ describe("preparing an outgoing batch", () => {
 
   it("leaves a URI it cannot read as it is, for the send to report", async () => {
     const uri = "content://media/external/images/media/7";
-    mocks.readFile.mockRejectedValue(new Error("permission revoked"));
-    mocks.invoke.mockResolvedValue({ name: "a.jpg", mimeType: "" });
+    mocks.invoke.mockImplementation(async (command: string) => {
+      if (command === "read_content_uri") throw new Error("permission revoked");
+      return { name: "a.jpg", mimeType: "" };
+    });
     vi.spyOn(console, "error").mockImplementation(() => {});
     const { prepareSendPaths } = await import("./android");
     expect(await prepareSendPaths([uri])).toEqual([

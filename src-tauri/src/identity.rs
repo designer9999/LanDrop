@@ -84,7 +84,7 @@ fn read_with_retry(
 /// A new id that is written to `id_file`, or kept in memory if that fails.
 fn create_device_id(id_file: &Path) -> LoadedId {
     let id = Uuid::new_v4();
-    let persisted = match crate::path_utils::write_atomic(id_file, id.to_string().as_bytes()) {
+    let persisted = match crate::platform::paths::write_atomic(id_file, id.to_string().as_bytes()) {
         Ok(()) => true,
         Err(error) => {
             tracing::error!(
@@ -135,7 +135,7 @@ fn load_device_id(
         if canonical != text {
             // The id is valid either way; only its spelling on disk differs.
             crate::logging::debug_on_err(
-                crate::path_utils::write_atomic(id_file, canonical.as_bytes()),
+                crate::platform::paths::write_atomic(id_file, canonical.as_bytes()),
                 "rewrite the device id file in canonical form",
             );
         }
@@ -206,7 +206,7 @@ fn load_alias(alias_file: &Path, read: FileReader<'_>, retry_delay: Duration) ->
     }
     let name = default_alias();
     crate::logging::warn_on_err(
-        crate::path_utils::write_atomic(alias_file, name.as_bytes()),
+        crate::platform::paths::write_atomic(alias_file, name.as_bytes()),
         "save the default device alias",
     );
     name

@@ -1,13 +1,26 @@
 /**
  * Android only: the file picker hands out content:// URIs, which Rust cannot
- * read. The file-helper plugin (Kotlin) names them, opens files through a
- * FileProvider and exports to shared storage; the fs plugin reads their bytes.
+ * open as paths. The file-helper plugin (Kotlin) names them, opens files
+ * through a FileProvider and exports to shared storage; the backend's
+ * read_content_uri command reads their bytes.
  */
 import { invoke } from "@tauri-apps/api/core";
 import type { FileInfo, PreparedSendPath } from "./types";
 
 export function isContentUri(path: string): boolean {
   return path.startsWith("content://");
+}
+
+/**
+ * The bytes behind a content:// URI from the system picker. The backend reads
+ * it with a command that accepts content:// URIs and nothing else, so the
+ * webview needs no general file-read permission.
+ */
+export async function readContentUri(uri: string): Promise<Uint8Array<ArrayBuffer>> {
+  // A raw response arrives as an ArrayBuffer, or as a number array where the
+  // IPC cannot carry raw bytes.
+  const data = await invoke<ArrayBuffer | number[]>("read_content_uri", { uri });
+  return data instanceof ArrayBuffer ? new Uint8Array(data) : Uint8Array.from(data);
 }
 
 /** The name Android's ContentResolver has for a URI; null when it cannot say. */
@@ -66,10 +79,8 @@ export async function prepareSendPaths(paths: string[]): Promise<PreparedSendPat
       continue;
     }
     try {
-      const { readFile } = await import("@tauri-apps/plugin-fs");
       const name = await contentFileName(path);
-      // The fs plugin is the only reader that understands content:// URIs.
-      const data = await readFile(path);
+      const data = await readContentUri(path);
       // Raw request bodies: no JSON number arrays for large media.
       const headers = { "x-file-name": encodeURIComponent(name) };
       const sendPath = await invoke<string>("save_temp_for_send", data, { headers });

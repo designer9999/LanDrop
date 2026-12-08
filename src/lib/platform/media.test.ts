@@ -1,11 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const mocks = vi.hoisted(() => ({ invoke: vi.fn(), readFile: vi.fn() }));
+const mocks = vi.hoisted(() => ({ invoke: vi.fn(), readContentUri: vi.fn() }));
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: mocks.invoke,
   convertFileSrc: (path: string) => `asset://${path}`,
 }));
-vi.mock("@tauri-apps/plugin-fs", () => ({ readFile: mocks.readFile }));
+// Content URIs are read by the backend command behind readContentUri.
+vi.mock("./android", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./android")>()),
+  readContentUri: mocks.readContentUri,
+}));
 // A ten-byte budget, so a test can push the cache over it with a tiny file.
 vi.mock("./blob-url-cache", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./blob-url-cache")>()),
@@ -43,7 +47,7 @@ afterEach(() => {
 
 describe("Android content:// media", () => {
   it("copies a video into a Blob typed by its file name, not as an image", async () => {
-    mocks.readFile.mockResolvedValue(new Uint8Array([1, 2, 3]));
+    mocks.readContentUri.mockResolvedValue(new Uint8Array([1, 2, 3]));
     const { getMediaUrl } = await media("Android");
     const url = await getMediaUrl(URI, { name: "clip.webm", kind: "video" });
     expect(url).toMatch(/^blob:/);
@@ -53,7 +57,7 @@ describe("Android content:// media", () => {
   });
 
   it("types a name without an extension by the kind of the attachment", async () => {
-    mocks.readFile.mockResolvedValue(new Uint8Array([1]));
+    mocks.readContentUri.mockResolvedValue(new Uint8Array([1]));
     const { getMediaUrl, getThumbnail } = await media("Android");
     await getMediaUrl(URI, { name: "7", kind: "video" });
     await getThumbnail("content://media/external/images/media/8", 320, { kind: "image" });
@@ -61,7 +65,7 @@ describe("Android content:// media", () => {
   });
 
   it("reads a file once however many tiles and viewers show it", async () => {
-    mocks.readFile.mockResolvedValue(new Uint8Array([1, 2, 3]));
+    mocks.readContentUri.mockResolvedValue(new Uint8Array([1, 2, 3]));
     const { getMediaUrl, getThumbnail } = await media("Android");
     const hint = { name: "photo.jpg", kind: "image" } as const;
     const [first, second] = await Promise.all([
@@ -71,12 +75,12 @@ describe("Android content:// media", () => {
     const third = await getMediaUrl(URI, hint);
     expect(second).toBe(first);
     expect(third).toBe(first);
-    expect(mocks.readFile).toHaveBeenCalledOnce();
+    expect(mocks.readContentUri).toHaveBeenCalledOnce();
     expect(created).toHaveLength(1);
   });
 
   it("revokes an over-budget Blob once its last consumer releases it", async () => {
-    mocks.readFile.mockResolvedValue(new Uint8Array(20));
+    mocks.readContentUri.mockResolvedValue(new Uint8Array(20));
     const { getMediaUrl, releaseMediaUrl } = await media("Android");
     const url = await getMediaUrl(URI, { name: "clip.mp4", kind: "video" });
     expect(await getMediaUrl(URI, { name: "clip.mp4", kind: "video" })).toBe(url);
@@ -89,22 +93,22 @@ describe("Android content:// media", () => {
     // Gone from the cache: showing it again reads the file again.
     const again = await getMediaUrl(URI, { name: "clip.mp4", kind: "video" });
     expect(again).not.toBe(url);
-    expect(mocks.readFile).toHaveBeenCalledTimes(2);
+    expect(mocks.readContentUri).toHaveBeenCalledTimes(2);
   });
 
   it("keeps a small released Blob for the next time it is shown", async () => {
-    mocks.readFile.mockResolvedValue(new Uint8Array(4));
+    mocks.readContentUri.mockResolvedValue(new Uint8Array(4));
     const { getThumbnail, releaseMediaUrl } = await media("Android");
     const url = await getThumbnail(URI, 320, { name: "photo.jpg", kind: "image" });
     releaseMediaUrl(url);
     expect(revoked).toEqual([]);
     expect(await getThumbnail(URI, 320, { name: "photo.jpg", kind: "image" })).toBe(url);
-    expect(mocks.readFile).toHaveBeenCalledOnce();
+    expect(mocks.readContentUri).toHaveBeenCalledOnce();
   });
 
   it("reports an unreadable URI as unavailable and tries again next time", async () => {
-    mocks.readFile.mockRejectedValueOnce(new Error("permission revoked"));
-    mocks.readFile.mockResolvedValueOnce(new Uint8Array([1]));
+    mocks.readContentUri.mockRejectedValueOnce(new Error("permission revoked"));
+    mocks.readContentUri.mockResolvedValueOnce(new Uint8Array([1]));
     const { getMediaUrl } = await media("Android");
     expect(await getMediaUrl(URI, { kind: "image" })).toBeNull();
     expect(await getMediaUrl(URI, { kind: "image" })).toMatch(/^blob:/);
@@ -131,7 +135,7 @@ describe("media on disk", () => {
   it("serves a file through the asset protocol without copying it", async () => {
     const { getMediaUrl } = await media("Windows");
     expect(await getMediaUrl("C:\\dl\\clip.mp4")).toBe("asset://C:\\dl\\clip.mp4");
-    expect(mocks.readFile).not.toHaveBeenCalled();
+    expect(mocks.readContentUri).not.toHaveBeenCalled();
     expect(created).toEqual([]);
   });
 

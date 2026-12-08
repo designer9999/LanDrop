@@ -7,10 +7,11 @@
 use serde::Serialize;
 use tauri::{AppHandle, Emitter};
 
-use crate::lan::discovery::DiscoveredPeer;
-use crate::lan::protocol::ChatEvent;
-use crate::lan::transfer::{ReceivedFiles, SendStatus};
+use crate::discovery::registry::DiscoveredPeer;
 use crate::notifications::NotificationActivation;
+use crate::receive::files::ReceivedFiles;
+use crate::session::outbound::SendStatus;
+use crate::wire::frame::ChatEvent;
 
 pub(crate) const EVENT_LAN_LOG: &str = "lan_log";
 pub(crate) const EVENT_PEER_DISCOVERED: &str = "lan_peer_discovered";
@@ -453,7 +454,7 @@ pub(crate) fn notification_activated(handle: &AppHandle, activation: &Notificati
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::lan::transfer::MAX_EVENT_FILES;
+    use crate::receive::files::MAX_EVENT_FILES;
     use serde_json::{Value, json};
     use std::collections::HashMap;
 
@@ -555,7 +556,7 @@ mod tests {
     fn a_peer_known_only_from_an_inbound_session_has_a_null_lan_ip() {
         let mut peers = HashMap::new();
         let (stranger, _) =
-            crate::lan::discovery::register_inbound_peer(&mut peers, PEER, "192.168.1.66");
+            crate::discovery::registry::register_inbound_peer(&mut peers, PEER, "192.168.1.66");
         assert_eq!(
             shape(PeerDiscovered::from(&stranger)),
             json!({

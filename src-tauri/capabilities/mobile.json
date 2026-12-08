@@ -1,21 +1,12 @@
 {
   "$schema": "../gen/schemas/mobile-schema.json",
   "identifier": "mobile",
-  "description": "Android only: the three native attachment commands, and reading the content:// URIs the system picker returns when a file is attached",
+  "description": "Android only: the three native attachment commands. Picked content:// URIs are read by the app's own read_content_uri command, which accepts nothing else; the webview has no fs plugin permission",
   "platforms": ["android"],
   "windows": ["main"],
   "permissions": [
     "file-helper:allow-open-file",
     "file-helper:allow-save-to-downloads",
-    "file-helper:allow-get-file-name",
-    "fs:allow-read-file",
-    {
-      "identifier": "fs:scope",
-      "allow": [
-        {
-          "path": "content://**"
-        }
-      ]
-    }
+    "file-helper:allow-get-file-name"
   ]
 }

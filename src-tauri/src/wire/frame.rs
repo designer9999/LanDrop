@@ -1,4 +1,9 @@
+//! Frames: the messages of the wire protocol, their limits, validation and
+//! encoding. Pure: no I/O.
+
 use serde::{Deserialize, Serialize};
+
+use crate::error::AppError;
 
 pub(crate) const TCP_PORT: u16 = 29171;
 pub(crate) const CHUNK_SIZE: usize = 262144; // 256KB
@@ -159,6 +164,156 @@ impl ChatEvent {
     }
 }
 
+pub(crate) const MAX_CONTROL_FRAME_BYTES: usize = 1024 * 1024;
+pub(crate) const MAX_TEXT_BYTES: usize = 1024 * 1024;
+const MAX_TRANSFER_PATH_BYTES: usize = 4096;
+pub(crate) const MAX_BATCH_FILES: u32 = 100_000;
+const MAX_MESSAGE_ID_BYTES: usize = 128;
+const MAX_CHAT_KIND_BYTES: usize = 32;
+const MAX_EMOJI_BYTES: usize = 64;
+pub(crate) const MAX_ACK_ERROR_BYTES: usize = 1024;
+/// Wire bounds for identity capabilities; stored lists are further trimmed
+/// by `parse_caps`.
+const MAX_WIRE_CAPS: usize = 64;
+const MAX_WIRE_CAP_BYTES: usize = 64;
+
+/// Upper bound for a quoted-message preview on the wire (200 chars of UTF-8).
+const MAX_REPLY_PREVIEW_BYTES: usize = 800;
+
+/// Counts the bytes of an encoding without storing them.
+struct ByteCounter(usize);
+
+impl std::io::Write for ByteCounter {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0 += buf.len();
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+pub(crate) fn ensure_frame_fits(msg: &Message) -> Result<(), AppError> {
+    let mut counter = ByteCounter(0);
+    serde_json::to_writer(&mut counter, msg).map_err(encode_error)?;
+    if counter.0 > MAX_CONTROL_FRAME_BYTES {
+        return Err(AppError::TextTooLong);
+    }
+    Ok(())
+}
+
+fn encode_error(error: serde_json::Error) -> AppError {
+    AppError::internal(format!("Failed to encode message: {error}"))
+}
+
+fn id_too_long(id: Option<&String>) -> bool {
+    id.is_some_and(|id| id.is_empty() || id.len() > MAX_MESSAGE_ID_BYTES)
+}
+
+pub(crate) fn validate_message(msg: &Message) -> Result<(), AppError> {
+    let violation = match msg {
+        Message::Identity {
+            app,
+            alias,
+            device_type,
+            caps,
+        } if app.len() > 32
+            || alias.len() > 256
+            || device_type.len() > 32
+            || caps.len() > MAX_WIRE_CAPS
+            || caps.iter().any(|cap| cap.len() > MAX_WIRE_CAP_BYTES) =>
+        {
+            "Discovery identity fields exceed their size limits".to_string()
+        }
+        Message::Text { text, .. } if text.len() > MAX_TEXT_BYTES => format!(
+            "Text message too large: {} bytes (maximum {MAX_TEXT_BYTES})",
+            text.len()
+        ),
+        Message::Text { id, reply_to, .. } | Message::Batch { id, reply_to, .. }
+            if id_too_long(id.as_ref()) || id_too_long(reply_to.as_ref()) =>
+        {
+            "Message identifier is empty or too long".to_string()
+        }
+        Message::Text { reply_preview, .. } | Message::Batch { reply_preview, .. }
+            if reply_preview
+                .as_ref()
+                .is_some_and(|preview| preview.len() > MAX_REPLY_PREVIEW_BYTES) =>
+        {
+            "Reply preview is too long".to_string()
+        }
+        Message::File { name, .. } | Message::Dir { name }
+            if name.len() > MAX_TRANSFER_PATH_BYTES =>
+        {
+            format!(
+                "Transfer path too long: {} bytes (maximum {MAX_TRANSFER_PATH_BYTES})",
+                name.len()
+            )
+        }
+        Message::Batch { count, .. } if *count > MAX_BATCH_FILES => {
+            format!("Batch contains too many files: {count} (maximum {MAX_BATCH_FILES})")
+        }
+        Message::Ack { id, error, .. }
+            if id_too_long(Some(id))
+                || error
+                    .as_ref()
+                    .is_some_and(|e| e.len() > MAX_ACK_ERROR_BYTES) =>
+        {
+            "Acknowledgement fields exceed their size limits".to_string()
+        }
+        Message::Chat {
+            kind,
+            id,
+            text,
+            emoji,
+        } if kind.len() > MAX_CHAT_KIND_BYTES
+            || id_too_long(Some(id))
+            || text.as_ref().is_some_and(|t| t.len() > MAX_TEXT_BYTES)
+            || emoji.as_ref().is_some_and(|e| e.len() > MAX_EMOJI_BYTES) =>
+        {
+            "Chat event fields exceed their size limits".to_string()
+        }
+        _ => return Ok(()),
+    };
+    Err(AppError::protocol(violation))
+}
+
+/// Encode one control frame (`u32` big-endian length + JSON) into a single
+/// buffer so it leaves in one write rather than two small segments.
+pub(crate) fn encode_frame(msg: &Message) -> Result<Vec<u8>, AppError> {
+    validate_message(msg)?;
+    let mut frame = vec![0u8; 4];
+    serde_json::to_writer(&mut frame, msg).map_err(encode_error)?;
+    let json_len = frame.len() - 4;
+    if json_len > MAX_CONTROL_FRAME_BYTES {
+        return Err(AppError::protocol(format!(
+            "Control message too large: {json_len} bytes (maximum {MAX_CONTROL_FRAME_BYTES})"
+        )));
+    }
+    let len = u32::try_from(json_len)
+        .map_err(|_| AppError::protocol("Control message length exceeds protocol capacity"))?
+        .to_be_bytes();
+    // The four bytes reserved above always exist.
+    if let Some(prefix) = frame.first_chunk_mut::<4>() {
+        *prefix = len;
+    }
+    Ok(frame)
+}
+
+pub(crate) fn message_kind(message: &Message) -> &'static str {
+    match message {
+        Message::Text { .. } => "text",
+        Message::File { .. } => "file",
+        Message::Dir { .. } => "directory",
+        Message::Batch { .. } => "batch",
+        Message::Done => "done",
+        Message::Discover => "discovery",
+        Message::Identity { .. } => "identity",
+        Message::Ack { .. } => "acknowledgement",
+        Message::Chat { .. } => "chat",
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{ChatEvent, Message, parse_caps};
@@ -303,5 +458,60 @@ mod tests {
         assert_eq!(parse_caps(&vec!["a"; 40].join(",")).len(), 1);
         let many: Vec<String> = (0..40).map(|i| format!("c{i}")).collect();
         assert_eq!(parse_caps(&many.join(",")).len(), super::MAX_CAPS);
+    }
+}
+
+#[cfg(test)]
+mod validation_tests {
+    use super::{MAX_BATCH_FILES, MAX_TEXT_BYTES, Message, validate_message};
+
+    #[test]
+    fn control_frames_are_encoded_as_one_length_prefixed_buffer() {
+        let frame = super::encode_frame(&Message::Done).unwrap();
+        let json = br#"{"type":"done"}"#;
+        assert_eq!(&frame[..4], &(json.len() as u32).to_be_bytes());
+        assert_eq!(&frame[4..], json);
+    }
+
+    #[test]
+    fn rejects_excessive_control_values() {
+        assert!(
+            validate_message(&Message::Batch {
+                count: MAX_BATCH_FILES + 1,
+                id: None,
+                reply_to: None,
+                reply_preview: None,
+            })
+            .is_err()
+        );
+        assert!(
+            validate_message(&Message::Text {
+                text: "x".repeat(MAX_TEXT_BYTES + 1),
+                id: None,
+                reply_to: None,
+                reply_preview: None,
+                sent_at: None,
+            })
+            .is_err()
+        );
+        assert!(
+            validate_message(&Message::Text {
+                text: "ok".into(),
+                id: Some("x".repeat(129)),
+                reply_to: None,
+                reply_preview: None,
+                sent_at: None,
+            })
+            .is_err()
+        );
+        assert!(
+            validate_message(&Message::Chat {
+                kind: "react".into(),
+                id: "m1".into(),
+                text: None,
+                emoji: Some("x".repeat(65)),
+            })
+            .is_err()
+        );
     }
 }

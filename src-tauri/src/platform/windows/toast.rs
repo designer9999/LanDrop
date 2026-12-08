@@ -2,8 +2,8 @@
 //! Unlike callback-only wrappers, protocol activation also works after exit.
 //! The NSIS hook supplies the matching AUMID shortcut, stub CLSID and protocol.
 
-use super::{NativeNotification, NotificationTarget, toast_xml};
 use crate::error::AppError;
+use crate::notifications::{NativeNotification, NotificationTarget, toast_xml};
 use tauri::{AppHandle, Manager};
 use windows::{
     Data::Xml::Dom::XmlDocument,
@@ -12,13 +12,13 @@ use windows::{
     core::{HSTRING, Interface},
 };
 
-pub(super) fn show(app: &AppHandle, notification: &NativeNotification) -> Result<(), AppError> {
+pub(crate) fn show(app: &AppHandle, notification: &NativeNotification) -> Result<(), AppError> {
     let icon_dir = app.path().app_cache_dir()?;
     std::fs::create_dir_all(&icon_dir)?;
     // Never load an image supplied by a peer or webview. A fixed bundled asset
     // avoids arbitrary file reads and network requests from the Windows shell.
     let icon_path = icon_dir.join("notification-icon.png");
-    let icon = include_bytes!("../../icons/128x128.png");
+    let icon = include_bytes!("../../../icons/128x128.png");
     if std::fs::read(&icon_path).ok().as_deref() != Some(icon.as_slice()) {
         std::fs::write(&icon_path, icon)?;
     }

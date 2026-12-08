@@ -29,18 +29,29 @@ describe("Android file-helper permission contract", () => {
     }
   });
 
-  it("limits the fs plugin to reading the content URIs returned by the system picker", () => {
-    const mobile = JSON.parse(read("capabilities/mobile.json"));
+  it("grants the webview no fs plugin permission on any platform", () => {
+    // fs:allow-read-file skips its scope check for URLs, so a content:// scope
+    // still let the webview read any app file through a file:// URL. Picked
+    // content URIs are read by the app's read_content_uri command instead.
     const identifier = (p: string | { identifier: string }) =>
       typeof p === "string" ? p : p.identifier;
-    expect(
-      mobile.permissions.filter((p: string | { identifier: string }) =>
-        identifier(p).startsWith("fs:"),
-      ),
-    ).toEqual([
-      "fs:allow-read-file",
-      { identifier: "fs:scope", allow: [{ path: "content://**" }] },
-    ]);
+    for (const file of readdirSync(resolve(tauriRoot, "capabilities"))) {
+      if (!file.endsWith(".json")) continue;
+      const capability = JSON.parse(read(`capabilities/${file}`));
+      expect(
+        capability.permissions.filter((p: string | { identifier: string }) =>
+          identifier(p).startsWith("fs:"),
+        ),
+        file,
+      ).toEqual([]);
+    }
+  });
+
+  it("reads picked content URIs through a backend command that accepts nothing else", () => {
+    const command = read("src/media/content_uri.rs");
+    expect(command).toContain('url.scheme() != "content"');
+    expect(read("src/commands/files.rs")).toContain("async fn read_content_uri(");
+    expect(read("src/lib.rs")).toContain("commands::read_content_uri,");
   });
 
   it("uses exact native command names without a wildcard or default grant", () => {

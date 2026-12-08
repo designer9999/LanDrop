@@ -63,8 +63,8 @@ fn rule_script(exe: &str) -> Result<String, AppError> {
     ))
 }
 
-#[tauri::command]
-pub(crate) async fn firewall_status() -> FirewallStatus {
+/// Whether the helper exists here and LanDrop's rules are present.
+pub(crate) async fn status() -> FirewallStatus {
     #[cfg(target_os = "windows")]
     {
         let configured =
@@ -85,8 +85,7 @@ pub(crate) async fn firewall_status() -> FirewallStatus {
 
 /// Ask Windows (UAC) to add LanDrop's inbound rules. Rejects with "cancelled"
 /// when the user declines the prompt.
-#[tauri::command]
-pub(crate) async fn allow_through_firewall() -> Result<(), AppError> {
+pub(crate) async fn allow_inbound() -> Result<(), AppError> {
     #[cfg(target_os = "windows")]
     {
         let exe = std::env::current_exe()

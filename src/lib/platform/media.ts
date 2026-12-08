@@ -10,7 +10,7 @@
  */
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { canThumbnail, mediaMimeFromName } from "$lib/utils/file-utils";
-import { isContentUri } from "./android";
+import { isContentUri, readContentUri } from "./android";
 import { BlobUrlCache, BLOB_CACHE_BUDGET_BYTES } from "./blob-url-cache";
 import type { MediaHint } from "./types";
 
@@ -67,9 +67,7 @@ async function contentMediaUrl(uri: string, hint: MediaHint): Promise<string | n
 
   const read = (async () => {
     try {
-      // The fs plugin is the only reader that understands content:// URIs.
-      const { readFile } = await import("@tauri-apps/plugin-fs");
-      const data = await readFile(uri);
+      const data = await readContentUri(uri);
       const blob = new Blob([data], { type: mediaMimeFromName(hint.name || uri, hint.kind) });
       const url = URL.createObjectURL(blob);
       contentBlobs.insert(uri, url, blob.size);

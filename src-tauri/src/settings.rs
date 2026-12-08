@@ -7,7 +7,7 @@ use std::sync::Arc;
 use tokio::sync::Mutex;
 
 use crate::error::AppError;
-use crate::lan::identity::normalize_uuid;
+use crate::identity::normalize_uuid;
 
 const SETTINGS_FILE: &str = "receive_folders.json";
 
@@ -75,7 +75,7 @@ impl ReceiveSettings {
         }
         let json = serde_json::to_string_pretty(self)
             .map_err(|e| AppError::internal(format!("Failed to encode receive settings: {e}")))?;
-        crate::path_utils::write_atomic(path, json.as_bytes())
+        crate::platform::paths::write_atomic(path, json.as_bytes())
             .map_err(|e| AppError::io("Failed to save receive folder settings", e))
     }
 }

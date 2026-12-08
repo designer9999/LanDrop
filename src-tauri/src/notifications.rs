@@ -5,7 +5,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 use std::sync::Mutex;
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Manager};
 
 use crate::error::AppError;
 
@@ -42,7 +42,7 @@ impl NotificationTarget {
     }
 
     #[cfg(any(windows, test))]
-    fn uri(&self) -> String {
+    pub(crate) fn uri(&self) -> String {
         match self {
             Self::Peer { peer_id } => format!("{SCHEME}peer/{peer_id}"),
             // Windows Foundation.Uri canonicalizes a host-only URI to a slash.
@@ -50,7 +50,7 @@ impl NotificationTarget {
         }
     }
 
-    fn from_uri(uri: &str) -> Option<Self> {
+    pub(crate) fn from_uri(uri: &str) -> Option<Self> {
         if uri == format!("{SCHEME}updates/") {
             return Some(Self::Updates {});
         }
@@ -73,11 +73,11 @@ impl NotificationTarget {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct NativeNotification {
-    title: String,
-    body: String,
-    target: NotificationTarget,
+    pub(crate) title: String,
+    pub(crate) body: String,
+    pub(crate) target: NotificationTarget,
     #[serde(default)]
-    silent: bool,
+    pub(crate) silent: bool,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -104,6 +104,15 @@ impl NotificationState {
         queue.push_back(activation.clone());
         Some(activation)
     }
+
+    /// Every activation not taken yet, oldest first. The frontend listens
+    /// first, then drains, and de-duplicates the overlap by activation id.
+    pub(crate) fn take_activations(&self) -> Result<Vec<NotificationActivation>, AppError> {
+        self.pending
+            .lock()
+            .map(|mut queue| queue.drain(..).collect())
+            .map_err(|_| AppError::internal("Notification activation queue unavailable"))
+    }
 }
 
 pub(crate) fn handle_launch_args(app: &AppHandle, args: impl IntoIterator<Item = String>) {
@@ -118,25 +127,14 @@ pub(crate) fn handle_launch_args(app: &AppHandle, args: impl IntoIterator<Item =
         if let Some(activation) = state.enqueue(target) {
             crate::events::notification_activated(app, &activation);
         }
-        crate::focus_main_window(app);
+        crate::app::window::focus_main_window(app);
     }
 }
 
-/// Listen first, then drain; de-duplicate the event/drain overlap by activation ID.
-#[tauri::command]
-pub(crate) fn take_notification_activations(
-    state: State<'_, NotificationState>,
-) -> Result<Vec<NotificationActivation>, AppError> {
-    state
-        .pending
-        .lock()
-        .map(|mut queue| queue.drain(..).collect())
-        .map_err(|_| AppError::internal("Notification activation queue unavailable"))
-}
-
-#[tauri::command]
-pub(crate) async fn show_native_notification(
-    app: AppHandle,
+/// Show an actionable notification. Windows shows a toast whose activation
+/// survives a stopped process; elsewhere the frontend uses the plugin.
+pub(crate) async fn show(
+    app: &AppHandle,
     notification: NativeNotification,
 ) -> Result<(), AppError> {
     let notification = NativeNotification {
@@ -157,7 +155,10 @@ pub(crate) async fn show_native_notification(
         // WinRT and Shell COM calls use Tauri's initialized UI apartment.
         app.run_on_main_thread(move || {
             if send
-                .send(windows_native::show(&handle, &notification))
+                .send(crate::platform::windows::toast::show(
+                    &handle,
+                    &notification,
+                ))
                 .is_err()
             {
                 // The command was abandoned; nobody is waiting for the result.
@@ -202,7 +203,7 @@ fn xml_escape(input: &str) -> String {
 }
 
 #[cfg(any(windows, test))]
-fn toast_xml(notification: &NativeNotification, icon_uri: &str) -> String {
+pub(crate) fn toast_xml(notification: &NativeNotification, icon_uri: &str) -> String {
     let uri = xml_escape(&notification.target.uri());
     let action_label = match notification.target {
         NotificationTarget::Peer { .. } => "Open conversation",
@@ -220,9 +221,6 @@ fn toast_xml(notification: &NativeNotification, icon_uri: &str) -> String {
         xml_escape(&notification.body)
     )
 }
-
-#[cfg(windows)]
-mod windows_native;
 
 #[cfg(test)]
 #[allow(
