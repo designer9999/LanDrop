@@ -57,7 +57,11 @@ function idIsFree(messages: readonly MessageEntry[], id: string) {
   return !messages.some((m) => m.id === id);
 }
 
-function replaceAt(messages: readonly MessageEntry[], index: number, next: MessageEntry) {
+function replaceAt(
+  messages: readonly MessageEntry[],
+  index: number,
+  next: MessageEntry,
+): MessageEntry[] {
   const copy = messages.slice();
   copy[index] = next;
   return copy;
@@ -68,13 +72,13 @@ export function applyIncomingText(
   messages: readonly MessageEntry[],
   incoming: IncomingText,
   now: string,
-): MessageEntry[] {
+): readonly MessageEntry[] {
   const id = incoming.id ?? null;
   if (id) {
     const index = findReceived(messages, incoming.peerId, id);
     if (index >= 0) {
       const existing = messages[index];
-      if (existing.deleted) return messages as MessageEntry[];
+      if (existing.deleted) return messages;
       return replaceAt(messages, index, { ...existing, text: incoming.text });
     }
   }
@@ -106,7 +110,7 @@ export function applyIncomingFiles(
   messages: readonly MessageEntry[],
   incoming: IncomingFiles,
   now: string,
-): MessageEntry[] {
+): readonly MessageEntry[] {
   const id = incoming.id ?? null;
   const status: MessageStatus | undefined = incoming.partial ? "failed" : undefined;
   const error = incoming.partial ? "Some files did not arrive" : undefined;
@@ -115,7 +119,7 @@ export function applyIncomingFiles(
     if (index >= 0) {
       const existing = messages[index];
       // Deleted while its files were still arriving: the tombstone stays empty.
-      if (existing.deleted) return messages as MessageEntry[];
+      if (existing.deleted) return messages;
       const next: MessageEntry = {
         ...existing,
         attachments: mergeAttachments(existing.attachments ?? [], incoming.attachments),
@@ -151,13 +155,13 @@ export function beginIncomingTransfer(
   peerId: string,
   id: string,
   now: string,
-): MessageEntry[] {
+): readonly MessageEntry[] {
   const index = findReceived(messages, peerId, id);
   if (index >= 0) {
-    if (messages[index].deleted) return messages as MessageEntry[];
+    if (messages[index].deleted) return messages;
     return replaceAt(messages, index, { ...messages[index], status: "receiving" });
   }
-  if (!idIsFree(messages, id)) return messages as MessageEntry[];
+  if (!idIsFree(messages, id)) return messages;
   return [
     ...messages,
     { id, peerId, direction: "received", text: "", timestamp: now, status: "receiving" },
@@ -169,11 +173,11 @@ export function failIncomingTransfer(
   messages: readonly MessageEntry[],
   peerId: string,
   id: string,
-): MessageEntry[] {
+): readonly MessageEntry[] {
   const index = findReceived(messages, peerId, id);
-  if (index < 0) return messages as MessageEntry[];
+  if (index < 0) return messages;
   const existing = messages[index];
-  if (existing.status !== "receiving") return messages as MessageEntry[];
+  if (existing.status !== "receiving") return messages;
   if (!existing.text && !existing.attachments?.length) {
     return messages.filter((_, i) => i !== index);
   }
@@ -194,12 +198,12 @@ export function applyChatEvent(
   peerId: string,
   event: ChatEvent,
   now: string,
-): MessageEntry[] {
+): readonly MessageEntry[] {
   if (event.kind === "react") {
     const index = messages.findIndex((m) => m.id === event.id && m.peerId === peerId);
-    if (index < 0) return messages as MessageEntry[];
+    if (index < 0) return messages;
     const existing = messages[index];
-    if (existing.deleted) return messages as MessageEntry[];
+    if (existing.deleted) return messages;
     const reactions = { ...existing.reactions };
     if (event.emoji) reactions.theirs = event.emoji.slice(0, 16);
     else delete reactions.theirs;
@@ -209,11 +213,11 @@ export function applyChatEvent(
   }
 
   const index = findReceived(messages, peerId, event.id);
-  if (index < 0) return messages as MessageEntry[];
+  if (index < 0) return messages;
   const existing = messages[index];
-  if (existing.deleted) return messages as MessageEntry[];
+  if (existing.deleted) return messages;
   if (event.kind === "edit") {
-    if (existing.text === event.text) return messages as MessageEntry[];
+    if (existing.text === event.text) return messages;
     return replaceAt(messages, index, { ...existing, text: event.text, editedAt: now });
   }
   return replaceAt(messages, index, tombstone(existing));
@@ -236,9 +240,9 @@ export function editOwnMessage(
   id: string,
   text: string,
   now: string,
-): MessageEntry[] {
+): readonly MessageEntry[] {
   const index = messages.findIndex((m) => m.id === id && m.direction === "sent" && !m.deleted);
-  if (index < 0 || messages[index].text === text) return messages as MessageEntry[];
+  if (index < 0 || messages[index].text === text) return messages;
   return replaceAt(messages, index, { ...messages[index], text, editedAt: now });
 }
 
@@ -246,24 +250,27 @@ export function editOwnMessage(
 export function deleteOwnMessageForEveryone(
   messages: readonly MessageEntry[],
   id: string,
-): MessageEntry[] {
+): readonly MessageEntry[] {
   const index = messages.findIndex((m) => m.id === id && m.direction === "sent");
-  if (index < 0) return messages as MessageEntry[];
+  if (index < 0) return messages;
   return replaceAt(messages, index, tombstone(messages[index]));
 }
 
-export function removeMessage(messages: readonly MessageEntry[], id: string): MessageEntry[] {
+export function removeMessage(
+  messages: readonly MessageEntry[],
+  id: string,
+): readonly MessageEntry[] {
   const next = messages.filter((m) => m.id !== id);
-  return next.length === messages.length ? (messages as MessageEntry[]) : next;
+  return next.length === messages.length ? messages : next;
 }
 
 export function setMyReaction(
   messages: readonly MessageEntry[],
   id: string,
   emoji: string | null,
-): MessageEntry[] {
+): readonly MessageEntry[] {
   const index = messages.findIndex((m) => m.id === id);
-  if (index < 0) return messages as MessageEntry[];
+  if (index < 0) return messages;
   const existing = messages[index];
   const reactions = { ...existing.reactions };
   if (emoji) reactions.mine = emoji;
@@ -278,9 +285,9 @@ export function setMessageStatus(
   id: string,
   status: MessageStatus | null,
   error?: string,
-): MessageEntry[] {
+): readonly MessageEntry[] {
   const index = messages.findIndex((m) => m.id === id);
-  if (index < 0) return messages as MessageEntry[];
+  if (index < 0) return messages;
   const next: MessageEntry = { ...messages[index] };
   if (status) next.status = status;
   else delete next.status;
@@ -289,18 +296,57 @@ export function setMessageStatus(
   return replaceAt(messages, index, next);
 }
 
-/** Count received messages newer than the conversation's last-read time. */
-export function unreadCount(
+export function toggleStarred(
   messages: readonly MessageEntry[],
-  peerId: string,
-  lastReadAt: string | undefined,
-): number {
-  let count = 0;
-  for (const m of messages) {
-    if (m.peerId !== peerId || m.direction !== "received" || m.deleted) continue;
-    if (!lastReadAt || m.timestamp > lastReadAt) count += 1;
-  }
-  return count;
+  id: string,
+): readonly MessageEntry[] {
+  const index = messages.findIndex((m) => m.id === id);
+  if (index < 0) return messages;
+  return replaceAt(messages, index, { ...messages[index], starred: !messages[index].starred });
+}
+
+/** Point one attachment of a message (or one file inside a folder attachment) at a new path. */
+export function replaceAttachmentPath(
+  messages: readonly MessageEntry[],
+  id: string,
+  oldPath: string,
+  newPath: string,
+): readonly MessageEntry[] {
+  const index = messages.findIndex((m) => m.id === id);
+  const message = messages[index];
+  if (!message?.attachments?.length) return messages;
+  let changed = false;
+  const attachments = message.attachments.map((attachment) => {
+    const children = attachment.children?.map((child) => {
+      if (child.path !== oldPath) return child;
+      changed = true;
+      return { ...child, path: newPath };
+    });
+    if (attachment.path === oldPath) {
+      changed = true;
+      return { ...attachment, path: newPath, children };
+    }
+    return children ? { ...attachment, children } : attachment;
+  });
+  return changed ? replaceAt(messages, index, { ...message, attachments }) : messages;
+}
+
+/** Keep at most `max` messages: every starred one, then the newest of the rest. */
+export function pruneHistory(
+  messages: readonly MessageEntry[],
+  max: number,
+): readonly MessageEntry[] {
+  if (messages.length <= max) return messages;
+  const starred = messages.filter((m) => m.starred);
+  const unstarred = messages.filter((m) => !m.starred);
+  const keep = Math.max(0, max - starred.length);
+  const recentUnstarred = keep > 0 ? unstarred.slice(-keep) : [];
+  return [...recentUnstarred, ...starred].sort((a, b) => a.timestamp.localeCompare(b.timestamp));
+}
+
+/** The messages by ID, for lookups that would otherwise scan the history. */
+export function indexById(messages: readonly MessageEntry[]): ReadonlyMap<string, MessageEntry> {
+  return new Map(messages.map((message) => [message.id, message]));
 }
 
 /** One-line preview of a message for conversation lists and reply quotes. */

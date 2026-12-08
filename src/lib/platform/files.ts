@@ -1,0 +1,85 @@
+/** Files on this device: what they are, previews, opening them, pickers, history copies. */
+import { invoke } from "@tauri-apps/api/core";
+import { open } from "@tauri-apps/plugin-dialog";
+import { contentFileInfo, isContentUri, openWithFileProvider } from "./android";
+import { IS_MOBILE } from "./platform";
+import type { FileInfo, FilePreview } from "./types";
+
+/** Null when the path does not exist or cannot be read. */
+export async function getFileInfo(path: string): Promise<FileInfo | null> {
+  try {
+    return await invoke<FileInfo>("get_file_info", { path });
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * What is known about a path the user picked, dropped or pasted, before it is
+ * sent. Android pickers hand out content:// URIs, which cannot be inspected
+ * like a file: those are described by their name alone.
+ */
+export async function describePickedFile(path: string): Promise<FileInfo | null> {
+  if (IS_MOBILE && isContentUri(path)) return contentFileInfo(path);
+  return getFileInfo(path);
+}
+
+export async function readFilePreview(path: string, maxLines?: number): Promise<FilePreview> {
+  return invoke<FilePreview>("read_file_preview", { path, maxLines });
+}
+
+/** Open a file or folder with the system's default app. */
+export async function openFile(path: string): Promise<void> {
+  if (IS_MOBILE) return openWithFileProvider(path);
+  return invoke("open_file", { path });
+}
+
+export async function showInExplorer(path: string): Promise<boolean> {
+  return invoke<boolean>("show_in_explorer", { path });
+}
+
+export async function openUrl(url: string): Promise<void> {
+  return invoke("open_url", { url });
+}
+
+/** Open an http(s) link from a chat message in the default browser. */
+export async function openChatLink(url: string): Promise<void> {
+  return invoke("open_chat_link", { url });
+}
+
+/** Files selected in the foreground file manager window (the quick-send hotkey). */
+export async function getExplorerSelection(): Promise<string[]> {
+  return invoke<string[]>("get_explorer_selection");
+}
+
+/**
+ * Delete app-owned copies of sent media that no message shows any more. Best
+ * effort: the backend only ever deletes inside its own media-history folder,
+ * never in Downloads or Pictures.
+ */
+export async function deleteHistoryFiles(paths: string[]): Promise<void> {
+  if (paths.length === 0) return;
+  try {
+    await invoke("delete_history_files", { paths });
+  } catch {
+    // Nothing to do about it; the copy stays until the next cleanup.
+  }
+}
+
+async function pick(options: { multiple: boolean; directory: boolean }): Promise<string[] | null> {
+  const result = await open(options);
+  if (!result) return null;
+  return Array.isArray(result) ? result : [result];
+}
+
+export async function pickFiles(): Promise<string[] | null> {
+  return pick({ multiple: true, directory: false });
+}
+
+export async function pickFolder(): Promise<string[] | null> {
+  return pick({ multiple: false, directory: true });
+}
+
+export async function pickSaveFolder(): Promise<string | null> {
+  return (await pick({ multiple: false, directory: true }))?.[0] ?? null;
+}

@@ -4,7 +4,7 @@
   Sizes: sm (24px), md (32px), lg (40px), xl (48px)
 -->
 <script lang="ts">
-  import { PEER_COLORS } from "$lib/state/app-state.svelte";
+  import { PEER_COLORS } from "$lib/state/model";
   import Icon from "$lib/ui/Icon.svelte";
 
   interface Props {

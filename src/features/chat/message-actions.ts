@@ -1,19 +1,26 @@
 /** Menu entries for a message: one source for right-click, long-press and the ⋮ button. */
-import {
-  copyImageToClipboard,
-  copyToClipboard,
-  downloadFile,
-  isMobile,
-  openFile,
-  showInExplorer,
-} from "$lib/api/bridge";
+import { downloadFile } from "$lib/platform/android";
+import { copyImageToClipboard, copyToClipboard } from "$lib/platform/clipboard";
+import { openFile, showInExplorer } from "$lib/platform/files";
+import { IS_MOBILE } from "$lib/platform/platform";
 import type { AppState } from "$lib/state/app-state.svelte";
-import { QUICK_REACTIONS, type MessageEntry } from "$lib/state/model";
+import { QUICK_REACTIONS, type MessageAttachment, type MessageEntry } from "$lib/state/model";
+import { notify } from "$lib/state/snackbar.svelte";
 import { menu, type MenuEntry } from "$lib/ui/menu-state.svelte";
+import { errorText } from "$lib/utils/errors";
 import type { ChatContext } from "./chat-context";
 
-function errorText(error: unknown) {
-  return error instanceof Error ? error.message : String(error);
+/** Android: export received attachments to shared storage, stopping at the first that fails. */
+async function saveToDevice(attachments: readonly MessageAttachment[]): Promise<void> {
+  for (const attachment of attachments) {
+    try {
+      await downloadFile(attachment.path);
+    } catch (error) {
+      notify(`Save failed: ${errorText(error)}`);
+      return;
+    }
+  }
+  notify(attachments.length > 1 ? `Saved ${attachments.length} items` : "Saved");
 }
 
 export function messageMenuEntries(
@@ -21,10 +28,9 @@ export function messageMenuEntries(
   app: AppState,
   chat: ChatContext,
 ): MenuEntry[] {
-  const { controller, notify } = chat;
+  const { controller } = chat;
   const mine = message.direction === "sent";
-  const device = app.devices.find((d) => d.id === message.peerId);
-  const online = device?.online ?? false;
+  const online = app.devices.get(message.peerId)?.online ?? false;
   const attachments = message.attachments ?? [];
   const single = attachments.length === 1 ? attachments[0] : null;
   const entries: MenuEntry[] = [];
@@ -50,7 +56,7 @@ export function messageMenuEntries(
     label: "Reply",
     icon: "reply",
     onselect: () => {
-      app.setReplyTo(message.id);
+      app.draft.setReplyTo(message.id);
       chat.focusComposer();
     },
   });
@@ -59,25 +65,25 @@ export function messageMenuEntries(
     entries.push({
       label: "Copy text",
       icon: "content_copy",
-      onselect: async () => {
+      onselect: () => {
         const selection = window.getSelection()?.toString();
-        await copyToClipboard(selection || message.text);
-        notify(selection ? "Copied selection" : "Copied");
+        copyToClipboard(selection || message.text).then(
+          () => notify(selection ? "Copied selection" : "Copied"),
+          (error) => notify(`Couldn't copy: ${errorText(error)}`),
+        );
       },
     });
   }
 
-  if (single?.type === "image" && !isMobile()) {
+  if (single?.type === "image" && !IS_MOBILE) {
     entries.push({
       label: "Copy image",
       icon: "image",
-      onselect: async () => {
-        try {
-          await copyImageToClipboard(single.path);
-          notify("Image copied");
-        } catch (error) {
-          notify(`Couldn't copy image: ${errorText(error)}`);
-        }
+      onselect: () => {
+        copyImageToClipboard(single.path).then(
+          () => notify("Image copied"),
+          (error) => notify(`Couldn't copy image: ${errorText(error)}`),
+        );
       },
     });
   }
@@ -88,13 +94,13 @@ export function messageMenuEntries(
       icon: "edit",
       hint: "↑",
       onselect: () => {
-        app.startEditing(message.id);
+        app.draft.startEditing(message.id);
         chat.focusComposer();
       },
     });
   }
 
-  const others = app.onlineDevices.filter((d) => d.id !== message.peerId);
+  const others = app.devices.online.filter((d) => d.id !== message.peerId);
   if (
     (message.text || attachments.length > 0) &&
     others.length > 0 &&
@@ -119,22 +125,12 @@ export function messageMenuEntries(
   }
 
   if (attachments.length > 0 && message.status !== "receiving") {
-    if (isMobile()) {
+    if (IS_MOBILE) {
       if (!mine) {
         entries.push({
           label: attachments.length > 1 ? "Save all" : "Save",
           icon: "download",
-          onselect: async () => {
-            for (const attachment of attachments) {
-              try {
-                await downloadFile(attachment.path);
-              } catch (error) {
-                notify(`Save failed: ${errorText(error)}`);
-                return;
-              }
-            }
-            notify(attachments.length > 1 ? `Saved ${attachments.length} items` : "Saved");
-          },
+          onselect: () => void saveToDevice(attachments),
         });
       }
     } else {
@@ -160,7 +156,7 @@ export function messageMenuEntries(
   entries.push({
     label: message.starred ? "Unstar" : "Star",
     icon: message.starred ? "star" : "star_outline",
-    onselect: () => app.toggleStar(message.id),
+    onselect: () => app.messages.toggleStar(message.id),
   });
 
   entries.push("divider");

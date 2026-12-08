@@ -1,0 +1,50 @@
+/**
+ * Decides how the user hears about incoming traffic: the chime, a native
+ * notification when the window is not in front, and popping the window up.
+ * All three follow the notification settings.
+ */
+import type { AppState } from "$lib/state/app-state.svelte";
+import type { ChatPorts } from "./ports";
+
+export class Notifier {
+  readonly #app: AppState;
+  readonly #ports: ChatPorts;
+
+  constructor(app: AppState, ports: ChatPorts) {
+    this.#app = app;
+    this.#ports = ports;
+  }
+
+  /** A message or a batch of files arrived from a peer. */
+  messageArrived(peerId: string, body: string) {
+    const { settings, logs } = this.#app;
+    if (settings.notificationsEnabled) {
+      this.#ports.playSound();
+      if (!this.#ports.windowFocused()) {
+        this.#ports
+          .nativeNotification(this.#alias(peerId, "LanDrop"), body || "New message", {
+            kind: "peer",
+            peerId,
+          })
+          .catch((error) => logs.add("warn", `Notification unavailable: ${error}`));
+      }
+    }
+    if (settings.popOnReceive) void this.#ports.showWindow();
+  }
+
+  /** A peer reacted to a message we sent. Quiet while the user is looking at the app. */
+  reactionArrived(peerId: string, emoji: string, preview: string) {
+    if (!this.#app.settings.notificationsEnabled || this.#ports.windowFocused()) return;
+    this.#ports
+      .nativeNotification(
+        this.#alias(peerId, "Someone"),
+        `Reacted ${emoji} to “${preview.slice(0, 60)}”`,
+        { kind: "peer", peerId },
+      )
+      .catch(() => {});
+  }
+
+  #alias(peerId: string, fallback: string): string {
+    return this.#app.devices.get(peerId)?.alias ?? fallback;
+  }
+}

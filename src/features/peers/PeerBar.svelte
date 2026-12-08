@@ -3,20 +3,20 @@
 -->
 <script lang="ts">
   import { getAppState } from "$lib/state/app-state.svelte";
-  import { refreshLanDiscovery } from "$lib/api/bridge";
+  import { notify } from "$lib/state/snackbar.svelte";
+  import { refreshLanDiscovery } from "$lib/platform/lan";
   import Icon from "$lib/ui/Icon.svelte";
   import PeerChip from "./PeerChip.svelte";
   import { onMount } from "svelte";
 
   interface Props {
     onedit: (id: string) => void;
-    onsnackbar: (message: string) => void;
   }
 
-  let { onedit, onsnackbar }: Props = $props();
+  let { onedit }: Props = $props();
 
   const app = getAppState();
-  const visibleDevices = $derived(app.onlineDevices);
+  const visibleDevices = $derived(app.devices.online);
 
   let scrollEl: HTMLDivElement | undefined = $state();
   let canScrollLeft = $state(false);
@@ -55,11 +55,12 @@
     refreshing = true;
     try {
       await refreshLanDiscovery();
-      app.discoveryError = "";
+      app.devices.discoveryError = "";
     } catch (error) {
-      app.discoveryError = "Device scan failed. Try again or check the debug log in Settings.";
-      app.addLog("error", `Discovery refresh failed: ${error}`);
-      onsnackbar(app.discoveryError);
+      app.devices.discoveryError =
+        "Device scan failed. Try again or check the debug log in Settings.";
+      app.logs.add("error", `Discovery refresh failed: ${error}`);
+      notify(app.devices.discoveryError);
     } finally {
       refreshing = false;
     }
@@ -95,7 +96,9 @@
     {#if visibleDevices.length === 0}
       <div class="discovering" role="status">
         <Icon name="radar" size={16} />
-        <span>{app.discoveryError ? "Discovery unavailable" : "Searching for devices..."}</span>
+        <span>
+          {app.devices.discoveryError ? "Discovery unavailable" : "Searching for devices..."}
+        </span>
       </div>
     {/if}
   </div>

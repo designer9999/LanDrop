@@ -7,18 +7,20 @@
   import Button from "$lib/ui/Button.svelte";
   import Icon from "$lib/ui/Icon.svelte";
   import PeerAvatar from "./PeerAvatar.svelte";
-  import { getAppState, PEER_COLORS, type DiscoveredDevice } from "$lib/state/app-state.svelte";
-  import { pickSaveFolder, setPeerOutFolder } from "$lib/api/bridge";
+  import { getAppState } from "$lib/state/app-state.svelte";
+  import { PEER_COLORS, type DiscoveredDevice } from "$lib/state/model";
+  import { notify } from "$lib/state/snackbar.svelte";
+  import { pickSaveFolder } from "$lib/platform/files";
+  import { setPeerOutFolder } from "$lib/platform/settings";
   import { peerRouteDescription } from "$lib/utils/peer-utils";
 
   interface Props {
     open: boolean;
     device: DiscoveredDevice;
     onclose: () => void;
-    onsnackbar?: (message: string) => void;
   }
 
-  let { open = $bindable(false), device, onclose, onsnackbar }: Props = $props();
+  let { open = $bindable(false), device, onclose }: Props = $props();
 
   const app = getAppState();
 
@@ -52,7 +54,7 @@
 
   function handleSave() {
     const { id, alias, outFolder: previousFolder } = device;
-    app.updateDeviceSettings(id, {
+    app.devices.updateSettings(id, {
       color,
       avatarIcon,
       outFolder: outFolder || undefined,
@@ -60,9 +62,9 @@
     // Rust owns receive folders — write through at the moment of action, and
     // put the display copy back if the write did not go through.
     setPeerOutFolder(id, outFolder).catch((error) => {
-      app.updateDeviceSettings(id, { outFolder: previousFolder });
-      app.addLog("error", `Could not save the folder for ${alias}: ${error}`);
-      onsnackbar?.(`Couldn't save the folder for ${alias}`);
+      app.devices.updateSettings(id, { outFolder: previousFolder });
+      app.logs.add("error", `Could not save the folder for ${alias}: ${error}`);
+      notify(`Couldn't save the folder for ${alias}`);
     });
     open = false;
     onclose();

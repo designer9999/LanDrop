@@ -2,7 +2,7 @@
   Peer chip — avatar with online/offline status dot
 -->
 <script lang="ts">
-  import type { DiscoveredDevice } from "$lib/state/app-state.svelte";
+  import type { DiscoveredDevice } from "$lib/state/model";
   import PeerAvatar from "./PeerAvatar.svelte";
   import { peerRouteDescription } from "$lib/utils/peer-utils";
 

@@ -55,11 +55,13 @@ export function buildTimeline(
   // messages; later separators get a numbered key so every key stays unique.
   const separatorsPerDay = new Map<string, number>();
   let lastDay = "";
-  let unreadPlaced = !options.unreadAfter;
-  const unreadTotal = options.unreadAfter
-    ? messages.filter((m) => m.direction === "received" && m.timestamp > options.unreadAfter!)
-        .length
-    : 0;
+  const { unreadAfter } = options;
+  const isUnread = (message: MessageEntry) =>
+    unreadAfter !== undefined &&
+    message.direction === "received" &&
+    message.timestamp > unreadAfter;
+  const unreadTotal = unreadAfter ? messages.filter(isUnread).length : 0;
+  let unreadPlaced = unreadTotal === 0;
 
   messages.forEach((message, index) => {
     const at = new Date(message.timestamp);
@@ -75,12 +77,7 @@ export function buildTimeline(
       });
       lastDay = key;
     }
-    if (
-      !unreadPlaced &&
-      unreadTotal > 0 &&
-      message.direction === "received" &&
-      message.timestamp > options.unreadAfter!
-    ) {
+    if (!unreadPlaced && isUnread(message)) {
       items.push({ kind: "unread", key: "unread", count: unreadTotal });
       unreadPlaced = true;
     }

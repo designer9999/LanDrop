@@ -1,7 +1,5 @@
 import { check, type DownloadEvent, type Update } from "@tauri-apps/plugin-updater";
 import { relaunch } from "@tauri-apps/plugin-process";
-import { getAppState } from "./app-state.svelte";
-import { savePersistedAppState } from "$lib/persistence/app-store";
 
 type UpdateResource = Pick<Update, "version" | "body" | "download" | "install" | "close">;
 type AvailableCallback = (version: string) => void | Promise<void>;
@@ -15,19 +13,17 @@ type UpdatePhase =
   | "ready"
   | "error";
 
-interface UpdaterDependencies {
-  check: () => Promise<UpdateResource | null>;
-  relaunch: () => Promise<void>;
+/** What the rest of the app has to say before the updater may close it. */
+export interface UpdaterHost {
+  /** Why an update must wait right now (a transfer, an unsent draft); "" when it may go ahead. */
   blockedReason: () => string;
+  /** Flush everything that must survive the exit, such as unsaved state. */
   prepareToExit: () => Promise<void>;
 }
 
-function defaultBlockedReason(): string {
-  const app = getAppState();
-  if (app.transferActive || app.receivingTransferActive)
-    return "Wait for file and message transfers to finish before updating.";
-  if (app.hasAnyDraft) return "Send or clear your drafts and attached files before updating.";
-  return "";
+interface UpdaterDependencies extends UpdaterHost {
+  check: () => Promise<UpdateResource | null>;
+  relaunch: () => Promise<void>;
 }
 
 export class UpdaterState {
@@ -45,18 +41,28 @@ export class UpdaterState {
   private installInFlight: Promise<boolean> | null = null;
   private restartInFlight: Promise<boolean> | null = null;
   private disposed = false;
-  private deps: UpdaterDependencies;
-  prepareToExit: () => Promise<void>;
+  private deps: Pick<UpdaterDependencies, "check" | "relaunch">;
+  /** Reactive, so a button bound to blockedReason follows a host connected later. */
+  private host = $state.raw<UpdaterHost>({
+    // Until the app shell connects itself, nothing blocks and nothing needs saving.
+    blockedReason: () => "",
+    prepareToExit: async () => {},
+  });
 
   constructor(dependencies: Partial<UpdaterDependencies> = {}) {
     this.deps = {
-      check: () => check({ timeout: 30_000 }),
-      relaunch,
-      blockedReason: defaultBlockedReason,
-      prepareToExit: () => savePersistedAppState(getAppState().exportPersistedState()),
-      ...dependencies,
+      check: dependencies.check ?? (() => check({ timeout: 30_000 })),
+      relaunch: dependencies.relaunch ?? relaunch,
     };
-    this.prepareToExit = this.deps.prepareToExit;
+    this.connect({
+      blockedReason: dependencies.blockedReason ?? this.host.blockedReason,
+      prepareToExit: dependencies.prepareToExit ?? this.host.prepareToExit,
+    });
+  }
+
+  /** Let the app say when an update must wait, and save its state before the exit. */
+  connect(host: UpdaterHost) {
+    this.host = host;
   }
 
   get busy(): boolean {
@@ -64,7 +70,7 @@ export class UpdaterState {
   }
 
   get blockedReason(): string {
-    return this.deps.blockedReason();
+    return this.host.blockedReason();
   }
 
   get progressPercent(): number | null {
@@ -172,7 +178,7 @@ export class UpdaterState {
         return false;
       }
       this.phase = "installing";
-      await this.prepareToExit();
+      await this.host.prepareToExit();
       if (this.disposed) return false;
       if (this.blockedReason) {
         this.phase = "downloaded";
@@ -221,7 +227,7 @@ export class UpdaterState {
   private async performRestart(): Promise<boolean> {
     this.error = "";
     try {
-      await this.prepareToExit();
+      await this.host.prepareToExit();
       if (this.disposed) return false;
       if (this.blockedReason) {
         this.error = this.blockedReason;

@@ -43,10 +43,10 @@
 
     <div class="searching-hint" role="status">
       <Icon name="radar" size={18} />
-      <span>{app.discoveryError || "Searching for devices running LanDrop..."}</span>
+      <span>{app.devices.discoveryError || "Searching for devices running LanDrop..."}</span>
     </div>
-    {#if app.tailscaleStatus}
-      <p class="welcome-desc">Tailscale: {app.tailscaleStatus.message}</p>
+    {#if app.devices.tailscaleStatus}
+      <p class="welcome-desc">Tailscale: {app.devices.tailscaleStatus.message}</p>
     {/if}
   </div>
 </div>

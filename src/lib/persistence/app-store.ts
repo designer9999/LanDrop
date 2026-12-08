@@ -1,5 +1,6 @@
 import { load } from "@tauri-apps/plugin-store";
-import type { PersistedAppState } from "$lib/state/app-state.svelte";
+import type { PersistedAppState } from "$lib/state/model";
+import { errorText } from "$lib/utils/errors";
 
 const STATE_KEY = "app-state";
 
@@ -16,10 +17,6 @@ async function getStore() {
     storePromise = load("app-state.json", { defaults: {}, autoSave: 250 });
   }
   return storePromise;
-}
-
-function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 /**

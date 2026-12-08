@@ -11,7 +11,6 @@ import {
   messagePreview,
   setMessageStatus,
   setMyReaction,
-  unreadCount,
 } from "./message-reducers";
 
 const T0 = "2026-10-24T10:00:00.000Z";
@@ -270,12 +269,6 @@ describe("own message actions", () => {
 });
 
 describe("summaries", () => {
-  it("counts unread received messages after the last read time", () => {
-    const messages = [received("a"), { ...received("b"), timestamp: T1 }, sent("c")];
-    expect(unreadCount(messages, "alice", undefined)).toBe(2);
-    expect(unreadCount(messages, "alice", T0)).toBe(1);
-  });
-
   it("describes attachments in previews", () => {
     expect(
       messagePreview({

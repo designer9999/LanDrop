@@ -1,0 +1,139 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const mocks = vi.hoisted(() => ({ invoke: vi.fn(), readFile: vi.fn(), writeFile: vi.fn() }));
+vi.mock("@tauri-apps/api/core", () => ({ invoke: mocks.invoke }));
+vi.mock("@tauri-apps/plugin-fs", () => ({ readFile: mocks.readFile, writeFile: mocks.writeFile }));
+
+beforeEach(() => {
+  vi.resetAllMocks();
+  vi.stubGlobal("navigator", { userAgent: "Android" });
+});
+afterEach(() => vi.unstubAllGlobals());
+
+describe("Android attachment export", () => {
+  it("passes only the path to native scoped-storage export without reading file bytes", async () => {
+    mocks.invoke.mockResolvedValue({ savedPath: "content://media/external/downloads/42" });
+    const { downloadFile } = await import("./android");
+    expect(await downloadFile("/data/user/0/app/files/received/report.pdf")).toBe(
+      "content://media/external/downloads/42",
+    );
+    expect(mocks.invoke).toHaveBeenCalledExactlyOnceWith("plugin:file-helper|saveToDownloads", {
+      path: "/data/user/0/app/files/received/report.pdf",
+    });
+    expect(mocks.readFile).not.toHaveBeenCalled();
+    expect(mocks.writeFile).not.toHaveBeenCalled();
+  });
+
+  it("surfaces native cancellation and storage errors", async () => {
+    mocks.invoke.mockRejectedValue(new Error("Save cancelled"));
+    const { downloadFile } = await import("./android");
+    await expect(downloadFile("/attachment.pdf")).rejects.toThrow("Save cancelled");
+    expect(mocks.readFile).not.toHaveBeenCalled();
+  });
+
+  it("does not report success when Android returns no destination", async () => {
+    mocks.invoke.mockResolvedValue({});
+    const { downloadFile } = await import("./android");
+    await expect(downloadFile("/attachment.pdf")).rejects.toThrow("saved destination");
+  });
+});
+
+describe("naming a content URI", () => {
+  it("uses the name Android's resolver gives", async () => {
+    mocks.invoke.mockResolvedValue({ name: "Holiday.JPG", mimeType: "image/jpeg" });
+    const { contentFileName, contentFileInfo } = await import("./android");
+    expect(await contentFileName("content://media/external/images/media/7")).toBe("Holiday.JPG");
+    expect(await contentFileInfo("content://media/external/images/media/7")).toEqual({
+      name: "Holiday.JPG",
+      size_bytes: 0,
+      type: ".jpg",
+    });
+    expect(mocks.invoke).toHaveBeenCalledWith("plugin:file-helper|getFileName", {
+      uri: "content://media/external/images/media/7",
+    });
+  });
+
+  it.each([
+    ["the resolver fails", () => mocks.invoke.mockRejectedValue(new Error("no provider"))],
+    ["the resolver has no name", () => mocks.invoke.mockResolvedValue({ name: "", mimeType: "" })],
+  ])("falls back to what the URI itself says when %s", async (_case, arrange) => {
+    arrange();
+    const { contentFileName } = await import("./android");
+    expect(await contentFileName("content://downloads/documents/report%20final.pdf")).toBe(
+      "report final.pdf",
+    );
+  });
+
+  it("makes up a name from the kind of media the URI mentions", async () => {
+    const { fallbackContentName } = await import("./android");
+    expect(fallbackContentName("content://media/external/images/media/7", 42)).toBe("IMG_42.jpg");
+    expect(fallbackContentName("content://media/external/video/media/9", 42)).toBe("VID_42.mp4");
+    expect(fallbackContentName("content://com.android.providers/document/123", 42)).toBe("file_42");
+  });
+
+  it("reads a URI that is not valid percent-encoding as it is", async () => {
+    const { fallbackContentName } = await import("./android");
+    expect(fallbackContentName("content://files/100%/notes.txt")).toBe("notes.txt");
+  });
+
+  it("gives a name without an extension the bare-dot type", async () => {
+    mocks.invoke.mockResolvedValue({ name: "README", mimeType: "text/plain" });
+    const { contentFileInfo } = await import("./android");
+    expect((await contentFileInfo("content://x/1")).type).toBe(".");
+  });
+});
+
+describe("preparing an outgoing batch", () => {
+  it("passes real file paths through without touching them", async () => {
+    const { prepareSendPaths } = await import("./android");
+    expect(await prepareSendPaths(["/sdcard/a.txt"])).toEqual([
+      { originalPath: "/sdcard/a.txt", sendPath: "/sdcard/a.txt", historyPath: "/sdcard/a.txt" },
+    ]);
+    expect(mocks.invoke).not.toHaveBeenCalled();
+    expect(mocks.readFile).not.toHaveBeenCalled();
+  });
+
+  it("copies a content URI once into a send file and a history file, under its real name", async () => {
+    const uri = "content://media/external/images/media/7";
+    const bytes = new Uint8Array([1, 2, 3]);
+    mocks.readFile.mockResolvedValue(bytes);
+    mocks.invoke.mockImplementation(async (command: string) => {
+      if (command === "plugin:file-helper|getFileName") return { name: "été.jpg", mimeType: "" };
+      if (command === "save_temp_for_send") return "/cache/send/été.jpg";
+      if (command === "save_history_file") return "/files/media_history/été.jpg";
+      return undefined;
+    });
+    const { prepareSendPaths } = await import("./android");
+
+    expect(await prepareSendPaths([uri])).toEqual([
+      {
+        originalPath: uri,
+        sendPath: "/cache/send/été.jpg",
+        historyPath: "/files/media_history/été.jpg",
+      },
+    ]);
+    expect(mocks.readFile).toHaveBeenCalledExactlyOnceWith(uri);
+    const headers = { headers: { "x-file-name": encodeURIComponent("été.jpg") } };
+    expect(mocks.invoke).toHaveBeenCalledWith("save_temp_for_send", bytes, headers);
+    expect(mocks.invoke).toHaveBeenCalledWith("save_history_file", bytes, headers);
+  });
+
+  it("leaves a URI it cannot read as it is, for the send to report", async () => {
+    const uri = "content://media/external/images/media/7";
+    mocks.readFile.mockRejectedValue(new Error("permission revoked"));
+    mocks.invoke.mockResolvedValue({ name: "a.jpg", mimeType: "" });
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const { prepareSendPaths } = await import("./android");
+    expect(await prepareSendPaths([uri])).toEqual([
+      { originalPath: uri, sendPath: uri, historyPath: uri },
+    ]);
+    vi.restoreAllMocks();
+  });
+
+  it("removes the send copies afterwards without failing when that does not work", async () => {
+    mocks.invoke.mockRejectedValue(new Error("busy"));
+    const { cleanupSendCache } = await import("./android");
+    await expect(cleanupSendCache()).resolves.toBeUndefined();
+    expect(mocks.invoke).toHaveBeenCalledExactlyOnceWith("cleanup_send_cache");
+  });
+});

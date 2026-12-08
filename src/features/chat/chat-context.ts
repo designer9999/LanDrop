@@ -1,10 +1,9 @@
 /** Shared handlers for the conversation tree, so bubbles don't need prop chains. */
 import { getContext, setContext } from "svelte";
-import type { ChatController } from "$lib/chat/chat-controller.svelte";
+import type { ChatController } from "$lib/chat/chat-controller";
 
 export interface ChatContext {
   controller: ChatController;
-  notify: (message: string) => void;
   /** Open the media viewer at an attachment of a message. */
   openMedia: (messageId: string, path: string) => void;
   openFilePreview: (path: string) => void;

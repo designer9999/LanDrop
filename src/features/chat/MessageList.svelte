@@ -6,13 +6,14 @@
 <script lang="ts">
   import { onDestroy, onMount, tick, untrack } from "svelte";
   import Icon from "$lib/ui/Icon.svelte";
-  import MessageBubble from "./MessageBubble.svelte";
+  import MessageBubble from "./message/MessageBubble.svelte";
+  import { getChatContext } from "./chat-context";
   import { getAppState } from "$lib/state/app-state.svelte";
   import type { MessageEntry } from "$lib/state/model";
   import { buildTimeline, trackArrivals, type ArrivalState } from "$lib/chat/timeline";
 
   interface Props {
-    messages: MessageEntry[];
+    messages: readonly MessageEntry[];
     peerAlias: string;
     /** Search or starred filter: flat list, no auto-scroll. */
     filtered?: boolean;
@@ -22,6 +23,7 @@
   let { messages, peerAlias, filtered = false, highlightId = null }: Props = $props();
 
   const app = getAppState();
+  const chat = getChatContext();
   let scroller: HTMLDivElement | undefined = $state();
   let atBottom = $state(true);
   /**
@@ -43,9 +45,10 @@
   let revealTimer: ReturnType<typeof setTimeout> | undefined;
 
   const timeline = $derived(
-    buildTimeline(messages, { unreadAfter: filtered ? undefined : app.unreadAfter }),
+    buildTimeline(messages, {
+      unreadAfter: filtered ? undefined : app.readMarkers.unreadAfter,
+    }),
   );
-  const byId = $derived(new Map(app.messages.map((m) => [m.id, m])));
 
   /** Everything in the list has been shown (a filtered list is only part of it). */
   function markSeen() {
@@ -146,8 +149,8 @@
           <MessageBubble
             message={item.message}
             position={item.position}
-            replyTarget={item.message.replyTo ? byId.get(item.message.replyTo) : undefined}
-            progress={app.progress.get(item.message.id)}
+            replyTarget={app.messages.get(item.message.replyTo)}
+            progress={chat.controller.transfers.progress.get(item.message.id)}
             highlighted={highlightId === item.message.id}
             {peerAlias}
           />

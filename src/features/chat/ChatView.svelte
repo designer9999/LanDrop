@@ -8,25 +8,26 @@
   import Dialog from "$lib/ui/Dialog.svelte";
   import ChatHeader from "./ChatHeader.svelte";
   import MessageList from "./MessageList.svelte";
-  import Composer from "./Composer.svelte";
-  import MediaViewer from "./MediaViewer.svelte";
+  import Composer from "./composer/Composer.svelte";
+  import MediaViewer from "./viewer/MediaViewer.svelte";
+  import FilePreviewDialog from "./viewer/FilePreviewDialog.svelte";
   import DropOverlay from "../transfer/DropOverlay.svelte";
-  import FilePreviewDialog from "../transfer/FilePreviewDialog.svelte";
   import { setChatContext } from "./chat-context";
   import { getAppState } from "$lib/state/app-state.svelte";
   import type { DiscoveredDevice, MessageAttachment } from "$lib/state/model";
-  import type { ChatController } from "$lib/chat/chat-controller.svelte";
+  import { notify } from "$lib/state/snackbar.svelte";
+  import type { ChatController } from "$lib/chat/chat-controller";
   import {
-    getContentFileName,
+    describePickedFile,
     getFileInfo,
-    isMobile,
-    onDragDrop,
     openFile,
     pickFiles,
     pickFolder,
     readFilePreview,
-    type FilePreview,
-  } from "$lib/api/bridge";
+  } from "$lib/platform/files";
+  import { IS_MOBILE } from "$lib/platform/platform";
+  import type { FilePreview } from "$lib/platform/types";
+  import { onDragDrop } from "$lib/platform/window";
   import { attachmentType } from "$lib/chat/attachments";
   import { fileNameFromPath } from "$lib/utils/file-utils";
 
@@ -34,14 +35,12 @@
     device: DiscoveredDevice;
     controller: ChatController;
     compact?: boolean;
-    onsnackbar: (message: string) => void;
     ondevicesettings: (id: string) => void;
   }
 
-  let { device, controller, compact = false, onsnackbar, ondevicesettings }: Props = $props();
+  let { device, controller, compact = false, ondevicesettings }: Props = $props();
 
   const app = getAppState();
-  const mobile = isMobile();
 
   let list: MessageList | undefined = $state();
   let composer: Composer | undefined = $state();
@@ -55,23 +54,22 @@
 
   const filtered = $derived(!!app.messageSearch.trim() || app.starredOnly);
   const messages = $derived.by(() => {
-    if (app.starredOnly) return app.getStarredMessages(device.id);
-    if (app.messageSearch.trim()) return app.searchMessages(app.messageSearch.trim(), device.id);
-    return app.getPeerMessages(device.id);
+    if (app.starredOnly) return app.messages.starred(device.id);
+    if (app.messageSearch.trim()) return app.messages.search(app.messageSearch.trim(), device.id);
+    return app.messages.forPeer(device.id);
   });
 
   setChatContext({
     get controller() {
       return controller;
     },
-    notify: (message) => onsnackbar(message),
     openMedia,
     openFilePreview,
     revealMessage,
     focusComposer: () => composer?.focus(),
   });
 
-  function mediaOf(attachments: MessageAttachment[] | undefined): MessageAttachment[] {
+  function mediaOf(attachments: readonly MessageAttachment[] | undefined): MessageAttachment[] {
     return (attachments ?? []).flatMap((a) =>
       a.type === "folder"
         ? (a.children ?? []).filter((c) => c.type === "image" || c.type === "video")
@@ -82,8 +80,8 @@
   }
 
   function openMedia(_messageId: string, path: string) {
-    const items = app
-      .getPeerMessages(device.id)
+    const items = app.messages
+      .forPeer(device.id)
       .flatMap((m) => (m.deleted ? [] : mediaOf(m.attachments)));
     const index = items.findIndex((item) => item.path === path);
     viewer =
@@ -103,7 +101,7 @@
     }
     const info = await getFileInfo(path).catch(() => null);
     if (info?.type === "folder") {
-      await openFile(path).catch((error) => onsnackbar(`Couldn't open the folder: ${error}`));
+      await openFile(path).catch((error) => notify(`Couldn't open the folder: ${error}`));
       return;
     }
     preview = { path, data: null, loading: true };
@@ -127,7 +125,7 @@
         clearTimeout(highlightTimer);
         highlightTimer = setTimeout(() => (highlightId = null), 1600);
       } else {
-        onsnackbar("The original message is no longer in this conversation");
+        notify("The original message is no longer in this conversation");
       }
     });
   }
@@ -138,30 +136,7 @@
     // This view belongs to one device; queue there even if the user switches away.
     const target = device.id;
     for (const path of paths) {
-      if (mobile && path.startsWith("content://")) {
-        // Android: Rust can't read content:// URIs — resolve the name via Kotlin.
-        let name = "";
-        try {
-          name = (await getContentFileName(path))?.name ?? "";
-        } catch {
-          /* plugin unavailable */
-        }
-        if (!name) {
-          const decoded = decodeURIComponent(path);
-          const last = decoded.split("/").pop() ?? "";
-          name = last.includes(".")
-            ? last
-            : decoded.includes("image")
-              ? `IMG_${Date.now()}.jpg`
-              : decoded.includes("video")
-                ? `VID_${Date.now()}.mp4`
-                : `file_${Date.now()}`;
-        }
-        const ext = name.includes(".") ? "." + name.split(".").pop()!.toLowerCase() : "";
-        app.addFileTo(target, path, { name, size_bytes: 0, type: ext, count: undefined });
-      } else {
-        app.addFileTo(target, path, await getFileInfo(path));
-      }
+      app.drafts.addFile(target, path, await describePickedFile(path));
     }
     composer?.focus();
   }
@@ -177,38 +152,38 @@
   }
 
   async function openReceiveFolder() {
-    const folder = (device.outFolder ?? app.receiveOptions.outFolder)?.trim();
+    const folder = (device.outFolder ?? app.settings.receiveOptions.outFolder)?.trim();
     if (!folder) {
-      onsnackbar("Choose a receive folder in Settings first");
+      notify("Choose a receive folder in Settings first");
       return;
     }
-    await openFile(folder).catch(() => onsnackbar("Couldn't open the receive folder"));
+    await openFile(folder).catch(() => notify("Couldn't open the receive folder"));
   }
 
   // App-owned copies of the removed messages' attachments are released by the
   // app state itself, once no remaining message shows them.
   function clearChat() {
-    app.clearMessages(device.id);
+    app.messages.clear(device.id);
     confirmClear = false;
-    onsnackbar(`Cleared chat with ${device.alias}`);
+    notify(`Cleared chat with ${device.alias}`);
   }
 
   function deleteConversation() {
     const alias = device.alias;
     app.forgetConversation(device.id);
     confirmDelete = false;
-    onsnackbar(`Deleted conversation with ${alias}`);
+    notify(`Deleted conversation with ${alias}`);
   }
 
   onMount(() => {
-    if (mobile) return;
+    if (IS_MOBILE) return;
     let unlisten: (() => void) | undefined;
     let disposed = false;
     onDragDrop(
       (paths) => {
         dragOver = false;
         if (!app.activeDeviceOnline) {
-          onsnackbar(`${device.alias} is offline`);
+          notify(`${device.alias} is offline`);
           return;
         }
         void addPaths(paths);
@@ -268,12 +243,7 @@
 </section>
 
 {#if viewer}
-  <MediaViewer
-    items={viewer.items}
-    bind:index={viewer.index}
-    onclose={() => (viewer = null)}
-    {onsnackbar}
-  />
+  <MediaViewer items={viewer.items} bind:index={viewer.index} onclose={() => (viewer = null)} />
 {/if}
 
 {#if preview}
@@ -282,7 +252,6 @@
     path={preview.path}
     loading={preview.loading}
     onclose={() => (preview = null)}
-    {onsnackbar}
   />
 {/if}
 

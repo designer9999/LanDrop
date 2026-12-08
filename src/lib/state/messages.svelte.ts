@@ -1,0 +1,192 @@
+/**
+ * The message history of every conversation, and the one path by which it
+ * changes. The list is replaced, never mutated: reducers return a new array
+ * when something changed and the same array otherwise.
+ */
+import {
+  applyChatEvent,
+  applyIncomingFiles,
+  applyIncomingText,
+  beginIncomingTransfer,
+  deleteOwnMessageForEveryone,
+  editOwnMessage,
+  failIncomingTransfer,
+  indexById,
+  pruneHistory,
+  removeMessage,
+  replaceAttachmentPath,
+  setMessageStatus,
+  setMyReaction,
+  toggleStarred,
+} from "$lib/chat/message-reducers";
+import type { ChatEvent, IncomingFiles, IncomingText } from "$lib/chat/message-reducers";
+import { sanitizeAttachments } from "$lib/persistence/sanitize";
+import { pathsNotShown, unreferencedAttachmentPaths } from "$lib/chat/attachment-paths";
+import { isoNow } from "./clock";
+import type { MessageEntry, MessageStatus } from "./model";
+
+/** History cap; starred messages are always kept. */
+const MAX_MESSAGES = 2000;
+
+export class MessagesState {
+  /** Every message of every conversation, oldest first. */
+  all = $state.raw<readonly MessageEntry[]>([]);
+  readonly #byId = $derived(indexById(this.all));
+
+  /**
+   * Called with attachment paths that no message shows any more, so app-owned
+   * history copies can be deleted. The backend only ever deletes files inside
+   * its own media-history folder.
+   */
+  onFilesUnreferenced: ((paths: string[]) => void) | null = null;
+
+  // ── Reading ──
+
+  get(id: string | null | undefined): MessageEntry | undefined {
+    return id ? this.#byId.get(id) : undefined;
+  }
+
+  forPeer(peerId: string): MessageEntry[] {
+    return this.all.filter((m) => m.peerId === peerId);
+  }
+
+  /** Messages whose text or attachment names contain `query`. */
+  search(query: string, peerId?: string): MessageEntry[] {
+    const q = query.toLowerCase();
+    return this.all.filter((m) => {
+      if (peerId && m.peerId !== peerId) return false;
+      if (m.text.toLowerCase().includes(q)) return true;
+      return (m.attachments ?? []).some((a) => a.name.toLowerCase().includes(q));
+    });
+  }
+
+  starred(peerId?: string): MessageEntry[] {
+    return this.all.filter((m) => m.starred && (!peerId || m.peerId === peerId));
+  }
+
+  /** Timestamp of the newest message in a conversation. */
+  latestTimestamp(peerId: string): string | undefined {
+    return this.all.findLast((m) => m.peerId === peerId)?.timestamp;
+  }
+
+  /** Last own message that can still be edited (for the ↑ shortcut). */
+  lastEditable(peerId: string): MessageEntry | null {
+    for (let index = this.all.length - 1; index >= 0; index -= 1) {
+      const message = this.all[index];
+      if (message.peerId !== peerId || message.direction !== "sent") continue;
+      if (message.deleted || !message.text) return null;
+      return message;
+    }
+    return null;
+  }
+
+  // ── Changing ──
+
+  /**
+   * Replace the message list. Every change goes through here, so attachment
+   * files that just lost their last reference — a message deleted, turned into
+   * a tombstone, pruned, cleared or forgotten — are reported in one place.
+   */
+  #commit(next: readonly MessageEntry[]) {
+    const previous = this.all;
+    if (next === previous) return;
+    this.all = next;
+    if (!this.onFilesUnreferenced) return;
+    const orphaned = unreferencedAttachmentPaths(previous, next);
+    if (orphaned.length > 0) this.onFilesUnreferenced(orphaned);
+  }
+
+  /** Commit a change that may have added a message, then enforce the history cap. */
+  #apply(next: readonly MessageEntry[]) {
+    if (next === this.all) return;
+    this.#commit(next);
+    this.#commit(pruneHistory(this.all, MAX_MESSAGES));
+  }
+
+  add(entry: Omit<MessageEntry, "id" | "timestamp"> & { id?: string }): MessageEntry {
+    const attachments = sanitizeAttachments(entry.attachments);
+    const message: MessageEntry = {
+      ...entry,
+      attachments,
+      id: entry.id ?? crypto.randomUUID(),
+      timestamp: isoNow(),
+    };
+    if (!attachments) delete message.attachments;
+    this.#apply([...this.all, message]);
+    return message;
+  }
+
+  receiveText(incoming: IncomingText) {
+    this.#apply(applyIncomingText(this.all, incoming, isoNow()));
+  }
+
+  receiveFiles(incoming: IncomingFiles) {
+    this.#apply(applyIncomingFiles(this.all, incoming, isoNow()));
+  }
+
+  beginReceiving(peerId: string, id: string) {
+    this.#apply(beginIncomingTransfer(this.all, peerId, id, isoNow()));
+  }
+
+  failReceiving(peerId: string, id: string) {
+    this.#apply(failIncomingTransfer(this.all, peerId, id));
+  }
+
+  receiveChatEvent(peerId: string, event: ChatEvent) {
+    this.#apply(applyChatEvent(this.all, peerId, event, isoNow()));
+  }
+
+  setStatus(id: string, status: MessageStatus | null, error?: string) {
+    this.#apply(setMessageStatus(this.all, id, status, error));
+  }
+
+  editOwn(id: string, text: string) {
+    this.#apply(editOwnMessage(this.all, id, text, isoNow()));
+  }
+
+  deleteOwnForEveryone(id: string) {
+    this.#apply(deleteOwnMessageForEveryone(this.all, id));
+  }
+
+  /** Remove a message from this device only. */
+  remove(id: string) {
+    this.#apply(removeMessage(this.all, id));
+  }
+
+  react(id: string, emoji: string | null) {
+    this.#apply(setMyReaction(this.all, id, emoji));
+  }
+
+  toggleStar(id: string) {
+    this.#commit(toggleStarred(this.all, id));
+  }
+
+  updateAttachmentPath(id: string, oldPath: string, newPath: string) {
+    this.#commit(replaceAttachmentPath(this.all, id, oldPath, newPath));
+  }
+
+  /** Remove a conversation's messages, keeping the starred ones. */
+  clear(peerId: string) {
+    this.#commit(this.all.filter((m) => m.peerId !== peerId || m.starred));
+  }
+
+  /** Remove every message of a conversation, starred ones included. */
+  forget(peerId: string) {
+    this.#commit(this.all.filter((m) => m.peerId !== peerId));
+  }
+
+  /**
+   * Release app-owned copies that no message ended up showing: the send they
+   * were made for failed, or its message is gone.
+   */
+  releaseUnshown(paths: readonly string[]) {
+    if (paths.length === 0 || !this.onFilesUnreferenced) return;
+    const unused = pathsNotShown(paths, this.all);
+    if (unused.length > 0) this.onFilesUnreferenced(unused);
+  }
+
+  /** Replace the history with a saved one. Nothing is released: these files are all still shown. */
+  restore(messages: MessageEntry[]) {
+    this.all = messages;
+  }
+}

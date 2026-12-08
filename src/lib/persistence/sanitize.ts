@@ -1,10 +1,10 @@
 /**
  * Pure sanitizers/normalizers for persisted state — no runes, unit-testable.
  * Everything here validates untrusted JSON (Tauri Store snapshots, legacy
- * localStorage) into the typed model.
+ * localStorage, attachments named by a peer) into the typed model.
  */
 import { fileNameFromPath, isImage, isVideo } from "$lib/utils/file-utils";
-import { PEER_COLORS } from "$lib/state/model";
+import { PEER_COLORS, placeholderDevice } from "$lib/state/model";
 import type {
   DiscoveredDevice,
   MessageAttachment,
@@ -13,32 +13,6 @@ import type {
 } from "$lib/state/model";
 
 const MAX_FOLDER_CHILDREN_IN_HISTORY = 100;
-
-export function loadJson<T>(key: string, fallback: T): T {
-  try {
-    const raw = localStorage.getItem(key);
-    return raw ? { ...fallback, ...JSON.parse(raw) } : fallback;
-  } catch {
-    return fallback;
-  }
-}
-
-export function loadArray<T>(key: string): T[] {
-  try {
-    const raw = localStorage.getItem(key);
-    return raw ? JSON.parse(raw) : [];
-  } catch {
-    return [];
-  }
-}
-
-export function loadString(key: string): string | null {
-  try {
-    return localStorage.getItem(key);
-  } catch {
-    return null;
-  }
-}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
@@ -201,20 +175,9 @@ export function sanitizeMessages(raw: unknown): MessageEntry[] {
     .filter((message): message is MessageEntry => message !== null);
 }
 
-function placeholderDevice(peerId: string, color: number): DiscoveredDevice {
-  return {
-    id: peerId,
-    alias: `Device-${peerId.slice(0, 8)}`,
-    deviceType: "desktop",
-    ip: "",
-    online: false,
-    color,
-  };
-}
-
 export function normalizeHydratedDevices(
   rawDevices: unknown,
-  messages: MessageEntry[],
+  messages: readonly MessageEntry[],
 ): DiscoveredDevice[] {
   const devices: DiscoveredDevice[] = Array.isArray(rawDevices)
     ? rawDevices
@@ -242,7 +205,7 @@ export function normalizeHydratedDevices(
   return devices;
 }
 
-export function devicesForPersistence(devices: DiscoveredDevice[]): DiscoveredDevice[] {
+export function devicesForPersistence(devices: readonly DiscoveredDevice[]): DiscoveredDevice[] {
   return devices.map((device) => ({
     ...device,
     online: false,
