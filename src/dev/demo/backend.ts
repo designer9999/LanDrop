@@ -71,6 +71,11 @@ export function installDemoBackend(options: DemoBackendOptions): DemoBackend {
   const { world } = options;
   const store = new Map<string, unknown>();
   if (!options.empty) store.set("app-state", world.saved);
+  // The history database, kept in memory: id -> message, in insertion order.
+  const history = new Map<string, { id: string; timestamp: string }>();
+  if (!options.empty) for (const message of world.messages) history.set(message.id, message);
+  const historyInOrder = () =>
+    [...history.values()].sort((a, b) => a.timestamp.localeCompare(b.timestamp));
 
   let announce!: () => void;
   const started = new Promise<void>((resolve) => (announce = resolve));
@@ -155,6 +160,31 @@ export function installDemoBackend(options: DemoBackendOptions): DemoBackend {
         return [store.get(args.key as string) ?? null, store.has(args.key as string)];
       case "plugin:store|set":
         store.set(args.key as string, args.value);
+        return null;
+
+      // ── The history database ──
+      case "history_load":
+        return { messages: historyInOrder(), imported: true, quarantined: null };
+      case "history_apply": {
+        const { upserts, deletes } = args as {
+          upserts: { id: string; timestamp: string }[];
+          deletes: string[];
+        };
+        for (const id of deletes) history.delete(id);
+        for (const message of upserts) history.set(message.id, message);
+        return null;
+      }
+      case "history_import_legacy":
+        return { inserted: 0, alreadyImported: true };
+      case "history_load_conversation":
+        return historyInOrder().filter(
+          (message) => (message as { peerId?: string }).peerId === args.peerId,
+        );
+      case "history_stats":
+        return { count: history.size, bytes: 0 };
+      case "backup_app_state_file":
+        return false;
+      case "quarantine_app_state_file":
         return null;
 
       // ── Status and identity ──

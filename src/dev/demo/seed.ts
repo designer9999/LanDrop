@@ -73,6 +73,8 @@ function file(name: string, size: string, folder = DOWNLOADS): MessageAttachment
 export interface DemoWorld {
   /** What the store plugin hands back at startup. */
   saved: PersistedAppState;
+  /** What the history database holds at startup, oldest first. */
+  messages: MessageEntry[];
   /** Devices that discovery announces, the first of which becomes the open conversation. */
   online: DiscoveredPeer[];
   /** The message that is still being sent, and how far it has got. */
@@ -275,7 +277,6 @@ export function buildDemoWorld(now: Date = new Date()): DemoWorld {
     version: PERSISTED_STATE_VERSION,
     devices: devices.map((device) => ({ ...device, ip: "", online: false })),
     activeDeviceId: null,
-    messages,
     lastReadAt: {
       // Everything is read except the two newest from the Pixel and Anna's three.
       [PEERS.pixel]: at(5 * MINUTE),
@@ -336,6 +337,7 @@ export function buildDemoWorld(now: Date = new Date()): DemoWorld {
 
   return {
     saved,
+    messages,
     online: [
       peer("pixel", "192.168.1.42", { network: "lan", lan_ip: "192.168.1.42" }),
       peer("studio", "192.168.1.10", {
