@@ -11,6 +11,8 @@ use crate::identity::DeviceIdentity;
 #[cfg(target_os = "android")]
 use crate::logging;
 use crate::service::LanService;
+use crate::store::History;
+use crate::store::history::HISTORY_FILE;
 
 /// Before anything else runs.
 pub(crate) fn prepare_environment() {
@@ -36,9 +38,9 @@ pub(crate) fn prepare_environment() {
     }
 }
 
-/// Startup: the plugins that need the app, the LAN service, cache
-/// maintenance, the launch arguments, the Android notification channel and
-/// the tray.
+/// Startup: the plugins that need the app, the LAN service, the message
+/// history, cache maintenance, the launch arguments, the Android notification
+/// channel and the tray.
 #[expect(
     clippy::expect_used,
     reason = "startup cannot continue without an app data dir"
@@ -64,6 +66,13 @@ pub(crate) fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Erro
     let handle = app.handle().clone();
     let data_dir = app.path().app_data_dir().expect("app data dir");
     let identity = DeviceIdentity::load_or_create(&data_dir);
+
+    // The message history opens on the blocking pool; a command that comes
+    // first waits for it.
+    let history = History::new(data_dir.join(HISTORY_FILE));
+    app.manage(history.clone());
+    tauri::async_runtime::spawn_blocking(move || history.open_now());
+
     app.manage(LanService::new(handle, identity, data_dir));
 
     // Cache maintenance. Files staged for a send cannot outlive the

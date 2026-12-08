@@ -21,7 +21,14 @@ tauri-plugin-dialog = "2.9"
 tauri-plugin-clipboard-manager = "2.5"
 tauri-plugin-fs = "2.8"
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+# `raw_value`: stored message bodies are handed to the frontend as the JSON
+# they already are, without a parse and re-serialisation (Tauri enables the
+# same feature, so it adds nothing to the build).
+serde_json = { version = "1", features = ["raw_value"] }
+# Message history (`store/history.rs`). `bundled` compiles SQLite from source
+# with the `cc` crate on every target, Android included; nothing else is
+# enabled (the default features add a statement cache and a wasm backend).
+rusqlite = { version = "0.41", default-features = false, features = ["bundled"] }
 tokio = { version = "1", features = ["net", "io-util", "time", "sync", "rt", "macros", "fs", "process"] }
 tokio-util = { version = "0.7", default-features = false }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "webp", "bmp", "ico"] }

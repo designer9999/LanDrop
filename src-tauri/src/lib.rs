@@ -23,6 +23,7 @@ mod receive;
 mod service;
 mod session;
 mod settings;
+mod store;
 #[cfg(test)]
 mod test_support;
 mod wire;
@@ -117,6 +118,13 @@ pub fn run() {
             commands::read_content_uri,
             commands::show_native_notification,
             commands::take_notification_activations,
+            commands::history_load,
+            commands::history_apply,
+            commands::history_import_legacy,
+            commands::history_stats,
+            commands::history_load_conversation,
+            commands::backup_app_state_file,
+            commands::quarantine_app_state_file,
         ])
         .run(tauri::generate_context!())
         .expect("error while running LanDrop");
