@@ -15,42 +15,45 @@
   }
 
   let { reactions, peerAlias, onreact }: Props = $props();
+  const sides = ["theirs", "mine"] as const;
+  // Remount only the drawing. Keyboard focus stays on the same button.
+  let replay = $state({ theirs: 0, mine: 0 });
 </script>
 
 {#if reactions.theirs || reactions.mine}
   <div class="reactions" role="group" aria-label="Reactions">
-    {#if reactions.theirs}
-      {@const emoji = reactions.theirs}
-      <button
-        type="button"
-        class="reaction state-layer touch-target enter-rise"
-        aria-label="{peerAlias} reacted {emoji}. React the same"
-        onclick={() => onreact(emoji)}
-        {@attach tooltip(`${peerAlias} reacted`)}
-      >
-        {#key emoji}<Emoji {emoji} play />{/key}
-      </button>
-    {/if}
-    {#if reactions.mine}
-      {@const emoji = reactions.mine}
-      <button
-        type="button"
-        class="reaction reaction-mine state-layer touch-target enter-rise"
-        aria-pressed="true"
-        aria-label="Your reaction {emoji}. Remove it"
-        onclick={() => onreact(emoji)}
-        {@attach tooltip("Your reaction · press to remove")}
-      >
-        {#key emoji}<Emoji {emoji} play />{/key}
-      </button>
-    {/if}
+    {#each sides as side (side)}
+      {@const emoji = reactions[side]}
+      {@const mine = side === "mine"}
+      {#if emoji}
+        <button
+          type="button"
+          class="reaction state-layer touch-target enter-rise"
+          class:reaction-mine={mine}
+          aria-pressed={mine || undefined}
+          aria-label={mine
+            ? `Your reaction ${emoji}. Remove it`
+            : `${peerAlias} reacted ${emoji}. React the same`}
+          onpointerenter={(event) => {
+            if (event.pointerType === "mouse") replay[side]++;
+          }}
+          onfocus={(event) => {
+            if (event.currentTarget.matches(":focus-visible")) replay[side]++;
+          }}
+          onclick={() => onreact(emoji)}
+          {@attach tooltip(mine ? "Your reaction · press to remove" : `${peerAlias} reacted`)}
+        >
+          {#key emoji + replay[side]}<Emoji {emoji} play />{/key}
+        </button>
+      {/if}
+    {/each}
   </div>
 {/if}
 
 <style>
   .reactions {
     display: flex;
-    gap: var(--md-sys-measurement-space50);
+    gap: var(--md-sys-measurement-space100);
     padding-inline: var(--md-sys-measurement-space50);
   }
   .reaction {
@@ -59,14 +62,15 @@
     align-items: center;
     justify-content: center;
     box-sizing: border-box;
-    min-inline-size: var(--md-comp-button-small-container-height);
+    inline-size: var(--md-comp-button-small-container-height);
     block-size: var(--md-comp-button-xsmall-container-height);
-    padding: 0 var(--md-sys-measurement-space100);
+    padding: 0;
     border: var(--md-comp-divider-thickness) solid var(--md-sys-color-outline-variant);
     border-radius: var(--md-sys-shape-corner-full);
     background-color: var(--md-sys-color-surface);
     color: var(--md-sys-color-on-surface);
-    font: var(--md-sys-typescale-title-medium);
+    font-size: var(--md-comp-icon-button-xsmall-icon-size);
+    line-height: 1;
     cursor: pointer;
     user-select: none;
     -webkit-tap-highlight-color: transparent;

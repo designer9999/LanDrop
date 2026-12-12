@@ -47,7 +47,11 @@ function hide(): void {
   clearTimeout(showTimer);
   clearTimeout(hideTimer);
   owner = null;
-  tooltipState.current = null;
+  // Removing a focused reaction can dispatch blur during Svelte's render.
+  // Wait until it finishes and leave any newer tooltip alone.
+  queueMicrotask(() => {
+    if (!owner) tooltipState.current = null;
+  });
 }
 
 /**

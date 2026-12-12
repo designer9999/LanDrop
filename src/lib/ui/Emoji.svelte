@@ -12,7 +12,76 @@
 </script>
 
 <span class="emoji" class:play data-effect={motion} aria-hidden="true">
-  {#if glyph === "💧"}
+  {#if glyph === "🙏" || glyph === "👍" || glyph === "👎"}
+    <svg viewBox="0 0 64 64" fill="url(#{id})">
+      <defs>
+        <linearGradient {id} x1=".35" y1="0" x2=".55" y2="1">
+          <stop stop-color={ink.light} />
+          <stop offset=".45" stop-color={ink.sun} />
+          <stop offset="1" stop-color={ink.shade} />
+        </linearGradient>
+      </defs>
+      {#if glyph === "🙏"}
+        {#each [false, true] as right (right)}
+          <g transform={right ? "translate(64 0) scale(-1 1)" : undefined}>
+            <g class="palm">
+              <path d="M9 45L16 31L22 9C24 1 31 1 31 9V36Q31 43 24 49L18 55Z" />
+              <path
+                d="M30 21Q27 18 25 24L22 34L18 39"
+                fill="none"
+                stroke={ink.shade}
+                stroke-width="3"
+                stroke-linecap="round"
+              />
+              <path
+                fill={ink.water}
+                d="M2 55L8 41Q9 39 11 40L24 51Q26 52 24 55L18 62H5Q1 62 2 55"
+              />
+              <path
+                fill={ink.ink}
+                opacity=".24"
+                d="M2 55L8 41L11 43L7 55Q6 59 20 59L18 62H5Q1 62 2 55"
+              />
+            </g>
+          </g>
+        {/each}
+      {:else}
+        <g transform={glyph === "👎" ? "rotate(180 32 32)" : undefined}>
+          <path
+            d="M13 28Q26 23 30 7C32-1 41 2 41 12Q41 17 38 23H53C62 23 64 31 59 35Q63 42 56 46Q59 52 52 55Q53 61 45 61H31Q25 61 13 55Z"
+          />
+          <path
+            d="M59 35H47M56 46H45M52 55H43"
+            fill="none"
+            stroke={ink.shade}
+            stroke-width="3"
+            stroke-linecap="round"
+          />
+          <rect x="3" y="26" width="13" height="32" rx="4" fill={ink.water} />
+          <circle cx="9.5" cy="51" r="2.4" fill={ink.white} />
+        </g>
+      {/if}
+    </svg>
+  {:else if glyph === "🔥"}
+    <svg viewBox="0 0 64 64">
+      <defs>
+        <linearGradient {id} x2="0" y2="1">
+          <stop stop-color={ink.heart} />
+          <stop offset=".65" stop-color={ink.shade} />
+          <stop offset="1" stop-color={ink.sun} />
+        </linearGradient>
+      </defs>
+      <path
+        fill="url(#{id})"
+        d="M8 39Q8 28 17 19Q16 27 21 30C32 21 31 10 27 1Q45 8 45 29Q50 27 50 21Q56 29 56 39A24 23 0 0 1 8 39"
+      />
+      <path
+        class="expression"
+        fill={ink.light}
+        d="M19 49C19 39 33 36 34 23Q36 35 42 40C53 54 35 67 24 58Q19 55 19 49"
+      />
+    </svg>
+  {:else if glyph === "💧"}
     <svg viewBox="0 0 64 64" fill="none">
       <defs>
         <linearGradient {id} x1=".2" y1="0" x2=".8" y2="1">
@@ -133,7 +202,7 @@
       {/if}
     </svg>
   {:else}
-    {emoji}
+    <span class="native">{emoji}</span>
   {/if}
   {#if play && glyph}
     <svg class="sparks" viewBox="0 0 80 80" fill="currentColor">
@@ -147,15 +216,24 @@
 
 <style>
   .emoji {
-    display: inline-grid;
+    display: inline-flex;
+    flex: none;
     position: relative;
     inline-size: 1em;
     block-size: 1em;
     line-height: 1;
-    place-items: center;
+    align-items: center;
+    justify-content: center;
     pointer-events: none;
     vertical-align: middle;
     --effect: ld-emoji-bounce;
+  }
+  /* A colour font can have an advance wider than 1em. Centre that full
+     advance within the slot instead of letting it widen a grid track. */
+  .native {
+    flex: none;
+    font-family: "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", emoji, sans-serif;
+    white-space: nowrap;
   }
   .emoji > svg {
     width: 100%;
@@ -185,6 +263,11 @@
   }
 
   @media (prefers-reduced-motion: no-preference) {
+    .play .palm,
+    :global(button:is(:hover, :focus-visible)) .emoji:not(.play) .palm {
+      transform-origin: 50% 80%;
+      animation: fold var(--md-sys-motion-duration-extra-long3) var(--md-sys-motion-easing-standard);
+    }
     .play[data-effect],
     :global(button:is(:hover, :focus-visible)) .emoji:not(.play)[data-effect] {
       animation: var(--effect) var(--md-sys-motion-duration-extra-long3)
@@ -198,6 +281,17 @@
     .play .sparks {
       animation: sparkle var(--md-sys-motion-duration-extra-long3)
         var(--md-sys-motion-easing-standard);
+    }
+  }
+
+  @keyframes fold {
+    18%,
+    54% {
+      transform: rotate(-12deg);
+    }
+    34%,
+    70% {
+      transform: rotate(0deg);
     }
   }
 
