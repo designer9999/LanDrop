@@ -113,16 +113,26 @@ impl Drop for PartFile {
 pub(super) async fn create_partial_file(
     directory: &Path,
 ) -> Result<(tokio::fs::File, PartFile), AppError> {
+    // Opening a file on Tokio's blocking pool can finish after the receive
+    // was cancelled. Return the owner with the handle so even an uncollected
+    // result closes and removes its file.
+    let directory = directory.to_path_buf();
+    let (file, part) = tokio::task::spawn_blocking(move || open_partial_file(&directory))
+        .await
+        .map_err(|e| AppError::storage(format!("Failed to create partial receive file: {e}")))??;
+    Ok((tokio::fs::File::from_std(file), part))
+}
+
+fn open_partial_file(directory: &Path) -> Result<(std::fs::File, PartFile), AppError> {
     for _ in 0..PART_FILE_CREATE_ATTEMPTS {
         let path = directory.join(format!(
             "{PART_FILE_PREFIX}{}{PART_FILE_SUFFIX}",
             uuid::Uuid::new_v4()
         ));
-        match tokio::fs::OpenOptions::new()
+        match std::fs::OpenOptions::new()
             .write(true)
             .create_new(true)
             .open(&path)
-            .await
         {
             Ok(file) => {
                 return Ok((
@@ -218,6 +228,27 @@ fn deduplicate_path(path: &Path) -> Result<PathBuf, AppError> {
 mod tests {
     use crate::test_support::test_directory;
     use std::path::Path;
+
+    #[tokio::test]
+    async fn cancelling_before_the_create_result_is_collected_removes_the_partial_file() {
+        use crate::test_support::{eventually, part_files_in};
+        use std::task::{Context, Waker};
+
+        let directory = test_directory("cancel-create");
+        std::fs::create_dir_all(&directory).unwrap();
+        {
+            let mut opening = Box::pin(super::create_partial_file(&directory));
+            // Start the worker, then leave its result uncollected even after
+            // the file is visible. The receive can be cancelled in this gap.
+            let first = opening
+                .as_mut()
+                .poll(&mut Context::from_waker(Waker::noop()));
+            assert!(eventually(|| part_files_in(&directory).len() == 1).await);
+            drop(first);
+        }
+        assert!(eventually(|| part_files_in(&directory).is_empty()).await);
+        std::fs::remove_dir(directory).unwrap();
+    }
 
     #[test]
     fn deduplicates_existing_destination_names() {

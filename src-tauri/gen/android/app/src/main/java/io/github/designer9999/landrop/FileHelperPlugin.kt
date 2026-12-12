@@ -101,7 +101,7 @@ class FileHelperPlugin(activity: Activity) : Plugin(activity) {
         try {
             invoke.resolve(updates.check())
         } catch (_: IOException) {
-            invoke.reject("Could not reach GitHub. Check your internet connection and try again.")
+            invoke.reject("GitHub is unreachable. Check your connection and try again.")
         }
     }
 
