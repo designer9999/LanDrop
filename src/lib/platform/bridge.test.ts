@@ -52,6 +52,10 @@ describe("toBridgeError", () => {
     expect(toBridgeError(thrown).cause).toBe(thrown);
     expect(toBridgeError("busy")).toMatchObject({ code: "unknown", message: "busy" });
     expect(toBridgeError(undefined)).toMatchObject({ code: "unknown", message: "Unknown error" });
+    expect(toBridgeError({ message: "Check your connection" })).toMatchObject({
+      code: "unknown",
+      message: "Check your connection",
+    });
     // Half of the shape is not the shape.
     expect(toBridgeError({ code: 5, message: "x" })).toMatchObject({ code: "unknown" });
   });

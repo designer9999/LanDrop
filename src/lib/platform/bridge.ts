@@ -5,6 +5,7 @@
  * apart by `code` and shows `message`, which reads as it always did.
  */
 import { invoke, type InvokeArgs, type InvokeOptions } from "@tauri-apps/api/core";
+import { errorText } from "$lib/utils/errors";
 
 /**
  * The codes the backend rejects with. They are stable: a code is never
@@ -57,7 +58,8 @@ export function toBridgeError(reason: unknown): BridgeError {
     return new BridgeError(reason.code as BridgeErrorCode, reason.message);
   }
   if (reason instanceof Error) return new BridgeError("unknown", reason.message, { cause: reason });
-  return new BridgeError("unknown", String(reason ?? "Unknown error"));
+  // Android plugins can reject with just { message }, without a Rust error code.
+  return new BridgeError("unknown", errorText(reason));
 }
 
 /** The backend's code for a failure; `unknown` for anything that did not come from it. */

@@ -147,6 +147,16 @@ test("refuses a signature file that is not a Tauri signature", () => {
   }
 });
 
+test("refuses signatures for a different version or without a signed version", () => {
+  for (const replacement of ["version:2.0.0", ""]) {
+    const readSignature = (name) => {
+      const decoded = Buffer.from(v210Signatures.get(name), "base64").toString("utf8");
+      return Buffer.from(decoded.replace("version:2.1.0", replacement)).toString("base64");
+    };
+    assert.throws(() => build({ readSignature }), /missing the signed version/);
+  }
+});
+
 test("refuses tags, repositories and notes it cannot publish", () => {
   for (const tag of ["2.1.0", "v2.1", "v2.1.0-beta.1"]) {
     assert.throws(() => build({ tag }), /vMAJOR\.MINOR\.PATCH/);

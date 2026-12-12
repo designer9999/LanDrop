@@ -86,6 +86,20 @@ describe("scheduled updates", () => {
     expect(check).toHaveBeenCalledTimes(3);
   });
 
+  it("recovers a failed launch check once on reconnect and keeps the daily deadline", async () => {
+    const { check, stop } = setup({ available: false });
+    check.mockRejectedValueOnce(new Error("offline")).mockRejectedValueOnce(new Error("offline"));
+    await vi.advanceTimersByTimeAsync(1000);
+    window.dispatchEvent(new Event("online"));
+    await settle();
+    window.dispatchEvent(new Event("online"));
+    await settle();
+    expect(check).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(DAY - 1000);
+    expect(check).toHaveBeenCalledTimes(3);
+    stop();
+  });
+
   it("downloads, saves, installs and reopens even if notifications are off", async () => {
     const { app, release, prepareToExit, relaunch, announce, stop } = setup();
     app.settings.setNotifications(false);

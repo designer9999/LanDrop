@@ -32,6 +32,7 @@ import io.github.designer9999.landrop.camera.CameraActivity
 import io.github.designer9999.landrop.updates.AndroidUpdates
 import org.json.JSONArray
 import java.io.File
+import java.io.IOException
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.BlockingQueue
 import java.util.concurrent.LinkedBlockingQueue
@@ -96,7 +97,13 @@ class FileHelperPlugin(activity: Activity) : Plugin(activity) {
     }
 
     @Command
-    fun checkUpdate(invoke: Invoke) = updateTask(invoke) { invoke.resolve(updates.check()) }
+    fun checkUpdate(invoke: Invoke) = updateTask(invoke) {
+        try {
+            invoke.resolve(updates.check())
+        } catch (_: IOException) {
+            invoke.reject("Could not reach GitHub. Check your internet connection and try again.")
+        }
+    }
 
     @Command
     fun downloadUpdate(invoke: Invoke) = updateTask(invoke) {

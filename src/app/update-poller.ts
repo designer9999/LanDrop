@@ -17,6 +17,7 @@ export function startUpdatePolling(
   if (IS_MOBILE && !IS_ANDROID) return () => {};
   let stopped = false;
   let nextCheck = 0;
+  let retriedOnReconnect = false;
   let idleAfter = 0;
   let daily: ReturnType<typeof setTimeout>;
   let retry: ReturnType<typeof setTimeout> | undefined;
@@ -76,6 +77,7 @@ export function startUpdatePolling(
     // On resume, skip missed days and rebase the timer. Focus and visibility
     // events can arrive together with a delayed timer.
     nextCheck = Date.now() + DAY;
+    retriedOnReconnect = false;
     clearTimeout(daily);
     clearTimeout(retry);
     daily = setTimeout(checkNow, DAY);
@@ -86,12 +88,21 @@ export function startUpdatePolling(
     if (Date.now() >= nextCheck) checkNow();
   }
 
+  // Cold starts can race the network coming online. Recover a failed check
+  // once, keeping the original deadline even on an unstable connection.
+  function onReconnect() {
+    if (stopped || retriedOnReconnect || updater.errorPhase !== "check") return;
+    retriedOnReconnect = true;
+    void updater.check().then(applyWhenSafe);
+  }
+
   const win = globalThis.window;
   const doc = globalThis.document;
   const inputs = ["pointerdown", "keydown", "wheel", "input"];
   for (const input of inputs)
     win?.addEventListener(input, activity, { capture: true, passive: true });
   win?.addEventListener("focus", onWake);
+  win?.addEventListener("online", onReconnect);
   doc?.addEventListener("visibilitychange", onWake);
   checkNow();
 
@@ -101,6 +112,7 @@ export function startUpdatePolling(
     clearTimeout(retry);
     for (const input of inputs) win?.removeEventListener(input, activity, true);
     win?.removeEventListener("focus", onWake);
+    win?.removeEventListener("online", onReconnect);
     doc?.removeEventListener("visibilitychange", onWake);
     void updater.dispose();
   };

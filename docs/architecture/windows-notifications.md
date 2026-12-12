@@ -120,15 +120,16 @@ Settings is independent and simultaneous requests share a single check.
 
 Automatic installation defaults to on. Turning it off keeps checks and manual
 installation available. A pending automatic update waits for dialogs and 15 seconds
-of quiet after input, then retries locally without another download. Network or
-verification failures wait for a manual retry, the next launch or the next daily check.
+of quiet after input, then retries locally without another download. A failed check
+gets one retry when the network comes back. The next daily deadline stays the same.
+Verification failures wait for a manual retry, the next launch or the next daily check.
 
 A transfer, recording, draft, attachment picker or unreadable store prevents an
 update. Sending remains available while an update downloads. LanDrop checks again
 after downloading and after flushing both stores. A failed save prevents installation.
 
 The [Tauri updater](https://v2.tauri.app/plugin/updater/) verifies desktop packages
-against the embedded public key. Windows uses a quiet per-user NSIS install with
+against the embedded public key and checks the signed version against the announced version. Windows uses a quiet per-user NSIS install with
 restart enabled. On other desktops the automatic path requests a relaunch after
 installation, with the same safety checks. The manual path also offers **Restart now**.
 Android uses the [native package installer](android.md#updates).

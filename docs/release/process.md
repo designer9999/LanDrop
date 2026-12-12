@@ -93,6 +93,7 @@ finished. The script:
 - fails when a bundle or signature is missing, and when a `.sig` file belongs to a
   bundle it has no entry for, rather than leaving that platform out.
 
+Each desktop signature must name the announced version in its trusted comment.
 When the release includes the arm64 APK, the command adds its SHA-256 digest
 as `androidSha256` outside `platforms`. Android verifies the installed signer
 independently before staging the update. Desktop clients ignore this extra field.

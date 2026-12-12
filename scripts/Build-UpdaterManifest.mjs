@@ -41,13 +41,22 @@ export const UPDATER_BUNDLES = [
 
 // A Tauri updater signature file is the base64 encoding of a minisign
 // signature, whose first line is an "untrusted comment".
-function checkSignature(name, signature) {
+function checkSignature(name, signature, version) {
   if (!/^[A-Za-z0-9+/]+=*$/.test(signature)) {
     throw new Error(`${name} is not a base64 updater signature`);
   }
   const decoded = Buffer.from(signature, "base64").toString("utf8");
   if (!decoded.startsWith("untrusted comment: ")) {
     throw new Error(`${name} does not decode to a minisign signature`);
+  }
+  // Match the desktop plugin's requireSignedVersion before publishing a feed.
+  // The plugin itself authenticates the comment and artifact against the embedded key.
+  const comment = decoded.split(/\r?\n/)[2];
+  if (
+    !comment?.startsWith("trusted comment: ") ||
+    !comment.split("\t").includes(`version:${version}`)
+  ) {
+    throw new Error(`${name} is missing the signed version ${version}`);
   }
 }
 
@@ -82,7 +91,7 @@ export function buildUpdaterManifest({
       throw new Error(`Updater signature is missing: ${signatureName}`);
     // Used exactly as read, like tauri-action did: the file has no newline.
     const signature = readSignature(signatureName);
-    checkSignature(signatureName, signature);
+    checkSignature(signatureName, signature, version);
     claimedSignatures.add(signatureName);
     const url =
       `https://github.com/${repository}/releases/download/` +
