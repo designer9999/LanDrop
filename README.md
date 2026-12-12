@@ -49,11 +49,14 @@ Each release includes a `SHA256SUMS` file for its assets.
 | Android (arm64, Android 7.0 or later) | `landrop-android-arm64-release.apk` |
 
 Starting with 2.2.0, LanDrop checks GitHub on launch and every 24 hours while
-running. It installs verified updates automatically when idle and waits for drafts,
-recordings, pickers and transfers to finish. Desktop builds restart after installing.
+running. It installs verified updates when idle, after recordings, pickers and
+transfers finish. Desktop waits for drafts to clear and restarts after installing.
+Starting with 3.0.1, Android saves drafts privately across in-app updates.
 Use **Settings → About** to check manually or turn off automatic installation.
 
-Android may ask you to allow installations from LanDrop or confirm an update.
+Tap **Update now** to download and install in one step. Android may ask you to
+allow installations from LanDrop or confirm an update. If an earlier version
+disables the button, save your work and clear drafts in all chats first.
 **Download manually** opens the APK on GitHub. Earlier versions need one manual
 upgrade to get these features.
 
@@ -67,7 +70,7 @@ Not every release is guaranteed to include an Android APK; check the release's a
    receive folder (on Android, into the app until you choose **Save**).
 
 Both devices need to be running LanDrop to send. Drafts stay in memory while a
-device is offline. Send them when it reconnects. Quitting clears unsent drafts.
+device is offline. Send them when it reconnects. Quitting normally clears unsent drafts.
 
 On desktop, use **Ctrl+K** to find a device, **Ctrl+O** to attach files in a chat,
 **Ctrl+F** to search the current view and **Ctrl+,** for settings. Use Command on

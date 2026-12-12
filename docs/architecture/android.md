@@ -42,11 +42,24 @@ installed signing certificate before staging a private PackageInstaller session.
 After a successful state flush the app can commit that session. Installer results
 use an explicit, private receiver.
 
-On Android 8 and later, **Allow and update** opens Android settings only when the
-user taps it. The app can request an unattended self-update on Android 12 and
+On Android 8 and later, **Update now** opens Android settings only if permission
+is missing. Granting permission and returning continues the same attempt. The app can request an unattended self-update on Android 12 and
 later. Android retains the [final approval decision](https://developer.android.com/reference/android/content/pm/PackageInstaller.SessionParams#setRequireUserAction(int)).
 LanDrop handles confirmation or cancellation and keeps **Download manually** as a
 fallback. Both the release origin and the package name are fixed in native code.
+
+### Preserving drafts
+
+For an in-app update, the frontend flushes settings and messages, then saves
+nonempty drafts by recipient. The update worker streams temporary picker
+and clipboard attachments into private storage. It checks existing camera and
+voice files in place. A failed save prevents installation. If the draft changes,
+the user cancels, or a transfer starts before commit, the worker removes the
+temporary backup and any new copies. The live drafts stay in memory.
+
+At startup the app restores the saved drafts after loading devices and history,
+reconciles edits and replies, and removes the backup. No send is triggered.
+Regular quits and updates performed outside LanDrop do not create this backup.
 
 ## Toolchain
 

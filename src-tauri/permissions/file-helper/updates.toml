@@ -15,5 +15,5 @@ commands.allow = ["downloadUpdate"]
 
 [[permission]]
 identifier = "allow-install-update"
-description = "Commit the staged LanDrop upgrade through Android's installer."
-commands.allow = ["installUpdate"]
+description = "Preserve private drafts across an upgrade and commit the staged LanDrop package."
+commands.allow = ["installUpdate", "saveUpdateDrafts", "loadUpdateDrafts", "clearUpdateDrafts"]

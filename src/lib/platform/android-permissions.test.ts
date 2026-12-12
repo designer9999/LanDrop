@@ -81,9 +81,18 @@ describe("Android file-helper permission contract", () => {
 
   it("exposes only the self-update steps and keeps installer results private", () => {
     const permissions = read("permissions/file-helper/updates.toml");
-    expect(
-      [...permissions.matchAll(/commands\.allow = \["([^"]+)"\]/g)].map((match) => match[1]),
-    ).toEqual(["checkUpdate", "allowUpdates", "downloadUpdate", "installUpdate"]);
+    const commands = [...permissions.matchAll(/commands\.allow = (\[.*\])/g)].flatMap((match) =>
+      JSON.parse(match[1]),
+    );
+    expect(commands).toEqual([
+      "checkUpdate",
+      "allowUpdates",
+      "downloadUpdate",
+      "installUpdate",
+      "saveUpdateDrafts",
+      "loadUpdateDrafts",
+      "clearUpdateDrafts",
+    ]);
     expect(permissions).not.toContain("*");
     expect(read("gen/android/app/src/main/AndroidManifest.xml")).toMatch(
       /\.updates\.UpdateResult"[^>]*android:exported="false"/,

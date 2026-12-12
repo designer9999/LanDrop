@@ -68,15 +68,23 @@ pub(crate) fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Erro
     let identity = DeviceIdentity::load_or_create(&data_dir);
 
     // The message history opens on the blocking pool; a command that comes
-    // first waits for it. Then the voice notes no stored message shows from
-    // earlier runs go: drafts are not saved, so a recording left in one when
-    // the app quit is reachable by nothing.
+    // first waits for it. Keep private media for one more launch when Android
+    // has pending update drafts. Check before the webview can consume them.
     let history = History::new(data_dir.join(HISTORY_FILE));
     app.manage(history.clone());
     let started = std::time::SystemTime::now();
     let voice_directory = crate::media::voice::voice_directory(&data_dir);
+    #[cfg(target_os = "android")]
+    let restoring_drafts = voice_directory
+        .with_file_name("update-drafts-v1.json")
+        .try_exists()
+        .unwrap_or(true);
     tauri::async_runtime::spawn_blocking(move || {
         history.open_now();
+        #[cfg(target_os = "android")]
+        if restoring_drafts {
+            return;
+        }
         let removed = history.sweep_private_drafts(&voice_directory, started);
         if removed > 0 {
             tracing::info!(removed, "deleted private draft files that no message shows");

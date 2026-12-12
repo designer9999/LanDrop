@@ -30,6 +30,7 @@ import app.tauri.plugin.Plugin
 import app.tauri.plugin.PluginManager
 import io.github.designer9999.landrop.camera.CameraActivity
 import io.github.designer9999.landrop.updates.AndroidUpdates
+import io.github.designer9999.landrop.updates.UpdateDrafts
 import org.json.JSONArray
 import java.io.File
 import java.io.IOException
@@ -60,6 +61,16 @@ internal class UriArgs {
     lateinit var uri: String
 }
 
+@InvokeArg
+internal class UpdateDraftArgs {
+    lateinit var json: String
+}
+
+@InvokeArg
+internal class ClearUpdateDraftArgs {
+    var cancelled: Boolean = false
+}
+
 /**
  * Tauri creates one instance per process and keeps it in its PluginManager for as long as the
  * process lives, across every recreation of the activity. Nothing here may therefore be tied to
@@ -84,6 +95,9 @@ class FileHelperPlugin(activity: Activity) : Plugin(activity) {
     private val queryWorker = worker(LinkedBlockingQueue())
 
     private val updates = AndroidUpdates(appContext)
+    private val updateDrafts = UpdateDrafts(appContext.filesDir, File(appContext.cacheDir, "paste")) {
+        requireNotNull(appContext.contentResolver.openInputStream(pickedUri(it)))
+    }
     private val updateWorker = worker(LinkedBlockingQueue())
 
     private fun updateTask(invoke: Invoke, run: () -> Unit) {
@@ -113,6 +127,23 @@ class FileHelperPlugin(activity: Activity) : Plugin(activity) {
 
     @Command
     fun installUpdate(invoke: Invoke) = updateTask(invoke) { updates.install(invoke) }
+
+    @Command
+    fun saveUpdateDrafts(invoke: Invoke) = updateTask(invoke) {
+        updateDrafts.save(invoke.parseArgs(UpdateDraftArgs::class.java).json)
+        invoke.resolve()
+    }
+
+    @Command
+    fun loadUpdateDrafts(invoke: Invoke) = updateTask(invoke) {
+        invoke.resolve(JSObject().apply { updateDrafts.read()?.let { put("json", it) } })
+    }
+
+    @Command
+    fun clearUpdateDrafts(invoke: Invoke) = updateTask(invoke) {
+        updateDrafts.clear(invoke.parseArgs(ClearUpdateDraftArgs::class.java).cancelled)
+        invoke.resolve()
+    }
 
     @Command
     fun allowUpdates(invoke: Invoke) {

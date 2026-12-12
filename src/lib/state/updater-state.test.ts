@@ -234,3 +234,29 @@ describe("desktop update consent and lifecycle", () => {
     expect(await state.restart()).toBe(true);
   });
 });
+
+it("discards only temporary copies when installation is interrupted or cancelled", async () => {
+  const update = updateResource();
+  const rollback = vi.fn(async () => {});
+  let busy = false;
+  const state = new UpdaterState({
+    check: async () => update,
+    blockedReason: () => (busy ? "transfer" : ""),
+    prepareToExit: vi
+      .fn(async () => rollback)
+      .mockImplementationOnce(async () => {
+        busy = true;
+        return rollback;
+      }),
+  });
+  await state.check();
+  expect(await state.install()).toBe(false);
+  expect(rollback).toHaveBeenCalledOnce();
+  expect(update.install).not.toHaveBeenCalled();
+  busy = false;
+  update.install.mockRejectedValueOnce(new Error("Update cancelled"));
+  expect(await state.install()).toBe(false);
+  expect(rollback).toHaveBeenCalledTimes(2);
+  expect(await state.install()).toBe(true);
+  expect(rollback).toHaveBeenCalledTimes(2);
+});

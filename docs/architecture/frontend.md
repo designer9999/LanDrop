@@ -44,7 +44,7 @@ touch more than one slice. Components get it with `getAppState()`.
   whoever listens (the history writer) and releases app-owned media files that no
   message shows any more.
 - `drafts` holds one draft per conversation (text, attachments, reply or edit
-  target) in memory until quit. A draft with no recipient waits for explicit
+  target) in memory until quit. Android [preserves drafts across in-app updates](android.md#preserving-drafts). A draft with no recipient waits for explicit
   selection. Discovery and notifications cannot assign it. Removing an edit or
   reply target restores the previous draft or clears the invalid quote.
 - The regular conversation list is derived independently of the draft text. A

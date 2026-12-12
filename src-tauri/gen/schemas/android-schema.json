@@ -4467,10 +4467,10 @@
           "markdownDescription": "Read the display name of a user-selected content URI."
         },
         {
-          "description": "Commit the staged LanDrop upgrade through Android's installer.",
+          "description": "Preserve private drafts across an upgrade and commit the staged LanDrop package.",
           "type": "string",
           "const": "file-helper:allow-install-update",
-          "markdownDescription": "Commit the staged LanDrop upgrade through Android's installer."
+          "markdownDescription": "Preserve private drafts across an upgrade and commit the staged LanDrop package."
         },
         {
           "description": "Open an app-owned attachment through the Android FileProvider.",

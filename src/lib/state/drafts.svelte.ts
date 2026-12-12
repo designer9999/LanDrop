@@ -39,7 +39,7 @@ export class DraftsState {
     }
   }
 
-  /** Unsent text or attachments in any conversation (blocks app updates). */
+  /** Unsent text, attachments, replies or edits in any conversation. */
   readonly hasAny = $derived(Object.values(this.byPeer).some((draft) => !isEmpty(draft)));
   /** Preserve the user's own draft if its quoted or edited message disappears. */
   reconcile(find: (id: string) => MessageEntry | undefined) {

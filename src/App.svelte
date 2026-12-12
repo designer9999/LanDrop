@@ -15,6 +15,7 @@
   import DropOverlay from "./features/transfer/DropOverlay.svelte";
   import IconButton from "$lib/ui/IconButton.svelte";
   import Icon from "$lib/ui/Icon.svelte";
+  import ProgressIndicator from "$lib/ui/ProgressIndicator.svelte";
   import { IS_ANDROID, IS_MOBILE } from "$lib/platform/platform";
   import Snackbar from "$lib/ui/Snackbar.svelte";
   import ContextMenu from "$lib/ui/ContextMenu.svelte";
@@ -39,6 +40,7 @@
   const snackbar = getSnackbar();
   const services = createServices();
   const { app, updater, controller, autosave, history } = services;
+  const installingAndroid = $derived(IS_ANDROID && updater.phase === "installing");
 
   let windowWidth = $state(window.innerWidth);
   /** Wide enough for the conversation list to have its own pane. */
@@ -110,6 +112,7 @@
   });
 
   function handleKeydown(event: KeyboardEvent) {
+    if (installingAndroid) return;
     if (blocked(event)) return;
     if (matches(event, "settings")) app.activeView = "settings";
     else if (!inSettings && matches(event, "devices")) showDevices(true);
@@ -189,6 +192,7 @@
 
 <div
   class="shell"
+  inert={installingAndroid && !inSettings}
   class:shell-two-pane={twoPane && !inSettings && !welcome}
   class:shell-list={showList}
   class:shell-settings={inSettings}
@@ -274,6 +278,16 @@
     <LegacyTransferBar transfer={controller.transfers.legacy} />
   {/if}
 </div>
+
+{#if installingAndroid && !inSettings}
+  <div
+    class="fixed inset-x-0 top-0 bg-surface-container-high p-4 text-on-surface type-body-medium"
+    role="status"
+  >
+    <p class="mb-2">Installing LanDrop {updater.version}…</p>
+    <ProgressIndicator aria-label="Installing the update" />
+  </div>
+{/if}
 
 <NavDrawer bind:open={drawerOpen} transfers={controller.transfers} search={searchDrawer} />
 

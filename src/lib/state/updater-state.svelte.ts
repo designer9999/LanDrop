@@ -4,6 +4,7 @@ import { relaunch } from "@tauri-apps/plugin-process";
 import { errorText } from "$lib/utils/errors";
 
 type Guard = () => boolean;
+type Rollback = () => Promise<void>;
 type AvailableCallback = (version: string) => void | Promise<void>;
 type UpdatePhase =
   | "idle"
@@ -19,8 +20,8 @@ type UpdatePhase =
 export interface UpdaterHost {
   /** Why an update must wait right now (a transfer, an unsent draft); "" when it may go ahead. */
   blockedReason: () => string;
-  /** Flush everything that must survive the exit, such as unsaved state. */
-  prepareToExit: () => Promise<void>;
+  /** Flush unsaved state. Discard any temporary backup if the installer aborts. */
+  prepareToExit: () => Promise<void | Rollback>;
 }
 
 interface UpdaterDependencies extends UpdaterHost {
@@ -163,6 +164,7 @@ export class UpdaterState {
   private async performInstall(allowAutomatic?: Guard): Promise<boolean> {
     this.error = "";
     this.errorPhase = null;
+    let rollback: void | Rollback = undefined;
     try {
       if (!this.resource) await this.performCheck();
       const update = this.resource;
@@ -198,7 +200,7 @@ export class UpdaterState {
         return false;
       }
       this.phase = "installing";
-      await this.host.prepareToExit();
+      rollback = await this.host.prepareToExit();
       if (this.disposed) return false;
       if (this.blockedReason || (allowAutomatic && !allowAutomatic())) {
         this.phase = "downloaded";
@@ -207,6 +209,7 @@ export class UpdaterState {
       }
       // Windows hands off to the signed installer, which reopens LanDrop.
       await update.install({ restartAfterInstall: true });
+      rollback = undefined;
       if (this.disposed) return false;
       this.phase = "ready";
       this.resource = null;
@@ -223,6 +226,11 @@ export class UpdaterState {
       await this.closeResource(failed);
       return false;
     } finally {
+      if (rollback) {
+        await rollback().catch(() => {
+          this.error = "Couldn't clear the update backup. Reopen LanDrop before trying again.";
+        });
+      }
       if (this.disposed) {
         const abandoned = this.resource;
         this.resource = null;

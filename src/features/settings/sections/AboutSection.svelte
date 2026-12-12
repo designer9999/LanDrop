@@ -7,7 +7,7 @@
   import SettingsBlock from "../SettingsBlock.svelte";
   import SettingsSection from "../SettingsSection.svelte";
   import { openUrl } from "$lib/platform/files";
-  import { IS_MOBILE } from "$lib/platform/platform";
+  import { IS_ANDROID, IS_MOBILE } from "$lib/platform/platform";
   import { getAppState } from "$lib/state/app-state.svelte";
   import { notify } from "$lib/state/snackbar.svelte";
   import { getUpdaterState } from "$lib/state/updater-state.svelte";
@@ -116,7 +116,11 @@
             <p class="type-body-medium text-on-surface">{updater.blockedReason}</p>
           {:else if updater.permissionRequired}
             <p class="type-body-medium">
-              Allow updates from LanDrop in Android settings, then return to finish installing.
+              Android will ask you to allow updates from LanDrop. Return here to continue.
+            </p>
+          {:else if IS_ANDROID && app.drafts.hasAny && !updater.error}
+            <p class="type-body-medium">
+              Your drafts and attachments will be saved on this device.
             </p>
           {:else if !updater.error}
             <p class="type-body-medium">
@@ -133,11 +137,9 @@
               <Icon name="system_update" />
               {updater.phase === "error"
                 ? "Try again"
-                : updater.permissionRequired
-                  ? "Allow and update"
-                  : updater.phase === "downloaded"
-                    ? "Install"
-                    : "Update now"}
+                : updater.phase === "downloaded"
+                  ? "Install"
+                  : "Update now"}
             </Button>
           </div>
         {/if}
@@ -161,15 +163,19 @@
     {:else if updater.phase === "ready"}
       <SettingsBlock>
         <h3 class="text-on-surface type-title-medium">Update installed</h3>
-        <p class="type-body-medium">Restart LanDrop when you're ready to use the new version.</p>
-        {#if updater.blockedReason}
-          <p class="type-body-medium">{updater.blockedReason}</p>
+        {#if IS_ANDROID}
+          <p class="type-body-medium">Reopen LanDrop to use the new version.</p>
+        {:else}
+          <p class="type-body-medium">Restart LanDrop when you're ready to use the new version.</p>
+          {#if updater.blockedReason}
+            <p class="type-body-medium">{updater.blockedReason}</p>
+          {/if}
+          <div class="flex gap-2 flex-wrap">
+            <Button onclick={() => void updater.restart()} disabled={!!updater.blockedReason}>
+              Restart now
+            </Button>
+          </div>
         {/if}
-        <div class="flex gap-2 flex-wrap">
-          <Button onclick={() => void updater.restart()} disabled={!!updater.blockedReason}>
-            Restart now
-          </Button>
-        </div>
       </SettingsBlock>
     {:else if updater.error}
       <SettingsBlock>

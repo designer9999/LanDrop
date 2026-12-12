@@ -124,7 +124,8 @@ written before the app started.
 | Location | What | Removed |
 | --- | --- | --- |
 | Data `media_history/` | Durable copies of files sent from Android, so the message can still show them after the picker's URI has expired | When no message shows the file any more |
-| Data `media_history/camera-<uuid>/` | One confirmed Android camera or gallery item. The draft, transfer and history use the same private copy. | On draft removal or last message removal. After opening history, startup also removes unreferenced directories from previous runs. |
+| Data `update-drafts-v1.json` | One Android in-app update's drafts, outside FileProvider roots. While present at launch, private camera and voice cleanup waits until the next launch. | Removed after restore or cancellation. |
+| Data `media_history/camera-<uuid>/` | One confirmed Android camera or gallery item or a draft attachment retained for an update. The draft, transfer and history use the same private copy. | On draft removal or last message removal. After opening history, startup also removes unreferenced directories from previous runs. |
 | Cache `camera-takes/` | New photos and videos while the Android camera is open | When the camera closes, or when next opened after interruption |
 | Data `voice/` | Voice notes, recorded (`save_voice_note`) or received; at most 32 MiB each | When no message shows the file any more; a recording discarded from a draft at once. At startup, voice notes from earlier runs that no stored message names (a draft left when the app quit) are deleted, unless the history failed to open |
 | Cache `send_cache/` | Android staging copies, one directory per picked file | After the send that used them, and all of them at startup |

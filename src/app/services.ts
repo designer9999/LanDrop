@@ -8,6 +8,8 @@ import { HistoryWriter } from "$lib/persistence/history-writer";
 import { exportAppState } from "$lib/persistence/snapshot";
 import { deleteHistoryFiles } from "$lib/platform/files";
 import { historyApply } from "$lib/platform/history";
+import { IS_ANDROID } from "$lib/platform/platform";
+import { saveUpdateDrafts } from "$lib/platform/update-drafts";
 import { getAppState, type AppState } from "$lib/state/app-state.svelte";
 import { notify } from "$lib/state/snackbar.svelte";
 import { getUpdaterState, type UpdaterState } from "$lib/state/updater-state.svelte";
@@ -84,12 +86,14 @@ export function createServices(): AppServices {
         return "Send or delete your voice message before updating.";
       }
       if (app.drafts.preparingAttachments) return "Finish choosing attachments before updating.";
-      if (app.drafts.hasAny) return "Send or clear your drafts and attached files before updating.";
+      if (!IS_ANDROID && app.drafts.hasAny)
+        return "Send or clear your drafts and attached files before updating.";
       return "";
     },
     // The installer closes the app: what is in memory has to be on disk first.
     prepareToExit: async () => {
       await Promise.all([autosave.flush(), history.flush()]);
+      if (IS_ANDROID) return saveUpdateDrafts(app.drafts);
     },
   });
 

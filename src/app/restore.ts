@@ -14,6 +14,8 @@ import { loadPersistedAppState } from "$lib/persistence/app-store";
 import { sanitizeMessages } from "$lib/persistence/sanitize";
 import { hydrateAppState } from "$lib/persistence/snapshot";
 import { historyLoad } from "$lib/platform/history";
+import { IS_ANDROID } from "$lib/platform/platform";
+import { restoreUpdateDrafts } from "$lib/platform/update-drafts";
 import type { AppState } from "$lib/state/app-state.svelte";
 import type { MessageEntry } from "$lib/state/model";
 import { errorText } from "$lib/utils/errors";
@@ -71,6 +73,15 @@ export async function restoreSavedState({
   }
 
   hydrateAppState(app, snapshotRead.status === "fulfilled" ? snapshotRead.value : null, messages);
+  if (IS_ANDROID && snapshotRead.status === "fulfilled" && historyRead.status === "fulfilled") {
+    try {
+      await restoreUpdateDrafts(app);
+    } catch (error) {
+      logs.add("error", `Couldn't restore update drafts: ${errorText(error)}`);
+      notice ??= "Couldn't restore your drafts. Reopen LanDrop to try again.";
+    }
+    alive();
+  }
   if (historyRead.status === "fulfilled") history.begin();
   autosave.begin(snapshotRead.status === "fulfilled");
   if (notice) notify(notice);
