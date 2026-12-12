@@ -122,14 +122,7 @@ export class Inbox {
   /** Open the sender's conversation only when nothing else is open or waiting. */
   #revealPeer(peerId: string) {
     this.#ensurePeer(peerId);
-    const app = this.#app;
-    if (
-      !app.activeDeviceId &&
-      app.activeView === "transfer" &&
-      app.drafts.unassignedFileCount === 0
-    ) {
-      app.setActiveDevice(peerId, { adoptUnassigned: false });
-    }
+    this.#app.autoOpen(peerId);
   }
 
   #arrived(peerId: string, body: string) {

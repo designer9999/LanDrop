@@ -1,22 +1,21 @@
-<!--
-  The app's layout. A compact or medium window shows one pane: the title bar
-  carries the device strip, the conversation fills the window and the
-  conversation list opens as a drawer. From the expanded window class up the
-  list is a pane of its own beside the conversation (Foundations/Layout,
-  list-detail: one pane below 840dp, two from there). Settings replace both.
-  What the app does lives in src/app/.
--->
 <script lang="ts">
   import { onMount, tick } from "svelte";
   import { windowSizeClass } from "$lib/design/tokens";
   import { getThemeState } from "$lib/theme/theme-store.svelte";
   import { applyThemeToDOM, applyTransparencyToDOM } from "$lib/theme/apply-theme";
   import type { NotificationTarget } from "$lib/platform/types";
-  import { windowShow } from "$lib/platform/window";
+  import { onAndroidBack, onDragDrop, windowShow } from "$lib/platform/window";
   import type { DiscoveredDevice } from "$lib/state/model";
   import { getSnackbar, notify } from "$lib/state/snackbar.svelte";
 
-  import Button from "$lib/ui/Button.svelte";
+  import { getDeviceIdentity } from "$lib/platform/settings";
+  import { blocked, matches } from "$lib/ui/commands";
+  import { describePickedFile } from "$lib/platform/files";
+  import { menu } from "$lib/ui/menu-state.svelte";
+  import DropOverlay from "./features/transfer/DropOverlay.svelte";
+  import IconButton from "$lib/ui/IconButton.svelte";
+  import Icon from "$lib/ui/Icon.svelte";
+  import { IS_ANDROID, IS_MOBILE } from "$lib/platform/platform";
   import Snackbar from "$lib/ui/Snackbar.svelte";
   import ContextMenu from "$lib/ui/ContextMenu.svelte";
   import EmptyState from "./features/common/EmptyState.svelte";
@@ -48,6 +47,87 @@
   /** First run: nothing to show but the welcome card, which also says how discovery is doing. */
   const welcome = $derived(!app.activeDevice && app.conversations.length === 0);
   let drawerOpen = $state(false);
+  let searchDrawer = $state(false);
+  let deviceList: ConversationList | undefined = $state();
+  let chat: ChatView | undefined = $state();
+  const showList = $derived(!welcome && (twoPane || !app.activeDevice));
+
+  function showDevices(search = false) {
+    if (showList) deviceList?.focusSearch();
+    else if (!welcome) {
+      searchDrawer = search;
+      drawerOpen = true;
+    }
+  }
+
+  function back() {
+    if (inSettings) {
+      if (!settingsPage?.back()) app.activeView = "transfer";
+    } else if (!chat?.back() && (!twoPane || IS_ANDROID) && app.activeDevice) {
+      app.showDeviceList();
+    }
+  }
+
+  // The same Escape path dismisses the topmost menu, dialog or editing mode first.
+  const handlesBack = $derived(IS_ANDROID && (inSettings || !!app.activeDevice || !!menu.current));
+  $effect(() => {
+    if (handlesBack)
+      return onAndroidBack(() => {
+        (document.activeElement ?? document.body).dispatchEvent(
+          new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+        );
+      });
+  });
+
+  let dragOver = $state(false);
+  const canDrop = () => !inSettings && !document.querySelector("[data-modal-layer]");
+
+  async function drop(paths: string[]) {
+    dragOver = false;
+    if (!canDrop()) return;
+    if (chat) {
+      if (chat.allowDrop()) await chat.addPaths(paths);
+      else notify("Finish the current action before attaching files");
+      return;
+    }
+    // The user will choose a recipient. Discovery must never choose one for them.
+    app.showDeviceList();
+    const files = await Promise.all(paths.map(describePickedFile));
+    paths.forEach((path, i) => app.drafts.addFile(null, path, files[i]));
+  }
+
+  onMount(() => {
+    if (IS_MOBILE) return;
+    const listener = onDragDrop(
+      (paths) =>
+        void app.drafts
+          .prepareAttachments(() => drop(paths))
+          .catch(() => notify("Couldn't attach these files")),
+      () => (dragOver = canDrop()),
+      () => (dragOver = false),
+    ).catch(() => null);
+    return () => void listener.then((off) => off?.());
+  });
+
+  function handleKeydown(event: KeyboardEvent) {
+    if (blocked(event)) return;
+    if (matches(event, "settings")) app.activeView = "settings";
+    else if (!inSettings && matches(event, "devices")) showDevices(true);
+    else if (matches(event, "search")) {
+      if (inSettings) settingsPage?.focusSearch();
+      else if (chat) chat.search();
+      else deviceList?.focusSearch();
+    } else if (chat && matches(event, "files")) chat.attachFiles();
+    else if (event.key === "Escape") back();
+    else return;
+    event.preventDefault();
+  }
+
+  onMount(() => {
+    void getDeviceIdentity()
+      .then((identity) => (app.devices.identity = identity))
+      .catch(() => app.logs.add("warn", "Could not load this device’s identity"));
+  });
 
   // The drawer belongs to the one-pane conversation layout.
   $effect(() => {
@@ -72,10 +152,10 @@
       app.activeView = "settings";
       // The settings page mounts with the view change; ask it once it exists.
       void tick().then(() => settingsPage?.showUpdateDetails());
-      void updater.check();
+      if (updater.phase === "idle") void updater.check();
       return;
     }
-    if (!app.openConversation(target.peerId)) {
+    if (!app.openConversation(target.peerId, false)) {
       notify("This conversation is no longer in your saved history.");
     }
     drawerOpen = false;
@@ -98,74 +178,104 @@
     startApp(services, {
       notify,
       onNotificationTarget: followNotification,
+      // A development server must never install a production release over a developer build.
+      onRestored: import.meta.env.PROD ? () => startUpdatePolling(updater, app) : undefined,
       micaEnabled: () => theme.mica,
     }),
   );
-  onMount(() => startUpdatePolling(updater, app));
 </script>
 
-<svelte:window bind:innerWidth={windowWidth} />
+<svelte:window bind:innerWidth={windowWidth} onkeydown={handleKeydown} />
 
-{#snippet showDevices()}
-  <Button variant="tonal" onclick={() => (drawerOpen = true)}>Show devices</Button>
-{/snippet}
-
-<div class="shell" class:shell-two-pane={twoPane && !inSettings} class:shell-settings={inSettings}>
-  <TitleBar
-    expanded={twoPane}
-    onopendrawer={() => (drawerOpen = true)}
-    ondevicesettings={openDeviceSettings}
-  />
-
+<div
+  class="shell"
+  class:shell-two-pane={twoPane && !inSettings && !welcome}
+  class:shell-list={showList}
+  class:shell-settings={inSettings}
+>
+  {#if twoPane || !app.activeDevice || inSettings}
+    <TitleBar onback={back} />
+  {/if}
+  {#if waitingFiles && !inSettings}
+    <div
+      class="flex gap-2 px-4 py-1 items-center bg-secondary-container text-on-secondary-container"
+    >
+      <p role="status" class="flex-1 type-body-medium">
+        Choose a device for {waitingFiles}
+        {waitingFiles === 1 ? "file" : "files"}. Review before sending.
+      </p>
+      {#if app.activeDevice && !twoPane}
+        <IconButton inherit title="Choose a device" onclick={() => showDevices()}>
+          <Icon name="devices" />
+        </IconButton>
+      {/if}
+      <IconButton
+        inherit
+        title="Remove pending attachments"
+        onclick={() => app.drafts.clearUnassigned()}
+      >
+        <Icon name="close" />
+      </IconButton>
+    </div>
+  {/if}
   <main class="content">
     {#if inSettings}
-      <SettingsPage bind:this={settingsPage} />
+      <SettingsPage bind:this={settingsPage} expanded={twoPane} />
+    {:else if welcome}
+      <Welcome
+        ondevice={() => {
+          app.activeView = "settings";
+          void tick().then(() => settingsPage?.show("device"));
+        }}
+      />
     {:else}
-      {#if twoPane}
+      {#if showList}
         <aside
-          class="list-pane w-(--md-spec-layout-fixed-pane-width) large:w-(--md-spec-layout-fixed-pane-width-large)"
+          class="w-full min-h-0 shrink-0 expanded:w-(--md-spec-layout-fixed-pane-width) large:w-(--md-spec-layout-fixed-pane-width-large)"
         >
-          <ConversationList quiet={welcome} />
+          <ConversationList bind:this={deviceList} transfers={controller.transfers} />
         </aside>
       {/if}
-      <div class="detail-pane">
-        {#if app.activeDevice}
-          {#key app.activeDevice.id}
-            <ChatView
-              device={app.activeDevice}
-              {controller}
-              ondevicesettings={openDeviceSettings}
-            />
-          {/key}
-        {:else if app.conversations.length > 0}
-          <EmptyState
-            actions={twoPane ? undefined : showDevices}
-            icon={waitingFiles ? "outbox" : "forum"}
-            title={waitingFiles
-              ? `${waitingFiles} file${waitingFiles === 1 ? "" : "s"} ready to send`
-              : "No conversation open"}
-          >
-            <p>
-              {waitingFiles
-                ? `Choose the device to send ${waitingFiles === 1 ? "it" : "them"} to.`
-                : twoPane
-                  ? "Choose a device from the list to read its conversation or send it something."
-                  : "Open the device list to read a conversation or send something."}
-            </p>
-          </EmptyState>
-        {:else}
-          <Welcome />
-        {/if}
-      </div>
+      {#if twoPane || app.activeDevice}
+        <div class="detail-pane">
+          {#if app.activeDevice}
+            {#key app.activeDevice.id}
+              <ChatView
+                bind:this={chat}
+                device={app.activeDevice}
+                {controller}
+                ondevicesettings={openDeviceSettings}
+                onback={twoPane
+                  ? undefined
+                  : IS_MOBILE
+                    ? () => app.showDeviceList()
+                    : () => showDevices()}
+              />
+            {/key}
+          {:else}
+            <EmptyState
+              icon={waitingFiles ? "outbox" : "devices"}
+              title={waitingFiles ? "Choose a recipient" : "Choose a device"}
+            >
+              <p>
+                {waitingFiles
+                  ? "Review your attachments before sending."
+                  : "Open a conversation to share files and messages or read saved history."}
+              </p>
+            </EmptyState>
+          {/if}
+        </div>
+      {/if}
     {/if}
   </main>
 
+  {#if dragOver && !inSettings}<DropOverlay peerAlias={app.activeDevice?.alias} />{/if}
   {#if controller.transfers.legacy}
     <LegacyTransferBar transfer={controller.transfers.legacy} />
   {/if}
 </div>
 
-<NavDrawer bind:open={drawerOpen} />
+<NavDrawer bind:open={drawerOpen} transfers={controller.transfers} search={searchDrawer} />
 
 <!-- Mounted per opening, so each one starts from the device's saved settings. -->
 {#if editingDevice}
@@ -180,7 +290,15 @@
 {/if}
 
 <ContextMenu />
-<Snackbar message={snackbar.message} seq={snackbar.seq} bind:visible={snackbar.visible} />
+<Snackbar
+  message={snackbar.message}
+  seq={snackbar.seq}
+  bind:visible={snackbar.visible}
+  actionLabel={snackbar.undo ? "Undo" : undefined}
+  onaction={snackbar.undo}
+  closable={!!snackbar.undo}
+  ondismiss={() => (snackbar.undo = undefined)}
+/>
 
 <style>
   .shell {
@@ -195,7 +313,7 @@
     user-select: none;
   }
   /* Lists and panes are surfaces of their own on a canvas one step darker. */
-  .shell-two-pane,
+  .shell-list,
   .shell-settings {
     --_canvas: var(--md-sys-color-surface-container);
   }
@@ -205,13 +323,6 @@
     min-block-size: 0;
   }
 
-  /* Two panes: the list keeps Material's fixed pane width (360dp, and 412dp
-     from the large window class up; set in the markup, where the breakpoint
-     is), the conversation takes the rest as a surface of its own. */
-  .list-pane {
-    flex-shrink: 0;
-    min-block-size: 0;
-  }
   .detail-pane {
     flex: 1;
     display: flex;

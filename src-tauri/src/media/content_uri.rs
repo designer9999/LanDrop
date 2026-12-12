@@ -19,9 +19,19 @@ pub(crate) fn parse_content_uri(uri: &str) -> Result<tauri::Url, AppError> {
 /// Every byte of the file behind a content URI.
 #[cfg(target_os = "android")]
 pub(crate) async fn read(app: &tauri::AppHandle, uri: &str) -> Result<Vec<u8>, AppError> {
+    use tauri::Manager;
     use tauri_plugin_fs::{FilePath, FsExt};
 
     let url = parse_content_uri(uri)?;
+    // Library access belongs to the native gallery. A WebView read must still
+    // have an explicit grant for that individual URI from the system picker.
+    app.state::<tauri::plugin::PluginHandle<tauri::Wry>>()
+        .run_mobile_plugin_async::<serde_json::Value>(
+            "checkPickedUri",
+            serde_json::json!({ "uri": url.as_str() }),
+        )
+        .await
+        .map_err(|_| AppError::invalid_input("Select this file again using Attach"))?;
     let app = app.clone();
     // The provider hands over a file descriptor; reading it blocks.
     tokio::task::spawn_blocking(move || app.fs().read(FilePath::Url(url)))

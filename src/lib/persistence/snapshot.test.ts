@@ -66,6 +66,16 @@ describe("hydrateAppState", () => {
     hotkeys: { quickSend: "F9", enabled: true },
   };
 
+  it("defaults older installations to automatic updates and remembers opting out", () => {
+    const app = new AppState();
+    hydrateAppState(app, snapshot, []);
+    expect(app.settings.autoUpdate).toBe(true);
+    app.settings.autoUpdate = false;
+    const restored = new AppState();
+    hydrateAppState(restored, exportAppState(app), []);
+    expect(restored.settings.autoUpdate).toBe(false);
+  });
+
   it("takes the preferences but not the receive options, which Rust owns", () => {
     const app = new AppState();
     hydrateAppState(app, snapshot, []);

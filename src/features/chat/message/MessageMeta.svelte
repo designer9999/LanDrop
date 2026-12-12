@@ -34,17 +34,19 @@
   });
 </script>
 
-<span class="meta type-body-small">
+<span
+  class="meta inline-flex items-center gap-1 tabular-nums whitespace-nowrap select-none type-body-small"
+>
   {#if message.editedAt && !message.deleted}<span>Edited</span>{/if}
   {#if message.starred}
-    <span class="meta-icon" role="img" aria-label="Starred">
+    <span class="inline-flex" role="img" aria-label="Starred">
       <Icon name="star" size={16} filled />
     </span>
   {/if}
   <time datetime={message.timestamp}>{formatTime(message.timestamp)}</time>
   {#if status}
     <span
-      class="meta-icon"
+      class="inline-flex"
       role="img"
       aria-label={status.label}
       {@attach tooltip(() => status?.label)}
@@ -56,15 +58,6 @@
 
 <style>
   .meta {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--md-sys-measurement-space50);
     color: var(--bubble-meta, var(--md-sys-color-on-surface-variant));
-    font-variant-numeric: tabular-nums;
-    white-space: nowrap;
-    user-select: none;
-  }
-  .meta-icon {
-    display: inline-flex;
   }
 </style>

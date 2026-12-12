@@ -15,7 +15,7 @@
   import Button from "$lib/ui/Button.svelte";
   import Icon from "$lib/ui/Icon.svelte";
   import IconButton from "$lib/ui/IconButton.svelte";
-  import { loadHighlighter, markMatches, tokenizeMessage, type Segment } from "$lib/chat/rich-text";
+  import { highlight, markMatches, tokenizeMessage, type Segment } from "$lib/chat/rich-text";
   import { copyToClipboard } from "$lib/platform/clipboard";
   import { openChatLink } from "$lib/platform/files";
   import { notify } from "$lib/state/snackbar.svelte";
@@ -37,30 +37,6 @@
   /** Code blocks, by token index, with more code beyond their start or end edge. */
   let edges = $state<Record<number, { start: boolean; end: boolean }>>({});
   let copiedTimer: ReturnType<typeof setTimeout> | undefined;
-
-  /**
-   * Highlight `code` into the node; re-runs with the new text when a message is
-   * edited. highlight.js loads only once a message contains a code block, and
-   * the plain text stays if it cannot be loaded.
-   */
-  function highlight(lang: string, code: string) {
-    return (node: HTMLElement) => {
-      let cancelled = false;
-      node.textContent = code;
-      loadHighlighter()
-        .then((hljs) => {
-          if (cancelled) return;
-          node.textContent = code;
-          node.removeAttribute("data-highlighted");
-          if (lang && hljs.getLanguage(lang)) node.classList.add(`language-${lang}`);
-          hljs.highlightElement(node);
-        })
-        .catch(() => {});
-      return () => {
-        cancelled = true;
-      };
-    };
-  }
 
   /**
    * Note the sides of a code block that have more code beyond them, so the

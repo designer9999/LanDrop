@@ -30,6 +30,8 @@ export class MessagesState {
   all = $state.raw<readonly MessageEntry[]>([]);
   readonly #byId = $derived(indexById(this.all));
 
+  constructor(private readonly reconcileDrafts?: () => void) {}
+
   /**
    * Called with attachment paths that no message shows any more, so app-owned
    * history copies can be deleted. The backend only ever deletes files inside
@@ -59,12 +61,16 @@ export class MessagesState {
    * Text is matched as it is written and as it reads (`pnpm test` matches
    * "run pnpm"), which is what the bubbles then mark.
    */
-  search(query: string, peerId?: string): MessageEntry[] {
+  search(query: string, peerId?: string, starredOnly = false): MessageEntry[] {
     const q = query.toLowerCase();
     return this.all.filter((m) => {
-      if (peerId && m.peerId !== peerId) return false;
+      if ((peerId && m.peerId !== peerId) || (starredOnly && !m.starred) || m.deleted) return false;
       if (m.text.toLowerCase().includes(q) || textMatches(m.text, query)) return true;
-      return (m.attachments ?? []).some((a) => a.name.toLowerCase().includes(q));
+      return m.attachments?.some(
+        (a) =>
+          a.name.toLowerCase().includes(q) ||
+          a.children?.some((child) => child.name.toLowerCase().includes(q)),
+      );
     });
   }
 
@@ -82,7 +88,7 @@ export class MessagesState {
     for (let index = this.all.length - 1; index >= 0; index -= 1) {
       const message = this.all[index];
       if (message.peerId !== peerId || message.direction !== "sent") continue;
-      if (message.deleted || !message.text) return null;
+      if (message.deleted || message.status === "sending" || !message.text) return null;
       return message;
     }
     return null;
@@ -100,6 +106,7 @@ export class MessagesState {
     const previous = this.all;
     if (next === previous) return;
     this.all = next;
+    this.reconcileDrafts?.();
     this.onChanged?.(previous, next);
     if (!this.onFilesUnreferenced) return;
     const orphaned = unreferencedAttachmentPaths(previous, next);
@@ -158,6 +165,21 @@ export class MessagesState {
 
   react(id: string, emoji: string | null) {
     this.#commit(setMyReaction(this.all, id, emoji));
+  }
+
+  /** Batch actions make one history update, even for a large selection. */
+  removeMany(ids: ReadonlySet<string>) {
+    this.#commit(this.all.filter((message) => !ids.has(message.id)));
+  }
+
+  setStarred(ids: ReadonlySet<string>, starred: boolean) {
+    this.#commit(
+      this.all.map((message) =>
+        ids.has(message.id) && !message.deleted && !!message.starred !== starred
+          ? { ...message, starred }
+          : message,
+      ),
+    );
   }
 
   toggleStar(id: string) {

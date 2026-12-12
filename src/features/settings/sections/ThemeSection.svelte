@@ -5,14 +5,16 @@
 -->
 <script lang="ts">
   import Icon from "$lib/ui/Icon.svelte";
-  import ListItem from "$lib/ui/ListItem.svelte";
+  import Button from "$lib/ui/Button.svelte";
+  import Preference from "../Preference.svelte";
+  import { choiceGroup } from "$lib/ui/choice-group";
+  import { notify } from "$lib/state/snackbar.svelte";
   import Slider from "$lib/ui/Slider.svelte";
-  import Switch from "$lib/ui/Switch.svelte";
+
   import TextField from "$lib/ui/TextField.svelte";
-  import { tooltip } from "$lib/ui/tooltip-state.svelte";
+  import ColorSwatches from "$lib/ui/ColorSwatches.svelte";
   import SettingsBlock from "../SettingsBlock.svelte";
   import SettingsSection from "../SettingsSection.svelte";
-  import { swatchColumns } from "../swatch-columns";
   import { applyMica } from "$lib/platform/window";
   import { IS_MOBILE } from "$lib/platform/platform";
   import { getAppState } from "$lib/state/app-state.svelte";
@@ -23,7 +25,7 @@
     VARIANT_INFO,
     type SchemeVariant,
   } from "$lib/theme/m3-color";
-  import { getThemeState } from "$lib/theme/theme-store.svelte";
+  import { DEFAULT_CONFIG, getThemeState } from "$lib/theme/theme-store.svelte";
   import { errorText } from "$lib/utils/errors";
 
   const app = getAppState();
@@ -33,13 +35,9 @@
   // Hex field — writable $derived: follows the theme seed, but holds an
   // edit in progress until the seed changes again.
   let hexInput = $derived(theme.seedColor.replace("#", "").toUpperCase());
-  const isPreset = $derived(
-    PRESET_COLORS.some((color) => color.toLowerCase() === theme.seedColor.toLowerCase()),
+  const preset = $derived(
+    PRESET_COLORS.findIndex((color) => color.toLowerCase() === theme.seedColor.toLowerCase()),
   );
-
-  /** Width the swatches have; unknown until measured, when the widest layout is assumed. */
-  let swatchArea = $state<number>();
-  const columns = $derived(swatchColumns(swatchArea ?? Number.POSITIVE_INFINITY, PRESETS.length));
 
   /** Each style's three accent colours for the current colour and scheme. */
   const previews = $derived(
@@ -70,9 +68,27 @@
 
   function setMica(enabled: boolean) {
     theme.mica = enabled;
-    applyMica(enabled).catch((error) =>
-      app.logs.add("warn", `Could not change the window transparency: ${errorText(error)}`),
-    );
+    applyMica(enabled).catch((error) => {
+      app.logs.add("warn", "Could not change window transparency. " + errorText(error));
+      if (enabled && theme.mica) {
+        theme.mica = false;
+        theme.persist();
+        void applyMica(false).catch(() => {});
+        notify("Window transparency is unavailable");
+      }
+    });
+  }
+
+  function reset() {
+    const { isDark, seedColor, variant, mica, micaOpacity } = theme;
+    function apply(config: typeof DEFAULT_CONFIG) {
+      const changed = theme.mica !== config.mica;
+      Object.assign(theme, config);
+      if (changed) setMica(config.mica);
+      theme.persist();
+    }
+    apply(DEFAULT_CONFIG);
+    notify("Appearance reset", () => apply({ isDark, seedColor, variant, mica, micaOpacity }));
   }
 
   function toggleDark(checked: boolean) {
@@ -105,45 +121,32 @@
   });
 </script>
 
-<SettingsSection title="Appearance" id="settings-appearance">
-  <ListItem
-    supportingText={theme.mica
-      ? "Needed while the window is translucent"
+<SettingsSection>
+  <Preference
+    label="Dark theme"
+    icon="dark_mode"
+    description={theme.mica
+      ? "Turning this off also disables transparency"
       : "Light text on dark surfaces"}
-    disabled={theme.mica}
-  >
-    {#snippet leading()}<Icon name="dark_mode" />{/snippet}
-    Dark theme
-    {#snippet trailing()}
-      <Switch
-        aria-label="Dark theme"
-        checked={theme.isDark}
-        disabled={theme.mica}
-        onchange={toggleDark}
-      />
-    {/snippet}
-  </ListItem>
+    checked={theme.isDark}
+    onchange={toggleDark}
+  />
   {#if !IS_MOBILE}
-    <ListItem
-      supportingText={theme.isDark ? "Show the desktop behind it" : "Available with the dark theme"}
+    <Preference
+      label="Translucent window"
+      icon="blur_on"
+      description={theme.isDark
+        ? "Show the desktop behind LanDrop"
+        : "Available with the dark theme"}
+      checked={theme.mica}
       disabled={!theme.isDark}
-    >
-      {#snippet leading()}<Icon name="blur_on" />{/snippet}
-      Translucent window
-      {#snippet trailing()}
-        <Switch
-          aria-label="Translucent window"
-          checked={theme.mica}
-          disabled={!theme.isDark}
-          onchange={toggleMica}
-        />
-      {/snippet}
-    </ListItem>
+      onchange={toggleMica}
+    />
     {#if theme.mica}
       <SettingsBlock label="Window opacity">
-        <div class="opacity">
+        <div class="flex items-center gap-3">
           <span class="type-label-medium">Clear</span>
-          <div class="opacity-slider">
+          <div class="flex-1 min-w-0">
             <Slider
               min={0}
               max={100}
@@ -161,30 +164,17 @@
   {/if}
 
   <SettingsBlock label="Colour">
-    <div bind:clientWidth={swatchArea}>
-      <div
-        class="swatches"
-        class:swatches-folded={columns < PRESETS.length / 2}
-        style:--_columns={columns}
-      >
-        {#each PRESETS as preset (preset.color)}
-          <button
-            type="button"
-            class="swatch touch-target"
-            style:--_color={preset.color}
-            aria-label={preset.name}
-            aria-pressed={theme.seedColor.toLowerCase() === preset.color.toLowerCase()}
-            onclick={() => setSeedColor(preset.color)}
-            {@attach tooltip(preset.name)}
-          ></button>
-        {/each}
-      </div>
-    </div>
-    <div class="custom">
-      <span class="custom-swatch" class:custom-swatch-chosen={!isPreset}>
+    <ColorSwatches
+      label="Preset colours"
+      colors={PRESETS}
+      selected={preset}
+      onchange={(index) => setSeedColor(PRESETS[index].color)}
+    />
+    <div class="flex items-center gap-4">
+      <span class="color-swatch" class:color-swatch-chosen={preset < 0}>
         <input
           type="color"
-          class="custom-input"
+          class="custom-input size-full cursor-pointer"
           value={theme.seedColor}
           aria-label="Pick a colour of your own"
           oninput={(event) => setSeedColor((event.target as HTMLInputElement).value)}
@@ -195,7 +185,15 @@
           label="Hex code"
           mono
           value={hexInput}
-          maxlength={6}
+          maxlength={7}
+          error={hexInput.length !== 6}
+          supportingText={hexInput.length !== 6 ? "Enter six hex digits." : ""}
+          onkeydown={(event) => {
+            if (event.key === "Escape" && hexInput.length !== 6) {
+              event.preventDefault();
+              hexInput = theme.seedColor.slice(1).toUpperCase();
+            }
+          }}
           spellcheck={false}
           autocomplete="off"
           oninput={onHexInput}
@@ -205,22 +203,22 @@
   </SettingsBlock>
 
   <SettingsBlock label="Palette style">
-    <div class="styles">
+    <div class="styles grid gap-2" role="group" aria-label="Palette style" {@attach choiceGroup}>
       {#each previews as style (style.id)}
         {@const chosen = theme.variant === style.id}
         <button
           type="button"
-          class="style state-layer focus-ring-inner"
+          class="style flex flex-col items-start gap-1 p-3 rounded-medium text-start cursor-pointer state-layer focus-ring-inner"
           aria-pressed={chosen}
           aria-describedby="{uid}-{style.id}"
           onclick={() => setVariant(style.id)}
         >
-          <span class="style-colors" aria-hidden="true">
+          <span class="flex mb-1" aria-hidden="true">
             {#each style.colors as color, index (index)}
-              <span class="style-color" style:--_color={color}></span>
+              <span class="style-color size-6 rounded-full" style:--_color={color}></span>
             {/each}
           </span>
-          <span class="style-name type-label-large">
+          <span class="inline-flex items-center gap-1 type-label-large">
             {style.name}
             <span class="style-check"><Icon name="check" size={18} /></span>
           </span>
@@ -229,103 +227,15 @@
       {/each}
     </div>
   </SettingsBlock>
+  {#snippet note()}
+    <Button variant="text" onclick={reset}><Icon name="restart_alt" />Reset appearance</Button>
+  {/snippet}
 </SettingsSection>
 
 <style>
-  .opacity {
-    display: flex;
-    align-items: center;
-    gap: var(--md-sys-measurement-space150);
-  }
-  .opacity-slider {
-    flex: 1;
-    min-inline-size: 0;
-  }
-
-  /* Swatches: two even rows of eight, 40dp each, spread up to 16dp apart.
-     Where eight in a row would make their 48dp targets overlap they fold
-     into four rows of four (swatch-columns.ts) at the widest spacing, so no
-     row is ragged and no target overlaps another. */
-  .swatches {
-    display: grid;
-    grid-template-columns: repeat(var(--_columns), var(--app-swatch-size));
-    justify-content: space-between;
-    row-gap: var(--md-sys-measurement-space100);
-    max-inline-size: calc(8 * var(--app-swatch-size) + 7 * var(--md-sys-measurement-space200));
-  }
-  .swatches-folded {
-    justify-content: start;
-    column-gap: var(--md-sys-measurement-space200);
-  }
-  .swatch {
-    position: relative;
-    inline-size: var(--app-swatch-size);
-    block-size: var(--app-swatch-size);
-    padding: 0;
-    border: 0;
-    background-color: var(--_color);
-    cursor: pointer;
-  }
-
-  .custom {
-    display: flex;
-    align-items: center;
-    gap: var(--md-sys-measurement-space200);
-  }
-  .custom-swatch {
-    position: relative;
-    display: inline-flex;
-    flex-shrink: 0;
-    inline-size: var(--app-swatch-size);
-    block-size: var(--app-swatch-size);
-  }
-
-  /* The chosen colour is marked by its shape and a ring, not by colour. The
-     swatch morphs from a circle to a rounded square on the spatial spring;
-     its circle is half its side, a length the corner can morph from (never
-     md.sys.shape.corner.full; see fullCornerPx in tokens.ts). The ring is
-     always there, unseen until chosen: it grows out of the swatch's edge as it
-     fades in on the effects spring, and its corner follows the swatch's on
-     the swatch's own spring, so the two stay concentric. */
-  .swatch,
-  .custom-swatch {
-    --_shape: calc(var(--app-swatch-size) / 2);
-    --_ring-gap: var(--md-sys-measurement-space50);
-    border-radius: var(--_shape);
-    transition: border-radius var(--app-motion-spring-fast-spatial);
-  }
-  .swatch[aria-pressed="true"],
-  .custom-swatch-chosen {
-    --_shape: var(--md-sys-shape-corner-medium);
-  }
-  .swatch::after,
-  .custom-swatch::after {
-    content: "";
-    position: absolute;
-    inset: calc(-1 * var(--_ring-gap));
-    border: var(--md-sys-measurement-space25) solid var(--md-sys-color-on-surface);
-    border-radius: calc(var(--_shape) + var(--_ring-gap));
-    opacity: 0;
-    scale: var(--app-selection-mark-enter-scale);
-    pointer-events: none;
-    transition:
-      border-radius var(--app-motion-spring-fast-spatial),
-      opacity var(--app-motion-spring-fast-effects),
-      scale var(--app-motion-spring-fast-effects);
-  }
-  .swatch[aria-pressed="true"]::after,
-  .custom-swatch-chosen::after {
-    opacity: 1;
-    scale: 1;
-  }
   .custom-input {
-    inline-size: 100%;
-    block-size: 100%;
-    padding: 0;
-    border: 0;
     border-radius: inherit;
     background: none;
-    cursor: pointer;
   }
   .custom-input::-webkit-color-swatch-wrapper {
     padding: 0;
@@ -343,22 +253,13 @@
   .styles {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(calc(3 * var(--app-swatch-size)), 1fr));
-    gap: var(--md-sys-measurement-space100);
   }
   .style {
     --state-layer-color: var(--md-sys-color-on-surface);
     --_card: var(--md-sys-color-surface);
-    display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    gap: var(--md-sys-measurement-space50);
-    padding: var(--md-sys-measurement-space150);
     border: var(--md-comp-outlined-card-outline-width) solid var(--md-sys-color-outline-variant);
-    border-radius: var(--md-sys-shape-corner-medium);
     background-color: var(--_card);
     color: var(--md-sys-color-on-surface);
-    text-align: start;
-    cursor: pointer;
     transition:
       border-radius var(--app-motion-spring-fast-spatial),
       background-color var(--app-motion-spring-fast-effects),
@@ -373,26 +274,14 @@
     background-color: var(--_card);
     color: var(--md-sys-color-on-secondary-container);
   }
-  .style-colors {
-    display: flex;
-    margin-block-end: var(--md-sys-measurement-space50);
-  }
   .style-color {
-    inline-size: var(--md-sys-measurement-space300);
-    block-size: var(--md-sys-measurement-space300);
     border: var(--md-sys-measurement-space25) solid var(--_card);
-    border-radius: var(--md-sys-shape-corner-full);
     background-color: var(--_color);
     /* The cut-out between the dots is the card's colour, and fades with it. */
     transition: border-color var(--app-motion-spring-fast-effects);
   }
   .style-color + .style-color {
     margin-inline-start: calc(-1 * var(--md-sys-measurement-space100));
-  }
-  .style-name {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--md-sys-measurement-space50);
   }
   /* The check is always there, so choosing a style moves nothing; it grows
      and fades in with the card's colour. */
@@ -419,12 +308,6 @@
   /* Reduced motion: shapes change at once; the ring, the check and the
      card's colours only fade. */
   @media (prefers-reduced-motion: reduce) {
-    .swatch,
-    .custom-swatch {
-      transition: none;
-    }
-    .swatch::after,
-    .custom-swatch::after,
     .style-check {
       scale: 1;
       transition: opacity var(--app-motion-spring-fast-effects);

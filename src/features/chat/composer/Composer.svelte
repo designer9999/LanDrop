@@ -14,29 +14,43 @@
   itself has none.
 -->
 <script lang="ts">
+  import Dialog from "$lib/ui/Dialog.svelte";
   import Icon from "$lib/ui/Icon.svelte";
   import IconButton from "$lib/ui/IconButton.svelte";
   import { tick } from "svelte";
+  import { EMOJI_PACK, insertEmoji } from "$lib/chat/emoji";
   import AttachmentTray from "./AttachmentTray.svelte";
   import ComposerBanner from "./ComposerBanner.svelte";
   import RecordingBar from "./RecordingBar.svelte";
   import { getClipboardFiles, saveClipboardImage } from "$lib/platform/clipboard";
   import { getFileInfo } from "$lib/platform/files";
-  import { IS_MOBILE } from "$lib/platform/platform";
+  import { IS_ANDROID, IS_MOBILE } from "$lib/platform/platform";
   import { getAppState } from "$lib/state/app-state.svelte";
   import { notify } from "$lib/state/snackbar.svelte";
   import { menu } from "$lib/ui/menu-state.svelte";
+  import { shortcut } from "$lib/ui/commands";
   import { getChatContext } from "../chat-context";
   import { attachPaste, clipboardMedia } from "./paste";
 
   interface Props {
+    picking: boolean;
     peerAlias: string;
-    onpickfiles: () => void;
-    onpickfolder: () => void;
+    onpick: (source: "camera" | "files" | "folder") => void;
     onaddpaths: (paths: string[]) => Promise<void>;
   }
 
-  let { peerAlias, onpickfiles, onpickfolder, onaddpaths }: Props = $props();
+  let { picking, peerAlias, onpick, onaddpaths }: Props = $props();
+
+  let discard = $state<{ path: string; capture: boolean }>();
+  let confirming = $state(false);
+
+  function removeFile(path: string) {
+    const file = draft.files.find((file) => file.path === path);
+    const capture = file?.mediaSource === "capture";
+    if (!file?.voice && !capture) return draft.removeFile(path);
+    discard = { path, capture };
+    confirming = true;
+  }
 
   const app = getAppState();
   const draft = app.draft;
@@ -53,14 +67,21 @@
   const replying = $derived(draft.replyingTo);
   const hasContent = $derived(!!draft.text.trim() || draft.hasFiles);
   // An edit is applied on this device first, so it can be saved while the peer is offline.
-  const canSend = $derived(editing ? !!draft.text.trim() : online && pasting === 0 && hasContent);
-  const fieldDisabled = $derived(!online && !editing && !draft.text);
+  const canSend = $derived(
+    editing ? !!draft.text.trim() : online && !picking && pasting === 0 && hasContent,
+  );
   const showTray = $derived((draft.hasFiles || pasting > 0) && !editing);
   /** A voice note is being recorded (or waits to be sent) in this conversation. */
   const recordingHere = $derived(recorder.engaged && recorder.peerId === app.activeDeviceId);
   /** The action slot records while there is nothing to send. */
   const showRecord = $derived(
-    recorder.available && !editing && !hasContent && pasting === 0 && !recordingHere,
+    online &&
+      !picking &&
+      recorder.available &&
+      !editing &&
+      !hasContent &&
+      pasting === 0 &&
+      !recordingHere,
   );
 
   let recordingBar: RecordingBar | undefined = $state();
@@ -115,8 +136,8 @@
     await started;
   }
 
-  async function discardRecording() {
-    voice.discard();
+  async function reviewRecording() {
+    await voice.keep(true);
     await tick();
     field?.focus();
   }
@@ -163,37 +184,79 @@
     const target = app.activeDeviceId;
     pasting += byteItems.length;
     try {
-      await attachPaste(byteItems, {
-        copiedPaths: async () => (IS_MOBILE ? [] : getClipboardFiles().catch(() => [])),
-        attachPaths: onaddpaths,
-        attachBytes: async (blob) => {
-          const path = await saveClipboardImage(blob, blob.type);
-          app.drafts.addFile(target, path, await getFileInfo(path));
-        },
-        notify,
+      await app.drafts.prepareAttachments(async () => {
+        await attachPaste(byteItems, {
+          copiedPaths: async () => (IS_MOBILE ? [] : getClipboardFiles().catch(() => [])),
+          attachPaths: onaddpaths,
+          attachBytes: async (blob) => {
+            const path = await saveClipboardImage(blob, blob.type);
+            app.drafts.addFile(target, path, await getFileInfo(path));
+          },
+          notify,
+        });
       });
     } finally {
       pasting -= byteItems.length;
     }
   }
 
+  function openEmoji(anchor: HTMLElement) {
+    const input = field;
+    if (!input) return;
+    const { selectionStart, selectionEnd } = input;
+    menu.openAt(anchor, [
+      {
+        kind: "reactions",
+        palette: "insert",
+        reactions: EMOJI_PACK,
+        onreact: (emoji) => {
+          if (!input.isConnected) return;
+          const next = insertEmoji(draft.text, emoji, selectionStart, selectionEnd);
+          draft.text = next.text;
+          void tick().then(() => {
+            if (!IS_MOBILE) input.focus();
+            input.setSelectionRange(next.caret, next.caret);
+          });
+        },
+      },
+    ]);
+  }
+
   function openAttachMenu(anchor: HTMLElement) {
+    if (IS_MOBILE) return onpick("files");
     menu.openAt(anchor, [
       {
         kind: "item",
-        label: IS_MOBILE ? "Photos, videos & files" : "Files",
+        label: "Files",
+        hint: shortcut("files"),
         icon: "attach_file",
-        onselect: onpickfiles,
+        onselect: () => onpick("files"),
       },
-      { kind: "item", label: "Folder", icon: "create_new_folder", onselect: onpickfolder },
+      {
+        kind: "item",
+        label: "Folder",
+        icon: "create_new_folder",
+        onselect: () => onpick("folder"),
+      },
     ]);
   }
 </script>
 
-<div class="composer">
-  <div class="box">
+<div
+  class="shrink-0 w-full mx-auto max-w-(--app-content-max-width) pt-1 pb-3 px-(--md-spec-layout-margin-compact)"
+>
+  {#if !online || picking}
+    <p class="type-body-small text-on-surface-variant px-3 pb-2" role="status">
+      {picking
+        ? "Adding attachments…"
+        : editing
+          ? "Offline. This edit will stay on this device."
+          : "Offline. Drafts stay here until you quit. Send when reconnected."}
+    </p>
+  {/if}
+  <div class="box flex flex-col bg-surface-container-high text-on-surface">
     {#if editing || replying || showTray}
-      <div class="above">
+      <div class="flex flex-col gap-2 pt-3">
         {#if editing || replying}
           <ComposerBanner {editing} {replying} {peerAlias} oncancel={cancelMode} />
         {/if}
@@ -202,27 +265,28 @@
             files={draft.files}
             pending={pasting > 0}
             onopen={(path) => chat.openFilePreview(path)}
-            onremove={(path) => draft.removeFile(path)}
+            onremove={removeFile}
           />
         {/if}
       </div>
     {/if}
 
-    <div class="bar">
+    <div class="flex items-end gap-1 p-2 min-h-(--_height)">
       {#if recordingHere}
         <RecordingBar
           bind:this={recordingBar}
           {recorder}
           onsend={() => void sendRecording()}
-          ondiscard={() => void discardRecording()}
+          onreview={() => void reviewRecording()}
+          ondiscard={() => voice.discard()}
         />
       {:else}
         {#if !editing}
           <IconButton
             title="Attach"
             aria-label="Attach"
-            aria-haspopup="menu"
-            disabled={!online}
+            aria-haspopup={IS_MOBILE ? undefined : "menu"}
+            disabled={picking}
             onclick={(event) => openAttachMenu(event.currentTarget)}
           >
             <Icon name="add" />
@@ -234,24 +298,34 @@
           class="field type-body-large"
           class:field-leading={!!editing}
           rows="1"
-          placeholder={editing
-            ? "Edit your message"
-            : online
-              ? `Message ${peerAlias}`
-              : `${peerAlias} is offline`}
-          disabled={fieldDisabled}
+          placeholder={editing ? "Edit your message" : online ? "Message" : "Write a draft"}
           onkeydown={handleKeydown}
           onpaste={handlePaste}
           aria-label={editing ? "Edit your message" : `Message ${peerAlias}`}
           spellcheck="true"></textarea>
+        <IconButton
+          title="Animated emoji"
+          aria-haspopup="menu"
+          onclick={(event) => openEmoji(event.currentTarget)}
+        >
+          <Icon name="sentiment_satisfied" />
+        </IconButton>
+        {#if IS_ANDROID && !editing}
+          <IconButton
+            title="Camera and gallery"
+            disabled={picking}
+            onclick={() => onpick("camera")}
+          >
+            <Icon name="photo_camera" />
+          </IconButton>
+        {/if}
         <!-- The action slot at the end of the bar: record while the field is
              empty and nothing is attached, send once there is something to send. -->
-        <div class="action" data-composer-action>
+        <div class="flex shrink-0" data-composer-action>
           {#if showRecord}
             <IconButton
               variant="filled"
               title="Record voice message"
-              disabled={!online}
               onclick={(event) => void startRecording(event.detail === 0)}
             >
               <Icon name="mic" filled />
@@ -259,7 +333,7 @@
           {:else}
             <IconButton
               variant="filled"
-              title={editing ? "Save edit (Enter)" : "Send (Enter)"}
+              title={editing ? "Save edit" : IS_MOBILE ? "Send" : "Send (Enter)"}
               aria-label={editing ? "Save edit" : "Send"}
               disabled={!canSend}
               onclick={send}
@@ -273,46 +347,33 @@
   </div>
 </div>
 
+<Dialog
+  bind:open={confirming}
+  role="alertdialog"
+  headline={discard?.capture ? "Delete this capture?" : "Delete this voice message?"}
+  confirmLabel="Delete"
+  onconfirm={() => {
+    if (discard) draft.removeFile(discard.path);
+    confirming = false;
+  }}
+>
+  {discard?.capture
+    ? "This is the only copy. It hasn’t been saved to your gallery."
+    : "This recording will be deleted from your draft and this device."}
+</Dialog>
+
 <style>
-  .composer {
-    flex-shrink: 0;
-    box-sizing: border-box;
-    inline-size: 100%;
-    max-inline-size: var(--app-content-max-width);
-    margin-inline: auto;
-    padding: var(--md-sys-measurement-space50) var(--md-spec-layout-margin-compact)
-      var(--md-sys-measurement-space150);
-  }
   /* One container: as tall as a text field, and as round as a field of that
      height is when fully rounded, so it keeps that corner when it grows. */
   .box {
     --_height: var(--md-comp-outlined-text-field-container-height);
-    display: flex;
-    flex-direction: column;
     border-radius: calc(var(--_height) / 2);
-    background-color: var(--md-sys-color-surface-container-high);
-    color: var(--md-sys-color-on-surface);
     outline: var(--md-comp-outlined-text-field-outline-width) solid transparent;
     outline-offset: calc(-1 * var(--md-comp-outlined-text-field-outline-width));
     transition: outline-color var(--app-motion-spring-fast-effects);
   }
   .box:has(.field:focus-visible) {
     outline-color: var(--md-sys-color-primary);
-  }
-  /* What sits on top of the bar: the banner, then the tray. */
-  .above {
-    display: flex;
-    flex-direction: column;
-    gap: var(--md-sys-measurement-space100);
-    padding-block-start: var(--md-sys-measurement-space150);
-  }
-  .bar {
-    display: flex;
-    align-items: flex-end;
-    gap: var(--md-sys-measurement-space50);
-    min-block-size: var(--_height);
-    padding: var(--md-sys-measurement-space100);
-    box-sizing: border-box;
   }
   .field {
     flex: 1;
@@ -337,12 +398,5 @@
   }
   .field::placeholder {
     color: var(--md-sys-color-on-surface-variant);
-  }
-  .field:disabled {
-    cursor: not-allowed;
-  }
-  .action {
-    display: flex;
-    flex-shrink: 0;
   }
 </style>

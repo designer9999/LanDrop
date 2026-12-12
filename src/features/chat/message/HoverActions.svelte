@@ -6,7 +6,7 @@
 <script lang="ts">
   import Icon from "$lib/ui/Icon.svelte";
   import IconButton from "$lib/ui/IconButton.svelte";
-  import { QUICK_REACTIONS } from "$lib/state/model";
+  import { QUICK_REACTIONS } from "$lib/chat/emoji";
   import { menu } from "$lib/ui/menu-state.svelte";
 
   interface Props {

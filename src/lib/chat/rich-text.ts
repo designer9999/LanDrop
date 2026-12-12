@@ -254,3 +254,23 @@ export function isEmojiOnly(text: string): boolean {
   ];
   return segments.length > 0 && segments.length <= 3 && !/^[\d#*]+$/.test(stripped);
 }
+
+/** Plain text remains available while the highlighter loads or if it fails. */
+export function highlight(lang: string, code: string) {
+  return (node: HTMLElement) => {
+    let cancelled = false;
+    node.textContent = code;
+    loadHighlighter()
+      .then((hljs) => {
+        if (cancelled) return;
+        node.textContent = code;
+        node.removeAttribute("data-highlighted");
+        node.className = lang && hljs.getLanguage(lang) ? `language-${lang}` : "";
+        hljs.highlightElement(node);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  };
+}

@@ -38,9 +38,11 @@
   const others = $derived(files.filter((f) => !media.includes(f) && !f.voice));
 </script>
 
-<ul class="tray" aria-label="Attachments to send">
+<ul class="flex gap-2 px-3 pb-1 overflow-x-auto" aria-label="Attachments to send">
   {#each voiceNotes as file (file.path)}
-    <li class="card voice inset-tint enter-rise">
+    <li
+      class="attachment flex items-center gap-1 ps-2 pe-1 w-(--app-voice-player-width) inset-tint enter-rise"
+    >
       <AudioMessage
         compact
         attachment={{ name: nameOf(file), path: file.path, type: "audio", voice: file.voice }}
@@ -61,12 +63,12 @@
   {/each}
   {#each media as file (file.path)}
     {@const name = nameOf(file)}
-    <li class="tile enter-rise">
+    <li class="attachment w-(--app-attachment-tile-size) enter-rise">
       <MediaThumb
         attachment={{ name, path: file.path, type: attachmentType(name) }}
         onopen={() => onopen(file.path)}
       />
-      <span class="tile-remove">
+      <span class="absolute top-1 end-1 inline-flex">
         <IconButton
           size="xsmall"
           variant="tonal"
@@ -82,7 +84,7 @@
   {#each others as file (file.path)}
     {@const name = nameOf(file)}
     {@const folder = file.info?.type === "folder"}
-    <li class="card enter-rise">
+    <li class="attachment w-(--app-attachment-card-width) enter-rise">
       <FileCard
         icon={fileIcon(name, folder)}
         {name}
@@ -108,54 +110,20 @@
     </li>
   {/each}
   {#if pending}
-    <li class="tile tile-pending">
+    <li
+      class="attachment w-(--app-attachment-tile-size) grid place-items-center bg-surface-container-highest"
+    >
       <LoadingIndicator size={32} aria-label="Adding the pasted image" />
     </li>
   {/if}
 </ul>
 
 <style>
-  .tray {
-    display: flex;
-    align-items: stretch;
-    gap: var(--md-sys-measurement-space100);
-    margin: 0;
-    padding: 0 var(--md-sys-measurement-space150) var(--md-sys-measurement-space50);
-    list-style: none;
-    overflow-x: auto;
-  }
-  .tile,
-  .card {
+  .attachment {
     position: relative;
     flex-shrink: 0;
     block-size: var(--app-attachment-tile-size);
     border-radius: var(--md-sys-shape-corner-medium);
     overflow: hidden;
-  }
-  .tile {
-    inline-size: var(--app-attachment-tile-size);
-  }
-  .card {
-    inline-size: var(--app-attachment-card-width);
-  }
-  .voice {
-    inline-size: var(--app-voice-player-width);
-    display: flex;
-    align-items: center;
-    gap: var(--md-sys-measurement-space50);
-    padding-inline: var(--md-sys-measurement-space100) var(--md-sys-measurement-space50);
-    box-sizing: border-box;
-  }
-  .tile-pending {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    background-color: var(--md-sys-color-surface-container-highest);
-  }
-  .tile-remove {
-    position: absolute;
-    inset-block-start: var(--md-sys-measurement-space50);
-    inset-inline-end: var(--md-sys-measurement-space50);
-    display: inline-flex;
   }
 </style>

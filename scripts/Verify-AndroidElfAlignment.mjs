@@ -9,6 +9,25 @@ import process from "node:process";
 import { pathToFileURL } from "node:url";
 
 const PAGE_SIZE = 0x4000n;
+const roundUp = (value, size) => ((value + size - 1n) / size) * size;
+
+// Android's dedicated RELRO layout (example 4 in the page-size guide). Some
+// linkers include the last 4 KB page's zero padding in RELRO MemSiz only.
+// Require identical file ranges and reject even a single byte of writable
+// data in the pages the linker rounds out to protect.
+function isolatedRelro(relro, writable) {
+  const first = relro.start - (relro.start % PAGE_SIZE);
+  const last = roundUp(relro.end, PAGE_SIZE);
+  const overlapping = writable.filter((load) => load.start < last && load.end > first);
+  if (overlapping.length !== 1) return false;
+  const [load] = overlapping;
+  return (
+    load.start === relro.start &&
+    load.offset === relro.offset &&
+    load.fileSize === relro.fileSize &&
+    (load.end === relro.end || roundUp(load.end, 0x1000n) === relro.end)
+  );
+}
 
 export function verifyReadelf(output, label = "ELF library") {
   if (
@@ -20,37 +39,42 @@ export function verifyReadelf(output, label = "ELF library") {
   }
   const failures = [];
   let loadCount = 0;
-  let relroCount = 0;
+  const protections = [];
+  const writable = [];
   for (const line of output.split(/\r?\n/)) {
     if (!/^\s*(LOAD|GNU_RELRO)\b/.test(line)) continue;
     const match = line.match(
-      /^\s*(LOAD|GNU_RELRO)\s+(0x[\da-f]+)\s+(0x[\da-f]+)\s+(0x[\da-f]+)\s+(0x[\da-f]+)\s+(0x[\da-f]+)\s+[RWE ]+\s+(0x[\da-f]+)\s*$/i,
+      /^\s*(LOAD|GNU_RELRO)\s+(0x[\da-f]+)\s+(0x[\da-f]+)\s+(0x[\da-f]+)\s+(0x[\da-f]+)\s+(0x[\da-f]+)\s+([RWE ]+)\s+(0x[\da-f]+)\s*$/i,
     );
     if (!match) throw new Error(`${label}: unrecognized program-header format`);
-    const [, type, offsetText, virtualText, , , memoryText, alignmentText] = match;
+    const [, type, offsetText, virtualText, , fileText, memoryText, flags, alignmentText] = match;
     const offset = BigInt(offsetText);
     const virtual = BigInt(virtualText);
     const memory = BigInt(memoryText);
     const alignment = BigInt(alignmentText);
+    const range = { start: virtual, end: virtual + memory, offset, fileSize: BigInt(fileText) };
+    if (range.fileSize > memory) failures.push(`${type} file size exceeds memory size`);
     if (type === "LOAD") {
       loadCount++;
+      if (flags.includes("W")) writable.push(range);
       if (alignment < PAGE_SIZE || (alignment & (alignment - 1n)) !== 0n) {
         failures.push(`LOAD alignment ${alignmentText} is not a power of two >=0x4000`);
       } else if (offset % alignment !== virtual % alignment) {
         failures.push("LOAD file offset and virtual address are not congruent for their alignment");
       }
     } else {
-      relroCount++;
-      const remainder = (virtual + memory) % PAGE_SIZE;
-      if (remainder !== 0n) {
-        failures.push(`GNU_RELRO end is not 16 KB aligned (remainder 0x${remainder.toString(16)})`);
-      }
+      protections.push(range);
+    }
+  }
+  for (const relro of protections) {
+    if (relro.end % PAGE_SIZE !== 0n && !isolatedRelro(relro, writable)) {
+      failures.push("GNU_RELRO end is neither 16 KB aligned nor isolated from writable data");
     }
   }
   if (loadCount === 0) failures.push("no LOAD segments found");
   // No RELRO segment is trivially page-compatible, not evidence of RELRO hardening.
   if (failures.length) throw new Error(`${label}: ${failures.join("; ")}`);
-  return { loadCount, relroCount };
+  return { loadCount, relroCount: protections.length };
 }
 
 export function selectArm64Libraries(listing) {
@@ -125,7 +149,7 @@ function main(args) {
   const results = verifyApk(options);
   for (const result of results) {
     console.log(
-      `PASS ${result.library}: ${result.loadCount} LOAD segments >=16 KB; ${result.relroCount} RELRO segment ends aligned`,
+      `PASS ${result.library}: ${result.loadCount} LOAD segments >=16 KB; ${result.relroCount} RELRO segments page-compatible`,
     );
   }
   console.log(

@@ -63,11 +63,14 @@ pub fn run() {
     {
         builder = builder.plugin(
             tauri::plugin::Builder::<tauri::Wry, ()>::new("file-helper")
-                .setup(|_app, api| {
-                    api.register_android_plugin(
+                .setup(|app, api| {
+                    use tauri::Manager;
+
+                    let helper = api.register_android_plugin(
                         "io.github.designer9999.landrop",
                         "FileHelperPlugin",
                     )?;
+                    app.manage(helper);
                     Ok(())
                 })
                 .build(),

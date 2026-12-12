@@ -873,6 +873,20 @@ export const appDistance = {
   "enter-medium": 24,
 } as const;
 
+/** Illustration colours for the small set of hand-drawn message faces. */
+export const emojiInk = {
+  light: "#fff594",
+  sun: "#ffce39",
+  shade: "#ff9824",
+  cheek: "#ff8052",
+  ink: "#442238",
+  tongue: "#ff637a",
+  heart: "#ff3459",
+  ruby: "#dc164d",
+  water: "#42bdff",
+  white: "#ffffff",
+} as const;
+
 export const appValues = {
   /** Widest a column of settings or reading text grows. */
   "content-max-width": dp(760),
@@ -910,8 +924,8 @@ export const appValues = {
    */
   "inset-tint-opacity": 0.08,
   "track-tint-opacity": 0.24,
-  /** A veil over a picture, behind text drawn on it. */
-  "media-veil-opacity": 0.72,
+  /** Keep time and duration readable over both black and white images. */
+  "media-veil-opacity": 0.9,
 
   // ── The conversation ──
   // Chat bubbles, the composer and the device strip are not Material

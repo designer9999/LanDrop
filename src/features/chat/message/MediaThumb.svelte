@@ -12,6 +12,7 @@
   import { onDestroy } from "svelte";
   import Icon from "$lib/ui/Icon.svelte";
   import { getMediaUrl, getThumbnail, releaseMediaUrl } from "$lib/platform/media";
+  import { IS_WINDOWS } from "$lib/platform/platform";
   import type { MessageAttachment } from "$lib/state/model";
   import { formatDuration } from "$lib/utils/video-utils";
 
@@ -33,9 +34,34 @@
   let loaded = $state(false);
   let duration = $state(0);
   let aspect = $state<number | null>(null);
+  let preview: HTMLVideoElement | undefined = $state();
+  let hovering = $state(false);
+  let playing = $state(false);
 
   const isVideo = $derived(attachment.type === "video");
   const kind = $derived(isVideo ? "video" : "picture");
+
+  function stopPreview() {
+    hovering = false;
+  }
+
+  // A pointer can arrive before the URL or metadata. Pause in place so a
+  // second hover resumes the clip. The full viewer owns sound and seeking.
+  $effect(() => {
+    if (!hovering || !preview || !loaded) return;
+    const video = preview;
+    video.muted = true;
+    void video.play().catch(() => {
+      // Leaving during startup interrupts play. Clicking still opens the viewer.
+    });
+    window.addEventListener("blur", stopPreview);
+    document.addEventListener("visibilitychange", stopPreview);
+    return () => {
+      video.pause();
+      window.removeEventListener("blur", stopPreview);
+      document.removeEventListener("visibilitychange", stopPreview);
+    };
+  });
 
   $effect(() => {
     if (!host) return;
@@ -95,8 +121,14 @@
   class:thumb-loaded={loaded}
   style:aspect-ratio={large && aspect ? Math.min(Math.max(aspect, 0.6), 2.2) : null}
   aria-label="Open {kind} {attachment.name}{more > 0 ? `, and ${more} more` : ''}"
+  onpointerenter={(event) => {
+    hovering = IS_WINDOWS && isVideo && event.pointerType === "mouse";
+  }}
+  onpointerleave={stopPreview}
+  onpointercancel={stopPreview}
   onclick={(event) => {
     event.stopPropagation();
+    stopPreview();
     onopen?.();
   }}
 >
@@ -107,11 +139,15 @@
     </span>
   {:else if src && isVideo}
     <video
+      bind:this={preview}
       src="{src}#t=0.1"
       preload="metadata"
       muted
+      loop={IS_WINDOWS}
       playsinline
       tabindex="-1"
+      onplaying={() => (playing = true)}
+      onpause={() => (playing = false)}
       onloadedmetadata={(event) => {
         const video = event.currentTarget;
         duration = video.duration;
@@ -137,7 +173,9 @@
     />
   {/if}
   {#if isVideo && !failed && more === 0}
-    <span class="thumb-play media-veil"><Icon name="play_arrow" filled /></span>
+    {#if !hovering || !playing}
+      <span class="thumb-play media-veil"><Icon name="play_arrow" filled /></span>
+    {/if}
     {#if Number.isFinite(duration) && duration > 0}
       <span class="thumb-duration media-veil type-body-small">{formatDuration(duration)}</span>
     {/if}

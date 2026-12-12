@@ -15,8 +15,10 @@ import { SettingsState } from "./settings.svelte";
 
 export class AppState {
   readonly devices = new DevicesState();
-  readonly messages = new MessagesState();
   readonly drafts = new DraftsState();
+  readonly messages: MessagesState = new MessagesState(() =>
+    this.drafts.reconcile((id) => this.messages.get(id)),
+  );
   readonly readMarkers = new ReadMarkersState();
   readonly settings = new SettingsState();
   readonly logs = new LogsState();
@@ -34,8 +36,8 @@ export class AppState {
   // ── Derived across slices ──
   readonly activeDevice = $derived(this.devices.get(this.activeDeviceId) ?? null);
   readonly activeDeviceOnline = $derived(this.activeDevice?.online ?? false);
-  /** Every device that is online or has history, most recent activity first. */
-  readonly conversations = $derived(
+  // Keep the history pass independent of draft keystrokes.
+  readonly #threads = $derived(
     buildConversations(
       this.devices.all,
       this.messages.all,
@@ -43,6 +45,17 @@ export class AppState {
       this.activeView === "transfer" ? this.activeDeviceId : null,
     ),
   );
+  readonly conversations = $derived.by(() => {
+    const drafts = this.devices.all
+      .filter(
+        ({ id, online }) =>
+          !online &&
+          !this.drafts.isEmpty(id) &&
+          !this.#threads.some(({ device }) => device.id === id),
+      )
+      .map((device) => ({ device, last: undefined, unread: 0 }));
+    return [...this.#threads, ...drafts];
+  });
   readonly totalUnread = $derived(
     this.conversations.reduce((sum, conversation) => sum + conversation.unread, 0),
   );
@@ -53,6 +66,9 @@ export class AppState {
     (id) => this.messages.get(id),
   );
 
+  // A deliberate Back to the list must survive the next discovery event.
+  #choosingDevice = false;
+
   /**
    * A device was discovered, or discovered again by another route. The first
    * device that appears is opened when nothing else is — unless files are
@@ -60,16 +76,31 @@ export class AppState {
    */
   upsertDevice(peer: Omit<DiscoveredPeer, "port">) {
     this.devices.upsert(peer);
-    if (!this.activeDeviceId && this.drafts.isEmpty(null)) {
-      this.setActiveDevice(peer.id, { adoptUnassigned: false });
+    this.autoOpen(peer.id);
+  }
+
+  autoOpen(id: string) {
+    if (
+      !this.#choosingDevice &&
+      this.activeView === "transfer" &&
+      !this.activeDeviceId &&
+      this.drafts.isEmpty(null)
+    ) {
+      this.setActiveDevice(id, { adoptUnassigned: false });
     }
   }
 
-  /** Open a conversation. Offline devices open read-only so their history is reachable. */
+  showDeviceList() {
+    this.setActiveDevice(null);
+    this.#choosingDevice = true;
+  }
+
+  /** Open a conversation. Offline history and local drafts stay available. */
   setActiveDevice(id: string | null, { adoptUnassigned = true } = {}) {
     const nextId = this.devices.get(id)?.id ?? null;
     if (nextId !== this.activeDeviceId && this.activeDeviceId) this.markRead(this.activeDeviceId);
     if (adoptUnassigned && nextId) this.drafts.adoptUnassigned(nextId);
+    this.#choosingDevice = false;
     this.activeDeviceId = nextId;
     this.messageSearch = "";
     this.starredOnly = false;
@@ -82,10 +113,10 @@ export class AppState {
    * Drafts belong to their own conversation, so switching never discards or
    * retargets anything. False when the device is no longer known.
    */
-  openConversation(peerId: string): boolean {
+  openConversation(peerId: string, adoptUnassigned = true): boolean {
     if (!this.devices.get(peerId)) return false;
     this.activeView = "transfer";
-    this.setActiveDevice(peerId);
+    this.setActiveDevice(peerId, { adoptUnassigned });
     return true;
   }
 
@@ -118,7 +149,7 @@ export class AppState {
   #removeDevice(id: string) {
     this.devices.remove(id);
     this.drafts.forget(id);
-    if (this.activeDeviceId === id) this.activeDeviceId = null;
+    if (this.activeDeviceId === id) this.setActiveDevice(null);
   }
 }
 

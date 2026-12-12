@@ -19,6 +19,9 @@
   import { tick } from "svelte";
   import Divider from "./Divider.svelte";
   import Icon from "./Icon.svelte";
+  import Emoji from "./Emoji.svelte";
+  import { EMOJI, EMOJI_PACK, animatedGlyph } from "$lib/chat/emoji";
+  import { tooltip } from "./tooltip-state.svelte";
   import { menu, placeMenu, type MenuItem } from "./menu-state.svelte";
   import { portal } from "./portal";
 
@@ -28,9 +31,14 @@
   let origin = $state("top left");
 
   const request = $derived(menu.current);
+  const palette = $derived(
+    request?.entries.some((entry) => entry.kind === "reactions" && entry.palette),
+  );
+  let viewportHeight = $state(window.innerHeight);
 
   $effect(() => {
     if (!request) return;
+    void viewportHeight;
     // Measure after render, then keep the surface fully inside the window.
     void tick().then(() => {
       if (!surface || !request) return;
@@ -57,15 +65,26 @@
     }
     // Tab moves like the arrows: focus never leaves an open menu for the page
     // behind it.
-    const forward = event.key === "ArrowDown" || (event.key === "Tab" && !event.shiftKey);
-    const backward = event.key === "ArrowUp" || (event.key === "Tab" && event.shiftKey);
+    const reaction = (event.target as HTMLElement)?.closest?.(".menu-reactions");
+    const forward =
+      (reaction && event.key === "ArrowRight") ||
+      event.key === "ArrowDown" ||
+      (event.key === "Tab" && !event.shiftKey);
+    const backward =
+      (reaction && event.key === "ArrowLeft") ||
+      event.key === "ArrowUp" ||
+      (event.key === "Tab" && event.shiftKey);
     if (!forward && !backward && event.key !== "Home" && event.key !== "End") return;
     event.preventDefault();
-    const items = [...surface.querySelectorAll<HTMLElement>("[data-menu-item]:not([disabled])")];
+    const scope = reaction && ["ArrowLeft", "ArrowRight"].includes(event.key) ? reaction : surface;
+    const items = [...scope.querySelectorAll<HTMLElement>("[data-menu-item]:not([disabled])")];
     if (items.length === 0) return;
     const index = items.indexOf(document.activeElement as HTMLElement);
     let next = 0;
-    if (forward) next = (index + 1) % items.length;
+    if (palette && (event.key === "ArrowUp" || event.key === "ArrowDown")) {
+      const step = event.key === "ArrowUp" ? -5 : 5;
+      next = (index + step + items.length) % items.length;
+    } else if (forward) next = (index + 1) % items.length;
     else if (backward) next = index <= 0 ? items.length - 1 : index - 1;
     else if (event.key === "End") next = items.length - 1;
     items[next].focus();
@@ -79,67 +98,112 @@
 <svelte:window
   onkeydown={handleKeydown}
   onpointerdowncapture={handlePointerDown}
-  onresize={() => request && menu.close()}
+  onresize={() => {
+    if (palette) viewportHeight = window.innerHeight;
+    else if (request) menu.close();
+  }}
   onblur={() => request && menu.close()}
 />
 
 {#if request}
   <!-- This element stays here; the menu itself moves to <body>. -->
   <div hidden>
-    <div
-      bind:this={surface}
-      class="menu"
-      class:menu-upward={origin.startsWith("bottom")}
-      role="menu"
-      tabindex="-1"
-      data-modal-layer
-      data-floating-layer
-      style:left="{left}px"
-      style:top="{top}px"
-      oncontextmenu={(event) => event.preventDefault()}
-      {@attach portal}
-    >
-      {#each request.entries as entry, index (index)}
-        {#if entry.kind === "divider"}
-          <div class="menu-divider"><Divider role="separator" /></div>
-        {:else if entry.kind === "item"}
-          <button
-            type="button"
-            class="menu-item state-layer focus-ring-inner"
-            class:menu-item-danger={entry.danger}
-            class:menu-item-selected={entry.selected}
-            role={entry.selected === undefined ? "menuitem" : "menuitemcheckbox"}
-            aria-checked={entry.selected}
-            data-menu-item
-            disabled={entry.disabled}
-            onclick={() => select(entry)}
-          >
-            {#if entry.icon}<Icon name={entry.icon} filled={entry.selected} />{/if}
-            <span class="menu-label">{entry.label}</span>
-            {#if entry.hint}<span class="menu-hint">{entry.hint}</span>{/if}
-          </button>
-        {:else}
-          <div class="menu-reactions" role="group" aria-label="Reactions">
-            {#each entry.reactions as emoji (emoji)}
-              <button
-                type="button"
-                class="menu-reaction state-layer focus-ring-inner"
-                class:menu-reaction-selected={entry.selected === emoji}
-                data-menu-item
-                aria-label="React {emoji}"
-                aria-pressed={entry.selected === emoji}
-                onclick={() => {
-                  menu.close();
-                  entry.onreact(emoji);
-                }}
-              >
-                {emoji}
-              </button>
-            {/each}
-          </div>
-        {/if}
-      {/each}
-    </div>
+    <section aria-label="Available actions" data-floating-layer {@attach portal}>
+      <div
+        bind:this={surface}
+        class="menu"
+        class:menu-upward={origin.startsWith("bottom")}
+        role="menu"
+        aria-label={palette ? "Emoji" : "Actions"}
+        tabindex="-1"
+        data-modal-layer
+        style:left="{left}px"
+        style:top="{top}px"
+        oncontextmenu={(event) => event.preventDefault()}
+      >
+        {#each request.entries as entry, index (index)}
+          {#if entry.kind === "divider"}
+            <div class="menu-divider"><Divider role="separator" /></div>
+          {:else if entry.kind === "item"}
+            <button
+              type="button"
+              class="menu-item state-layer focus-ring-inner"
+              class:menu-item-danger={entry.danger}
+              class:menu-item-selected={entry.selected}
+              role={entry.selected === undefined ? "menuitem" : "menuitemcheckbox"}
+              aria-checked={entry.selected}
+              data-menu-item
+              disabled={entry.disabled}
+              onclick={() => select(entry)}
+            >
+              {#if entry.icon}<Icon name={entry.icon} filled={entry.selected} />{/if}
+              <span class="menu-label">{entry.label}</span>
+              {#if entry.hint}<span class="menu-hint">{entry.hint}</span>{/if}
+            </button>
+          {:else}
+            {@const insert = entry.palette === "insert"}
+            {#if entry.palette}
+              <div class="flex items-center gap-2 px-3 py-2 text-primary type-title-small">
+                <Icon name="auto_awesome" size={20} />{insert
+                  ? "Animated emoji"
+                  : "Choose a reaction"}
+              </div>
+            {/if}
+            <div
+              class="menu-reactions"
+              class:palette={!!entry.palette}
+              role="group"
+              aria-label={insert ? "Insert emoji" : "Reactions"}
+            >
+              {#each entry.reactions as emoji (emoji)}
+                {@const glyph = animatedGlyph(emoji)}
+                {@const label = glyph ? EMOJI[glyph][0] : emoji}
+                <button
+                  type="button"
+                  class="menu-reaction state-layer focus-ring-inner"
+                  class:menu-reaction-selected={entry.selected === emoji}
+                  data-menu-item
+                  aria-label={insert ? "Insert " + label : "React " + emoji}
+                  role={insert ? "menuitem" : "menuitemcheckbox"}
+                  aria-checked={insert ? undefined : entry.selected === emoji}
+                  {@attach tooltip(label)}
+                  onclick={() => {
+                    menu.close();
+                    entry.onreact(emoji);
+                  }}
+                >
+                  <Emoji {emoji} />
+                </button>
+              {/each}
+              {#if !entry.palette}
+                <button
+                  type="button"
+                  class="menu-reaction state-layer focus-ring-inner"
+                  data-menu-item
+                  aria-label="More reactions"
+                  role="menuitem"
+                  onclick={() => {
+                    if (request)
+                      menu.current = {
+                        ...request,
+                        entries: [{ ...entry, reactions: EMOJI_PACK, palette: "react" }],
+                      };
+                  }}
+                  {@attach tooltip("More reactions")}
+                >
+                  <Icon name="expand_more" size={20} />
+                </button>
+              {/if}
+            </div>
+            {#if insert}
+              <p class="type-body-small text-on-surface-variant text-center py-2">
+                Send one on its own for animation.
+              </p>
+            {/if}
+          {/if}
+        {/each}
+      </div>
+    </section>
   </div>
 {/if}
 
@@ -297,14 +361,29 @@
     display: flex;
     flex-shrink: 0;
     gap: var(--md-comp-menus-gap);
-    padding: var(--md-sys-measurement-space50) var(--md-sys-measurement-space75);
+    padding-block: var(--md-sys-measurement-space50);
+  }
+  .menu:has(.menu-reactions) {
+    inline-size: min(
+      var(--md-spec-menu-container-max-width),
+      calc(100vw - 2 * var(--app-window-inset))
+    );
+  }
+  .menu-reactions.palette {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    padding-inline: var(--md-sys-measurement-space75);
+  }
+  .palette .menu-reaction {
+    block-size: var(--md-spec-target-size);
+    font-size: var(--md-sys-typescale-headline-medium-size);
   }
   .menu-reaction {
     flex: 1;
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    min-inline-size: var(--md-comp-icon-button-small-container-height);
+    min-inline-size: 0;
     block-size: var(--md-comp-icon-button-small-container-height);
     padding: 0;
     border: 0;

@@ -59,11 +59,11 @@ export class VoiceNotes {
    * Stop and keep the recording as a draft attachment of the conversation it
    * was made in: the user left it, or the app went out of sight.
    */
-  keep(): Promise<void> {
+  keep(retryable = false): Promise<void> {
     return this.#hand(async (recording, file) => {
       this.recorder.take();
       this.#app.drafts.addFile(recording.peerId, file.path, file.info, file.voice);
-    }, false);
+    }, retryable);
   }
 
   /** Stop and throw the recording away. */
@@ -73,8 +73,8 @@ export class VoiceNotes {
 
   /**
    * Stop, save and pass the recording on. A recording too short to keep
-   * ends here. When it cannot be saved: a send leaves it ready in the bar to
-   * try again; a keep has nowhere to show it and says it was lost.
+   * ends here. When it cannot be saved: a send or review leaves it in the
+   * bar to try again. A background save has nowhere to show the recording.
    */
   #hand(
     destination: (recording: VoiceRecording, file: SelectedFile) => Promise<void>,

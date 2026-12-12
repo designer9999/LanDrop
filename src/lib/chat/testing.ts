@@ -23,7 +23,7 @@ export interface FakeWorld {
   focused: boolean;
   /** The monotonic clock, in milliseconds. */
   now: number;
-  /** An app update is downloading or installing. */
+  /** An app update is installing. */
   updating: boolean;
   /** A voice note is recording or playing. */
   audioBusy?: boolean;

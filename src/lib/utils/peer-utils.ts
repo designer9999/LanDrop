@@ -17,3 +17,14 @@ export function peerRouteDescription(device: DiscoveredDevice): string {
   }
   return route;
 }
+
+/** Find the same device by name, route or address anywhere a recipient is chosen. */
+export function matchesDevice(device: DiscoveredDevice, query: string): boolean {
+  const term = query.trim().toLowerCase();
+  return (
+    !term ||
+    [device.alias, device.ip, device.lanIp, device.tailscaleIp, peerRouteDescription(device)].some(
+      (value) => value?.toLowerCase().includes(term),
+    )
+  );
+}

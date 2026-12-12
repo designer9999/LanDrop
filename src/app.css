@@ -26,6 +26,9 @@
    is cleared first: a class from outside the Material scale (rounded-2xl,
    text-lg, bg-red-500, shadow-md, ease-in) does not compile to anything. */
 @theme inline {
+  /* Tailwind spacing steps follow Material's 4dp increment. */
+  --spacing: var(--md-sys-measurement-space50);
+
   /* Colour roles: md.sys.color.* */
   --color-*: initial;
   --color-primary: var(--md-sys-color-primary);
@@ -372,7 +375,7 @@
    on every focusable element below, sits outside the edge. */
 @utility focus-ring-inner {
   &:focus-visible {
-    outline-offset: var(--md-sys-state-focus-indicator-inner-offset);
+    --_focus-offset: var(--md-sys-state-focus-indicator-inner-offset);
   }
 }
 
@@ -440,7 +443,7 @@ body {
    the component token sets give it (md.sys.color.secondary). */
 :where(button, a, input, textarea, select, summary, [tabindex]):focus-visible {
   outline: var(--md-sys-state-focus-indicator-thickness) solid var(--md-sys-color-secondary);
-  outline-offset: var(--md-sys-state-focus-indicator-outer-offset);
+  outline-offset: var(--_focus-offset, var(--md-sys-state-focus-indicator-outer-offset));
 }
 
 ::selection {
@@ -489,6 +492,23 @@ body {
   }
 }
 
+@utility segmented-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--md-comp-list-segmented-gap);
+  border-radius: var(--md-comp-list-container-shape);
+  overflow: hidden;
+}
+
+@utility app-bar {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  min-height: var(--md-comp-app-bar-small-container-height);
+  padding-inline: var(--md-comp-app-bar-search-leading-space);
+  gap: var(--md-sys-measurement-space100);
+}
+
 /* ── 5. App patterns ───────────────────────────────────────────────────── */
 
 /* Something small appearing in place (a banner, a tile, a floating button):
@@ -533,6 +553,13 @@ body {
     transparent
   );
   color: var(--md-sys-color-inverse-on-surface);
+}
+
+/* Keep feedback clear of the composer. */
+body:has([data-composer-action]):not(:has([data-modal-layer])) {
+  --snackbar-inset: calc(
+    var(--md-comp-outlined-text-field-container-height) + var(--md-sys-measurement-space300)
+  );
 }
 
 /* Code highlighted by highlight.js, in a chat bubble or the file preview. */
@@ -581,4 +608,51 @@ body {
 }
 .hljs-deletion {
   color: var(--md-sys-color-error);
+}
+
+/* A ring and a shape change keep colour choices legible on any palette. */
+.color-swatch {
+  position: relative;
+  display: inline-flex;
+  flex-shrink: 0;
+  inline-size: var(--app-swatch-size);
+  block-size: var(--app-swatch-size);
+  cursor: pointer;
+  --_shape: calc(var(--app-swatch-size) / 2);
+  --_ring-gap: var(--md-sys-measurement-space50);
+  border-radius: var(--_shape);
+  transition: border-radius var(--app-motion-spring-fast-spatial);
+}
+.color-swatch[aria-pressed="true"],
+.color-swatch-chosen {
+  --_shape: var(--md-sys-shape-corner-medium);
+}
+.color-swatch::after {
+  content: "";
+  position: absolute;
+  inset: calc(-1 * var(--_ring-gap));
+  border: var(--md-sys-measurement-space25) solid var(--md-sys-color-on-surface);
+  border-radius: calc(var(--_shape) + var(--_ring-gap));
+  opacity: 0;
+  scale: var(--app-selection-mark-enter-scale);
+  pointer-events: none;
+  transition:
+    border-radius var(--app-motion-spring-fast-spatial),
+    opacity var(--app-motion-spring-fast-effects),
+    scale var(--app-motion-spring-fast-effects);
+}
+.color-swatch[aria-pressed="true"]::after,
+.color-swatch-chosen::after {
+  opacity: 1;
+  scale: 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .color-swatch {
+    transition: none;
+  }
+  .color-swatch::after {
+    scale: 1;
+    transition: opacity var(--app-motion-spring-fast-effects);
+  }
 }

@@ -212,8 +212,18 @@
     font: var(--md-sys-typescale-body-medium);
     letter-spacing: var(--md-sys-typescale-body-medium-tracking);
   }
+  /* Let settings descriptions wrap without truncating an explanation or path. */
+  :global([data-settings]) .list-item-label,
+  :global([data-settings]) .list-item-supporting {
+    display: block;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  :global([data-settings]) .list-item-disabled .list-item-supporting {
+    color: var(--md-sys-color-on-surface-variant);
+  }
   /* Three lines: the supporting text takes the two below the label. */
-  .list-item-lines-3 .list-item-supporting {
+  .list-item-lines-3:not(:global([data-settings] *)) .list-item-supporting {
     display: -webkit-box;
     -webkit-box-orient: vertical;
     -webkit-line-clamp: 2;

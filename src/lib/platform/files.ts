@@ -1,5 +1,6 @@
 /** Files on this device: what they are, previews, opening them, pickers, history copies. */
 import { invokeCommand } from "./bridge";
+import { downloadDir, homeDir } from "@tauri-apps/api/path";
 import { open } from "@tauri-apps/plugin-dialog";
 import { contentFileInfo, isContentUri, openWithFileProvider } from "./android";
 import { IS_MOBILE } from "./platform";
@@ -28,10 +29,17 @@ export async function readFilePreview(path: string, maxLines?: number): Promise<
   return invokeCommand<FilePreview>("read_file_preview", { path, maxLines });
 }
 
-/** Open a file or folder with the system's default app. */
+/** Open a desktop folder, or send a mobile file to the system viewer. */
 export async function openFile(path: string): Promise<void> {
   if (IS_MOBILE) return openWithFileProvider(path);
   return invokeCommand("open_file", { path });
+}
+
+/** Match the receiver's Downloads fallback when XDG has no download directory. */
+export async function openReceiveFolder(override?: string): Promise<void> {
+  const folder =
+    override?.trim() || (await downloadDir().catch(async () => (await homeDir()) + "/Downloads"));
+  await openFile(folder);
 }
 
 export async function showInExplorer(path: string): Promise<boolean> {

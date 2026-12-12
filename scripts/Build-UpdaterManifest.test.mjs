@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { Buffer } from "node:buffer";
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -100,7 +101,9 @@ test("the command line reads a downloaded release directory", () => {
 
     const written = JSON.parse(fs.readFileSync(output, "utf8"));
     assert.match(written.pub_date, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
-    assert.deepEqual({ ...written, pub_date: reference.pub_date }, reference);
+    const { androidSha256, ...desktop } = written;
+    assert.equal(androidSha256, createHash("sha256").update("bundle").digest("hex"));
+    assert.deepEqual({ ...desktop, pub_date: reference.pub_date }, reference);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

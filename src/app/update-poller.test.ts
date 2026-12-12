@@ -1,92 +1,207 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AppState } from "$lib/state/app-state.svelte";
 import { UpdaterState } from "$lib/state/updater-state.svelte";
+import type { UpdateResource } from "$lib/platform/updates";
+import { startUpdatePolling } from "./update-poller";
 
 vi.mock("$lib/platform/notifications", () => ({ sendNativeNotification: vi.fn() }));
 
-function release(version: string) {
-  return { version, body: "", download: vi.fn(), install: vi.fn(), close: vi.fn(async () => {}) };
-}
+const DAY = 24 * 60 * 60 * 1000;
+const settle = () => vi.advanceTimersByTimeAsync(0);
 
-async function setup(userAgent = "Windows") {
-  vi.stubGlobal("navigator", { userAgent });
-  vi.resetModules();
-  const { startUpdatePolling } = await import("./update-poller");
+function setup({ automatic = true, available = true, permission = false } = {}) {
   const app = new AppState();
-  const check = vi.fn(async () => release("2.1.0") as ReturnType<typeof release> | null);
-  const updater = new UpdaterState({ check, relaunch: vi.fn() });
+  app.settings.autoUpdate = automatic;
+  const requestPermission = vi.fn(async () => false);
+  const release = {
+    version: "2.3.0",
+    body: "",
+    download: vi.fn(async () => {}),
+    install: vi.fn(async () => {}),
+    close: vi.fn(async () => {}),
+    requestPermission: permission ? requestPermission : undefined,
+  };
+  const check = vi.fn<() => Promise<UpdateResource | null>>(async () =>
+    available ? release : null,
+  );
+  const relaunch = vi.fn(async () => {});
+  const prepareToExit = vi.fn(async () => {});
+  const blockedReason = vi.fn(() => "");
+  const updater = new UpdaterState({ check, relaunch, prepareToExit, blockedReason });
   const announce = vi.fn(async () => {});
   const stop = startUpdatePolling(updater, app, announce);
-  return { app, updater, check, announce, stop };
+  return {
+    app,
+    updater,
+    check,
+    release,
+    announce,
+    stop,
+    relaunch,
+    prepareToExit,
+    blockedReason,
+    requestPermission,
+  };
 }
 
-beforeEach(() => vi.useFakeTimers());
+beforeEach(() => {
+  vi.useFakeTimers();
+  vi.stubGlobal("window", new EventTarget());
+});
 afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
-const SIX_HOURS = 6 * 60 * 60 * 1000;
-
-describe("quiet update checks", () => {
-  it("checks shortly after startup, not at once, and then every six hours", async () => {
-    const { check, stop } = await setup();
-    await vi.advanceTimersByTimeAsync(29_999);
-    expect(check).not.toHaveBeenCalled();
-    await vi.advanceTimersByTimeAsync(1);
+describe("scheduled updates", () => {
+  it("checks immediately on each launch, then once every 24 hours", async () => {
+    const { check, stop } = setup({ available: false });
+    await settle();
     expect(check).toHaveBeenCalledOnce();
-    await vi.advanceTimersByTimeAsync(SIX_HOURS);
+    await vi.advanceTimersByTimeAsync(DAY - 1);
+    expect(check).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(1);
     expect(check).toHaveBeenCalledTimes(2);
+    stop();
+    const next = setup({ available: false });
+    await settle();
+    expect(next.check).toHaveBeenCalledOnce();
+    next.stop();
+  });
+
+  it("coalesces missed days and duplicate wake events without drifting", async () => {
+    const { check, stop } = setup({ available: false });
+    await settle();
+    vi.setSystemTime(Date.now() + 3 * DAY);
+    window.dispatchEvent(new Event("focus"));
+    window.dispatchEvent(new Event("focus"));
+    await settle();
+    expect(check).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(DAY);
+    expect(check).toHaveBeenCalledTimes(3);
+    stop();
+    await vi.advanceTimersByTimeAsync(DAY);
+    window.dispatchEvent(new Event("focus"));
+    await settle();
+    expect(check).toHaveBeenCalledTimes(3);
+  });
+
+  it("downloads, saves, installs and reopens even if notifications are off", async () => {
+    const { app, release, prepareToExit, relaunch, announce, stop } = setup();
+    app.settings.setNotifications(false);
+    await settle();
+    expect(release.download).toHaveBeenCalledOnce();
+    expect(prepareToExit).toHaveBeenCalledBefore(release.install);
+    expect(release.install).toHaveBeenCalledExactlyOnceWith({ restartAfterInstall: true });
+    expect(relaunch).toHaveBeenCalledOnce();
+    expect(announce).not.toHaveBeenCalled();
     stop();
   });
 
-  it("announces a new version once, however often it is found again", async () => {
-    const { announce, updater, stop } = await setup();
-    await vi.advanceTimersByTimeAsync(30_000 + SIX_HOURS);
+  it("defers locally while busy and resumes once without another check", async () => {
+    const { check, release, blockedReason, relaunch, stop } = setup();
+    blockedReason.mockReturnValue("Recording a voice message");
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(release.download).not.toHaveBeenCalled();
+    blockedReason.mockReturnValue("");
+    window.dispatchEvent(new Event("pointerdown"));
+    await vi.advanceTimersByTimeAsync(14_999);
+    expect(release.download).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(check).toHaveBeenCalledOnce();
+    expect(relaunch).toHaveBeenCalledOnce();
+    stop();
+  });
+
+  it("keeps the verified download when a draft appears during the final save", async () => {
+    const { updater, release, blockedReason, prepareToExit, stop } = setup();
+    prepareToExit.mockImplementationOnce(async () => {
+      blockedReason.mockReturnValue("Draft");
+    });
+    await settle();
+    expect(updater.phase).toBe("downloaded");
+    expect(release.install).not.toHaveBeenCalled();
+    blockedReason.mockReturnValue("");
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(release.download).toHaveBeenCalledOnce();
+    expect(release.install).toHaveBeenCalledOnce();
+    stop();
+  });
+
+  it("honors opting out during download and never starts a new one on retry", async () => {
+    const { app, updater, release, stop } = setup();
+    release.download.mockImplementationOnce(async () => {
+      app.settings.autoUpdate = false;
+    });
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(release.install).not.toHaveBeenCalled();
+    expect(updater.phase).toBe("downloaded");
+    await updater.install();
+    expect(release.download).toHaveBeenCalledOnce();
+    expect(release.install).toHaveBeenCalledOnce();
+    stop();
+  });
+
+  it("leaves manual mode in control, announcing a given release once per session", async () => {
+    const { announce, updater, release, stop } = setup({ automatic: false });
+    await vi.advanceTimersByTimeAsync(DAY);
     expect(updater.phase).toBe("available");
     expect(announce).toHaveBeenCalledExactlyOnceWith(
-      "LanDrop 2.1.0 is available",
+      "LanDrop 2.3.0 is available",
       "View the update and choose when to install it.",
       { kind: "updates" },
     );
+    expect(release.download).not.toHaveBeenCalled();
     stop();
   });
 
-  it("says nothing when notifications are off, or when there is no update", async () => {
-    const quiet = await setup();
-    quiet.app.settings.setNotifications(false);
-    await vi.advanceTimersByTimeAsync(30_000);
-    expect(quiet.announce).not.toHaveBeenCalled();
-    quiet.stop();
-
-    const current = await setup();
-    current.check.mockResolvedValue(null);
-    await vi.advanceTimersByTimeAsync(30_000);
-    expect(current.announce).not.toHaveBeenCalled();
-    current.stop();
+  it("opens Android approval only on an explicit action, and respects denial", async () => {
+    const { updater, release, requestPermission, stop } = setup({ permission: true });
+    await settle();
+    expect(requestPermission).not.toHaveBeenCalled();
+    expect(updater.permissionRequired).toBe(true);
+    await updater.install();
+    expect(release.download).not.toHaveBeenCalled();
+    requestPermission.mockResolvedValue(true);
+    await updater.install();
+    expect(release.install).toHaveBeenCalledOnce();
+    stop();
   });
 
-  it("tries the announcement again next time when the system refused it", async () => {
-    const { app, announce, stop } = await setup();
+  it("isolates a notification error and retries it on the next check", async () => {
+    const { app, announce, stop } = setup({ automatic: false });
     announce.mockRejectedValueOnce(new Error("no notification service"));
-    await vi.advanceTimersByTimeAsync(30_000);
+    await settle();
     expect(app.logs.entries.at(-1)).toMatchObject({ level: "warn" });
-    await vi.advanceTimersByTimeAsync(SIX_HOURS);
+    await vi.advanceTimersByTimeAsync(DAY);
     expect(announce).toHaveBeenCalledTimes(2);
     stop();
   });
 
-  it("stops checking when stopped", async () => {
-    const { check, stop } = await setup();
+  it("never hammers a failing feed or invalid download and recovers next day", async () => {
+    const { check, updater, release, stop } = setup();
+    check.mockRejectedValueOnce(new Error("offline"));
+    release.download.mockRejectedValueOnce(new Error("signature invalid"));
+    await vi.advanceTimersByTimeAsync(DAY - 1);
+    expect(updater.errorPhase).toBe("check");
+    await vi.advanceTimersByTimeAsync(DAY);
+    expect(updater.errorPhase).toBe("install");
+    expect(release.install).not.toHaveBeenCalled();
+    expect(check).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(release.install).toHaveBeenCalledOnce();
     stop();
-    await vi.advanceTimersByTimeAsync(30_000 + SIX_HOURS);
-    expect(check).not.toHaveBeenCalled();
   });
 
-  it("never checks on mobile, where updates are a download from the release page", async () => {
-    const { check, stop } = await setup("Android");
-    await vi.advanceTimersByTimeAsync(30_000 + SIX_HOURS);
-    expect(check).not.toHaveBeenCalled();
+  it("cancels a pending installation on disposal", async () => {
+    const { check, release, blockedReason, stop } = setup();
+    blockedReason.mockReturnValue("Transfer");
+    await settle();
     stop();
+    blockedReason.mockReturnValue("");
+    await vi.advanceTimersByTimeAsync(DAY);
+    expect(check).toHaveBeenCalledOnce();
+    expect(release.download).not.toHaveBeenCalled();
+    expect(release.close).toHaveBeenCalledOnce();
   });
 });

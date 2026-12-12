@@ -73,7 +73,7 @@ jobs**: the Android upload refuses to replace an APK that is already attached.
 
 ### `latest.json`
 
-The desktop app's updater downloads `latest.json` from the latest release. tauri-action
+LanDrop downloads `latest.json` from the latest release. tauri-action
 can write it, but each upload reads the copy on the release, adds its own platforms
 and replaces it, so builds that upload at the same time would lose each other's
 entries. That is why the builds used to run one after another. Now tauri-action only
@@ -93,7 +93,11 @@ finished. The script:
 - fails when a bundle or signature is missing, and when a `.sig` file belongs to a
   bundle it has no entry for, rather than leaving that platform out.
 
-Its test (`scripts/Build-UpdaterManifest.test.mjs`) builds the manifest from the
+When the release includes the arm64 APK, the command adds its SHA-256 digest
+as `androidSha256` outside `platforms`. Android verifies the installed signer
+independently before staging the update. Desktop clients ignore this extra field.
+
+The desktop test (`scripts/Build-UpdaterManifest.test.mjs`) builds the manifest from the
 v2.1.0 asset list and requires it to equal the `latest.json` tauri-action published for
 v2.1.0, kept in `scripts/fixtures/latest-v2.1.0.json`. Adding a bundle target or moving
 to tauri-action 1.x means changing the script's table, that fixture and the asset
@@ -183,9 +187,13 @@ pnpm tauri android build --target aarch64 --apk --ci -- --locked --config "$PWD/
 
 Two gates check the result rather than trusting the flags:
 `scripts/Verify-AndroidElfAlignment.mjs` reads every packaged arm64 library with
-`llvm-readelf` and requires 16 KB `LOAD` alignment and an aligned `GNU_RELRO` end, and
-`zipalign -c -P 16` checks the archive. A test keeps the `--config` argument from being
-dropped.
+`llvm-readelf` and requires 16 KB `LOAD` alignment. A `GNU_RELRO` range must end
+on a 16 KB boundary or occupy a dedicated mapping with no other writable data
+on the protected pages. For the latter, the checker compares the virtual start,
+file range and memory extent, accounting for zero padding to the next 4 KB
+boundary. This handles the AndroidX libraries described by the
+[Android alignment guide, example 4](https://developer.android.com/guide/practices/page-sizes).
+`zipalign -c -P 16` checks the archive. A test keeps the `--config` argument from being dropped.
 
 ## What CI already exercises
 

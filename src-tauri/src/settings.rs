@@ -104,26 +104,22 @@ impl ReceiveSettingsStore {
         self.current.lock().await.destination_for(peer_id)
     }
 
-    /// Apply `change` and save the result. The lock is held until the file is
-    /// written and travels with the write, so a second change can neither
-    /// overtake this one on its way to disk nor store a combination that was
-    /// never current, even if this future is dropped half-way. A failed save
-    /// is logged; the change still applies to this session.
-    pub(crate) async fn update(&self, change: impl FnOnce(&mut ReceiveSettings)) {
-        let mut settings = Arc::clone(&self.current).lock_owned().await;
-        change(&mut settings);
+    /// The write owns the lock even if its caller goes away. Publish the new
+    /// destination only after persistence succeeds, so the UI can retry safely.
+    pub(crate) async fn update(
+        &self,
+        change: impl FnOnce(&mut ReceiveSettings),
+    ) -> Result<(), AppError> {
+        let mut current = Arc::clone(&self.current).lock_owned().await;
+        let mut next = current.clone();
+        change(&mut next);
         let path = self.path.clone();
-        // File I/O (with an fsync) belongs on the blocking pool.
-        let saved = tokio::task::spawn_blocking(move || settings.save(&path)).await;
-        match saved {
-            Ok(Ok(())) => {}
-            Ok(Err(error)) => {
-                tracing::error!(%error, path = %self.path.display(), "receive settings were not saved");
-            }
-            Err(error) => {
-                tracing::error!(%error, "saving the receive settings did not finish");
-            }
-        }
+        tokio::task::spawn_blocking(move || {
+            next.save(&path)?;
+            *current = next;
+            Ok(())
+        })
+        .await?
     }
 }
 
@@ -253,6 +249,21 @@ mod tests {
     }
 
     #[tokio::test(flavor = "current_thread")]
+    async fn failed_write_keeps_the_previous_receive_destination() {
+        let directory = test_directory("unsaved");
+        // A file where the data directory should be forces a portable I/O error.
+        let file = directory.join("file");
+        std::fs::write(&file, b"").unwrap();
+        let store = ReceiveSettingsStore::new(&file, ReceiveSettings::default());
+        let result = store
+            .update(|settings| settings.default_out_folder = "new".into())
+            .await;
+        assert!(result.is_err());
+        assert_eq!(store.snapshot().await, ReceiveSettings::default());
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[tokio::test(flavor = "current_thread")]
     async fn every_change_is_saved_and_the_file_always_holds_the_latest_combination() {
         let directory = test_directory("store");
         let store = ReceiveSettingsStore::new(&directory, ReceiveSettings::load(&directory));
@@ -260,7 +271,8 @@ mod tests {
 
         store
             .update(|settings| settings.default_out_folder = "D:\\Inbox".into())
-            .await;
+            .await
+            .unwrap();
         assert_eq!(ReceiveSettings::load(&directory), store.snapshot().await);
         assert_eq!(store.destination_for(PEER).await.folder, "D:\\Inbox");
 
@@ -276,7 +288,8 @@ mod tests {
                         1 => settings.default_out_folder = format!("D:\\Inbox{index}"),
                         _ => settings.set_peer_folder(&format!("peer-{index}"), "E:\\Peer"),
                     })
-                    .await;
+                    .await
+                    .unwrap();
             })
         });
         for change in changes.collect::<Vec<_>>() {

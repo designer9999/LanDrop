@@ -16,22 +16,11 @@
   let { label, children }: Props = $props();
 </script>
 
-<div class="block" role={label ? "group" : undefined} aria-labelledby={label ? uid : undefined}>
-  {#if label}<span id={uid} class="block-label type-body-large">{label}</span>{/if}
+<div
+  class="flex flex-col gap-3 py-4 px-(--md-comp-list-list-item-leading-space) rounded-(--md-comp-list-list-item-container-expressive-shape) bg-surface text-on-surface-variant"
+  role={label ? "group" : undefined}
+  aria-labelledby={label ? uid : undefined}
+>
+  {#if label}<span id={uid} class="text-on-surface type-body-large">{label}</span>{/if}
   {@render children()}
 </div>
-
-<style>
-  .block {
-    display: flex;
-    flex-direction: column;
-    gap: var(--md-sys-measurement-space150);
-    padding: var(--md-sys-measurement-space200) var(--md-comp-list-list-item-leading-space);
-    border-radius: var(--md-comp-list-list-item-container-expressive-shape);
-    background-color: var(--md-sys-color-surface);
-    color: var(--md-sys-color-on-surface-variant);
-  }
-  .block-label {
-    color: var(--md-sys-color-on-surface);
-  }
-</style>

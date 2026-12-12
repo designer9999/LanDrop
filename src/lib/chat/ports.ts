@@ -49,6 +49,6 @@ export interface ChatPorts {
   // ── Clock and app lifecycle ──
   /** Monotonic milliseconds, for transfer rates. */
   now(): number;
-  /** True while an app update is downloading or installing; sending waits for it. */
+  /** True while an app update is installing; sending waits for it. */
   updateInProgress(): boolean;
 }

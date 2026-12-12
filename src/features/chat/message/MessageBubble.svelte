@@ -22,9 +22,12 @@
   import MediaGrid from "./MediaGrid.svelte";
   import MessageMeta from "./MessageMeta.svelte";
   import ReactionRow from "./ReactionRow.svelte";
+  import Emoji from "$lib/ui/Emoji.svelte";
+  import { animatedGlyph, EMOJI } from "$lib/chat/emoji";
   import ReplyQuote from "./ReplyQuote.svelte";
   import RichText from "./RichText.svelte";
   import TransferProgress from "./TransferProgress.svelte";
+  import { messagePreview } from "$lib/chat/message-reducers";
   import { getAppState } from "$lib/state/app-state.svelte";
   import type { MessageEntry, MessageProgress } from "$lib/state/model";
   import { menu } from "$lib/ui/menu-state.svelte";
@@ -62,6 +65,8 @@
   const app = getAppState();
   const chat = getChatContext();
 
+  const selecting = $derived(chat.selection.size > 0);
+  const selected = $derived(chat.selection.has(message.id));
   const mine = $derived(message.direction === "sent");
   // Attachments by kind: each kind has its own part below.
   const attachments = $derived(message.attachments ?? []);
@@ -72,6 +77,8 @@
   const bigEmoji = $derived(
     attachments.length === 0 && !message.replyTo && isEmojiOnly(message.text),
   );
+  const animated = $derived(bigEmoji && !query ? animatedGlyph(message.text) : undefined);
+  let replay = $state(0);
   /** Nothing follows the media: the time is drawn over its corner. */
   const mediaLast = $derived(
     media.length > 0 &&
@@ -137,10 +144,26 @@
 <div
   class="row"
   class:row-sent={mine}
+  class:selecting
+  class:selected
   class:row-first={position === "solo" || position === "first"}
   data-message-id={message.id}
 >
-  <div class="stack">
+  {#if selecting}
+    <button
+      type="button"
+      role="checkbox"
+      aria-checked={selected}
+      aria-label="Select {mine ? 'your message' : peerAlias}, {messagePreview(message)}"
+      class="select-message focus-ring-inner"
+      data-bubble
+      tabindex={current ? 0 : -1}
+      onclick={() => chat.select(message.id)}
+    >
+      <Icon name={selected ? "check_box" : "check_box_outline_blank"} filled={selected} />
+    </button>
+  {/if}
+  <div class="stack" inert={selecting}>
     <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
     <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
     <div
@@ -155,7 +178,7 @@
       role="article"
       tabindex={current ? 0 : -1}
       aria-label="{mine ? 'You' : peerAlias}, {formatTime(message.timestamp)}"
-      data-bubble
+      data-bubble={selecting ? undefined : ""}
       oncontextmenu={handleContextMenu}
       onpointerdown={press.down}
       onpointerup={press.cancel}
@@ -204,31 +227,35 @@
 
         {#if files.length > 0}
           <div class="part">
-            <FileList {files} onopen={(file) => chat.openFilePreview(file.path)} />
+            <FileList {files} {query} onopen={(file) => chat.openFilePreview(file.path)} />
           </div>
         {/if}
 
-        {#if receiving}
-          <div class="part">
-            <span class="note"><Icon name="downloading" size={20} />Receiving files…</span>
-          </div>
-        {/if}
-
-        {#if progress}
+        {#if progress || receiving || (mine && message.status === "sending" && message.sendPaths?.length)}
           <div class="part">
             <TransferProgress
               {progress}
-              label={mine ? "Sending" : "Receiving"}
-              oncancel={mine && message.status === "sending"
-                ? () => void chat.controller.cancel(message.id)
-                : undefined}
+              sending={mine}
+              oncancel={() => void chat.controller.cancel(message.id)}
             />
           </div>
         {/if}
 
         {#if message.text}
           <div class="part" class:text-emoji={bigEmoji}>
-            <RichText text={message.text} {query} trailing={meta} />
+            {#if animated}
+              <button
+                class="animate-emoji rounded-full cursor-pointer"
+                type="button"
+                aria-label={"Replay " + EMOJI[animated][0] + " emoji"}
+                onclick={() => replay++}
+              >
+                {#key animated + replay}<Emoji emoji={animated} play />{/key}
+              </button>
+              {@render meta()}
+            {:else}
+              <RichText text={message.text} {query} trailing={meta} />
+            {/if}
           </div>
         {:else if !mediaLast && !audioLast}
           <div class="part part-meta">{@render meta()}</div>
@@ -249,7 +276,7 @@
     {/if}
   </div>
 
-  {#if !message.deleted && message.status !== "receiving"}
+  {#if !selecting && !message.deleted && message.status !== "receiving"}
     <div class="actions">
       <HoverActions
         myReaction={message.reactions?.mine}
@@ -274,6 +301,26 @@
         var(--md-sys-typescale-body-large-line-height) + 2 * var(--app-bubble-padding-block) +
           var(--app-bubble-gap)
       );
+  }
+  .row.selecting {
+    position: relative;
+    min-height: var(--md-spec-target-size);
+    padding-inline-start: var(--md-spec-target-size);
+    border-radius: var(--md-sys-shape-corner-medium);
+  }
+  .row.selected {
+    background: var(--md-sys-color-secondary-container);
+  }
+  .select-message {
+    position: absolute;
+    inset: 0;
+    z-index: var(--app-layer-raised);
+    display: flex;
+    align-items: center;
+    padding-inline-start: var(--md-sys-measurement-space150);
+    color: var(--md-sys-color-primary);
+    cursor: pointer;
+    border-radius: inherit;
   }
   .row-sent {
     flex-direction: row-reverse;
@@ -328,9 +375,7 @@
     --bubble-on-accent: var(--bubble-container);
   }
   .bubble-failed {
-    --bubble-container: var(--md-sys-color-error-container);
-    --bubble-content: var(--md-sys-color-on-error-container);
-    --bubble-meta: var(--md-sys-color-on-error-container);
+    border: var(--md-comp-divider-thickness) solid var(--md-sys-color-error);
   }
   .bubble:focus-visible {
     outline-color: var(--md-sys-color-secondary);
@@ -440,6 +485,11 @@
   .text-emoji {
     --rich-text-line-height: var(--md-sys-typescale-display-small-line-height);
     font: var(--md-sys-typescale-display-small);
+  }
+  .animate-emoji {
+    font: var(--md-sys-typescale-display-large);
+    padding: var(--md-sys-measurement-space100);
+    margin-inline-end: var(--md-sys-measurement-space50);
   }
 
   /* The quick actions show while the pointer or the focus is on the message. */

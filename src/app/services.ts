@@ -33,14 +33,17 @@ export function createServices(): AppServices {
     app,
     platformChatPorts({
       notice: notify,
-      updateInProgress: () => updater.phase === "downloading" || updater.phase === "installing",
+      updateInProgress: () => updater.phase === "installing",
     }),
   );
 
   const autosave = new Autosave({
     snapshot: () => exportAppState(app),
     save: savePersistedAppState,
-    onError: (error) => app.logs.add("error", `Could not save settings: ${errorText(error)}`),
+    onError: (error) => {
+      app.logs.add("error", `Could not save settings: ${errorText(error)}`);
+      notify("Settings couldn't be saved. Check storage space and try again.");
+    },
   });
 
   const history = new HistoryWriter({
@@ -71,12 +74,16 @@ export function createServices(): AppServices {
 
   updater.connect({
     blockedReason: () => {
+      if (!autosave.ready || !history.ready) {
+        return "Reopen LanDrop when settings and messages can be saved safely.";
+      }
       if (controller.transfers.busy) {
         return "Wait for file and message transfers to finish before updating.";
       }
       if (controller.voice.recorder.engaged) {
         return "Send or delete your voice message before updating.";
       }
+      if (app.drafts.preparingAttachments) return "Finish choosing attachments before updating.";
       if (app.drafts.hasAny) return "Send or clear your drafts and attached files before updating.";
       return "";
     },

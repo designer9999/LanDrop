@@ -21,14 +21,17 @@
   const label = $derived(fileName ? `${verb} ${fileName}` : `${verb} files`);
 </script>
 
-<div class="transfer enter-rise" role="status">
-  <span class="transfer-icon">
+<div
+  class="flex items-center shrink-0 gap-3 py-2 px-(--md-spec-layout-margin-compact) text-on-surface-variant bg-surface-container enter-rise"
+  role="status"
+>
+  <span class="inline-flex text-primary">
     <Icon name={transfer.direction === "send" ? "upload" : "download"} size={20} />
   </span>
-  <div class="transfer-body">
-    <div class="transfer-line type-body-small">
-      <span class="transfer-name">{label}</span>
-      <span class="transfer-amount">
+  <div class="flex flex-col flex-1 gap-1.5 min-w-0">
+    <div class="flex justify-between gap-3 type-body-small">
+      <span class="min-w-0 truncate text-on-surface">{label}</span>
+      <span class="shrink-0 tabular-nums">
         {#if known}
           {fileSizeStr(transfer.bytes)} of {fileSizeStr(transfer.total)} · {percent}%
         {:else}
@@ -43,42 +46,3 @@
     />
   </div>
 </div>
-
-<style>
-  .transfer {
-    display: flex;
-    align-items: center;
-    flex-shrink: 0;
-    gap: var(--md-sys-measurement-space150);
-    padding: var(--md-sys-measurement-space100) var(--md-spec-layout-margin-compact);
-    background-color: var(--md-sys-color-surface-container);
-    color: var(--md-sys-color-on-surface-variant);
-  }
-  .transfer-icon {
-    display: inline-flex;
-    color: var(--md-sys-color-primary);
-  }
-  .transfer-body {
-    flex: 1;
-    display: flex;
-    flex-direction: column;
-    gap: var(--md-sys-measurement-space75);
-    min-inline-size: 0;
-  }
-  .transfer-line {
-    display: flex;
-    justify-content: space-between;
-    gap: var(--md-sys-measurement-space150);
-  }
-  .transfer-name {
-    min-inline-size: 0;
-    overflow: hidden;
-    color: var(--md-sys-color-on-surface);
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .transfer-amount {
-    flex-shrink: 0;
-    font-variant-numeric: tabular-nums;
-  }
-</style>

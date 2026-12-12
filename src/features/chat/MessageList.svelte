@@ -101,7 +101,7 @@
   const ids = $derived(messages.map((m) => m.id));
   const unreadAfter = $derived(filtered ? undefined : app.readMarkers.unreadAfter);
   /** Another search, the starred filter or the whole conversation again: the window starts afresh. */
-  const listKey = $derived(filtered ? `filtered:${query}` : "all");
+  const listKey = $derived(filtered ? `filtered:${app.starredOnly}:${query}` : "all");
   /** The first window is the one the conversation opens on; a later list starts at its newest. */
   let opened = false;
   let anchor = $derived.by(() => {
@@ -208,6 +208,10 @@
       scroller?.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(id)}"] [data-bubble]`) ??
       null
     );
+  }
+
+  export function focusRow(id: string) {
+    bubbleOf(id)?.focus({ preventScroll: true });
   }
 
   /** Move focus out of the list, to the nearest thing Tab can reach on that side. */

@@ -9,6 +9,7 @@
   import Icon from "$lib/ui/Icon.svelte";
   import ListItem from "$lib/ui/ListItem.svelte";
   import SettingsSection from "../SettingsSection.svelte";
+  import { IS_MOBILE } from "$lib/platform/platform";
   import { errorCode } from "$lib/platform/bridge";
   import { refreshLanDiscovery } from "$lib/platform/lan";
   import { allowThroughFirewall, firewallStatus } from "$lib/platform/settings";
@@ -24,6 +25,7 @@
   const connected = $derived(devices.tailscaleStatus?.state === "available");
 
   onMount(async () => {
+    if (IS_MOBILE) return;
     try {
       firewall = await firewallStatus();
     } catch {
@@ -50,7 +52,7 @@
   }
 </script>
 
-<SettingsSection title="Tailscale">
+<SettingsSection>
   <ListItem
     lines={connected ? 2 : 3}
     supportingText={connected

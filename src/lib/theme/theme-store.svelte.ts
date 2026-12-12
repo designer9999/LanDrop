@@ -15,7 +15,7 @@ interface ThemeConfig {
   micaOpacity: number;
 }
 
-const DEFAULT_CONFIG: ThemeConfig = { ...DEFAULT_THEME, mica: false, micaOpacity: 70 };
+export const DEFAULT_CONFIG: ThemeConfig = { ...DEFAULT_THEME, mica: false, micaOpacity: 70 };
 
 function loadConfig(): ThemeConfig {
   try {

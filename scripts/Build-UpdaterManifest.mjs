@@ -15,6 +15,7 @@
 // are the ones tauri-action 0.6 uploads; a change of tauri-action major
 // version or of bundle targets has to change this table too.
 import { Buffer } from "node:buffer";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
@@ -146,6 +147,14 @@ function main(args) {
     assetNames,
     readSignature: (name) => fs.readFileSync(path.join(assetsDir, name), "utf8"),
   });
+  // Android verifies the APK against the installed signing certificate. Its
+  // checksum is separate from the desktop plugin's minisign platform records.
+  const apk = "landrop-android-arm64-release.apk";
+  if (assetNames.includes(apk)) {
+    manifest.androidSha256 = createHash("sha256")
+      .update(fs.readFileSync(path.join(assetsDir, apk)))
+      .digest("hex");
+  }
   const text = serializeManifest(manifest);
   if (options["--output"]) {
     fs.writeFileSync(options["--output"], text);

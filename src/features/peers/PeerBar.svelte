@@ -1,154 +1,79 @@
-<!--
-  The device strip of the compact title bar: every device that is reachable
-  now, as a row of avatars to switch between. It scrolls sideways when there
-  are more than fit, with a button at each end that has more behind it, and
-  ends with the rescan button.
--->
+<!-- The active device has its own labelled button. Use spare title-bar space
+  for other online peers, leaving the device drawer available at every width. -->
 <script lang="ts">
-  import { onMount } from "svelte";
-  import { rescanDevices } from "./discovery";
   import { getAppState } from "$lib/state/app-state.svelte";
-  import { notify } from "$lib/state/snackbar.svelte";
   import Icon from "$lib/ui/Icon.svelte";
   import IconButton from "$lib/ui/IconButton.svelte";
-  import LoadingIndicator from "$lib/ui/LoadingIndicator.svelte";
+  import { specValues } from "$lib/design/tokens";
   import { smoothScroll } from "$lib/ui/motion";
   import PeerChip from "./PeerChip.svelte";
 
-  interface Props {
-    onedit: (id: string) => void;
-  }
-
-  let { onedit }: Props = $props();
-
   const app = getAppState();
-  const devices = $derived(app.devices.online);
-  const unreadByPeer = $derived(
-    new Map(app.conversations.map((conversation) => [conversation.device.id, conversation.unread])),
-  );
-
-  let scroller: HTMLDivElement | undefined = $state();
-  let canScrollBack = $state(false);
-  let canScrollOn = $state(false);
+  const devices = $derived(app.devices.online.filter((device) => device.id !== app.activeDeviceId));
+  const unread = $derived(new Map(app.conversations.map((item) => [item.device.id, item.unread])));
+  let row = $state<HTMLDivElement>();
+  let width = $state(0);
+  const slots = $derived(Math.floor(width / specValues["target-size"].dp));
+  const paging = $derived(slots > 1 && devices.length > slots);
+  const visible = $derived(Math.max(0, slots - (paging ? 1 : 0)));
+  let atEnd = $state(false);
 
   function measure() {
-    if (!scroller) return;
-    canScrollBack = scroller.scrollLeft > 2;
-    canScrollOn = scroller.scrollLeft < scroller.scrollWidth - scroller.clientWidth - 2;
+    if (row) atEnd = row.scrollLeft + row.clientWidth >= row.scrollWidth - 1;
   }
 
-  function scrollBy(direction: number) {
-    if (!scroller) return;
-    scroller.scrollBy({ left: direction * scroller.clientWidth * 0.8, behavior: smoothScroll() });
+  function page() {
+    if (!row) return;
+    row.scrollTo({ left: atEnd ? 0 : row.scrollLeft + row.clientWidth, behavior: smoothScroll() });
   }
-
-  onMount(() => {
-    const observer = new ResizeObserver(measure);
-    if (scroller) observer.observe(scroller);
-    return () => observer.disconnect();
-  });
 
   $effect(() => {
-    // Re-measure whenever the row changes length.
-    if (devices.length === 0) {
-      canScrollBack = false;
-      canScrollOn = false;
-      return;
-    }
-    const frame = requestAnimationFrame(measure);
+    void app.activeDeviceId;
+    void visible;
+    const element = row;
+    if (!element) return;
+    const frame = requestAnimationFrame(() => {
+      element.scrollLeft = 0;
+      measure();
+    });
     return () => cancelAnimationFrame(frame);
   });
-
-  let refreshing = $state(false);
-  async function refresh() {
-    if (refreshing) return;
-    refreshing = true;
-    // The strip has room for "Can't look for devices", not for the reason.
-    if (!(await rescanDevices(app))) notify(app.devices.discoveryError);
-    refreshing = false;
-  }
 </script>
 
-<div class="strip" data-no-drag>
-  {#if canScrollBack}
-    <IconButton size="xsmall" width="narrow" title="Earlier devices" onclick={() => scrollBy(-1)}>
-      <Icon name="chevron_left" size={20} />
-    </IconButton>
-  {/if}
-
-  {#if devices.length > 0}
+<div bind:clientWidth={width} class="flex items-center">
+  {#if visible && devices.length}
     <div
-      bind:this={scroller}
-      class="strip-row"
-      role="toolbar"
-      aria-label="Devices online"
+      class="row flex shrink-0 overflow-x-auto snap-x snap-mandatory"
+      bind:this={row}
+      data-no-drag
+      style:width="calc({Math.min(visible, devices.length)} * var(--md-spec-target-size))"
+      role="group"
+      aria-label="Other devices online"
       onscroll={measure}
     >
       {#each devices as device (device.id)}
-        <PeerChip
-          {device}
-          selected={device.id === app.activeDeviceId}
-          unread={unreadByPeer.get(device.id) ?? 0}
-          onclick={() => {
-            if (device.id === app.activeDeviceId) onedit(device.id);
-            else app.setActiveDevice(device.id);
-          }}
-        />
+        <span class="snap-start grid shrink-0 place-items-center size-(--md-spec-target-size)">
+          <PeerChip
+            {device}
+            unread={unread.get(device.id) ?? 0}
+            onclick={() => app.openConversation(device.id)}
+          />
+        </span>
       {/each}
     </div>
-  {:else}
-    <div class="strip-empty type-body-small" role="status">
-      {app.devices.discoveryError ? "Can't look for devices" : "Looking for devices…"}
-    </div>
-  {/if}
-
-  {#if canScrollOn}
-    <IconButton size="xsmall" width="narrow" title="More devices" onclick={() => scrollBy(1)}>
-      <Icon name="chevron_right" size={20} />
-    </IconButton>
-  {/if}
-
-  {#if refreshing}
-    <span class="strip-busy"><LoadingIndicator size={24} aria-label="Looking for devices" /></span>
-  {:else}
-    <IconButton title="Rescan for devices" onclick={refresh}>
-      <Icon name="refresh" />
-    </IconButton>
+    {#if paging}
+      <IconButton title={atEnd ? "First devices" : "More devices"} onclick={page}>
+        <Icon name={atEnd ? "first_page" : "chevron_right"} size={20} />
+      </IconButton>
+    {/if}
   {/if}
 </div>
 
 <style>
-  .strip {
-    display: flex;
-    align-items: center;
-    min-inline-size: 0;
-  }
-  .strip-row {
-    display: flex;
-    align-items: center;
-    gap: var(--md-sys-measurement-space50);
-    min-inline-size: 0;
-    /* Room for the chips' rings, badges and focus indicators inside the clip. */
-    padding: var(--md-sys-measurement-space50);
-    overflow-x: auto;
-    overflow-y: hidden;
+  .row {
     scrollbar-width: none;
   }
-  .strip-row::-webkit-scrollbar {
+  .row::-webkit-scrollbar {
     display: none;
-  }
-  .strip-empty {
-    padding-inline: var(--md-sys-measurement-space100);
-    color: var(--md-sys-color-on-surface-variant);
-    white-space: nowrap;
-  }
-  /* The loading indicator stands where the rescan button was, in its box. */
-  .strip-busy {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    flex-shrink: 0;
-    inline-size: var(--md-comp-icon-button-small-container-height);
-    block-size: var(--md-comp-icon-button-small-container-height);
   }
 </style>

@@ -9,7 +9,10 @@ export class SnackbarState {
   /** Counts messages, so a repeated text still restarts the snackbar's timer. */
   seq = $state(0);
 
-  show(message: string) {
+  undo = $state<(() => void) | undefined>();
+
+  show(message: string, undo?: () => void) {
+    this.undo = undo;
     this.message = message;
     this.seq += 1;
     this.visible = true;
@@ -24,6 +27,6 @@ export function getSnackbar(): SnackbarState {
 }
 
 /** Show a short message at the bottom of the window. */
-export function notify(message: string): void {
-  getSnackbar().show(message);
+export function notify(message: string, undo?: () => void): void {
+  getSnackbar().show(message, undo);
 }

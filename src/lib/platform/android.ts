@@ -6,6 +6,27 @@
  */
 import { invokeCommand } from "./bridge";
 import type { FileInfo, PreparedSendPath } from "./types";
+import type { SelectedFile } from "$lib/state/model";
+
+interface CameraItem {
+  path: string;
+  size: number;
+  captured: boolean;
+}
+
+/** The native sheet owns camera, library permissions and streaming. Cancellation returns no items. */
+export async function pickCameraMedia(): Promise<SelectedFile[]> {
+  const { items } = await invokeCommand<{ items: CameraItem[] }>("plugin:file-helper|pickMedia");
+  return items.map(({ path, size, captured }) => {
+    const name = path.slice(path.lastIndexOf("/") + 1);
+    const extension = name.includes(".") ? name.slice(name.lastIndexOf(".") + 1).toLowerCase() : "";
+    return {
+      path,
+      info: { name, type: `.${extension}`, size_bytes: size },
+      mediaSource: captured ? "capture" : "library",
+    };
+  });
+}
 
 export function isContentUri(path: string): boolean {
   return path.startsWith("content://");

@@ -65,6 +65,31 @@ test("rejects unaligned RELRO independently of correct LOAD alignment", () => {
   assert.throws(() => verifyReadelf(bad), /GNU_RELRO end/);
 });
 
+// Real AndroidX layout. The writable .bss starts on a separate 16 KB page.
+const isolated =
+  valid.split("Program Headers:")[0] +
+  `Program Headers:
+  LOAD 0x001c40 0x005c40 0x005c40 0x000390 0x000390 RW 0x4000
+  LOAD 0x001fd0 0x009fd0 0x009fd0 0x000000 0x000010 RW 0x4000
+  GNU_RELRO 0x001c40 0x005c40 0x005c40 0x000390 0x0003c0 R 0x1
+`;
+
+test("accepts a dedicated RELRO load with or without trailing page padding", () => {
+  assert.equal(verifyReadelf(isolated).relroCount, 1);
+  assert.equal(verifyReadelf(isolated.replace("0x000390 RW", "0x0003c0 RW")).relroCount, 1);
+});
+
+test("rejects a writable tail, a second writable mapping on the page, and mismatched ranges", () => {
+  for (const invalid of [
+    isolated.replace("0x000390 RW", "0x0003c1 RW"),
+    isolated.replaceAll("0x009fd0", "0x005fd0"),
+    isolated.replace("0x000390 0x0003c0", "0x000370 0x0003c0"),
+    isolated.replace("GNU_RELRO 0x001c40", "GNU_RELRO 0x000000"),
+    isolated.replace("0x0003c0 R", "0x0013c0 R"),
+  ])
+    assert.throws(() => verifyReadelf(invalid), /GNU_RELRO end/);
+});
+
 test("uses virtual address plus MemSiz, not file size or offset", () => {
   const changed = valid.replace(
     /^ {2}GNU_RELRO.*$/m,

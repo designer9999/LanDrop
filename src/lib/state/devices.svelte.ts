@@ -12,6 +12,8 @@ export class DevicesState {
   all = $state.raw<readonly DiscoveredDevice[]>([]);
   readonly online = $derived(this.all.filter((device) => device.online));
 
+  identity = $state.raw<{ id: string; alias: string } | null>(null);
+  scanning = $state(false);
   localIp = $state("...");
   tailscaleStatus = $state<TailscaleStatus | null>(null);
   /** Why no device can be found right now ("" while discovery is working). */

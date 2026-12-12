@@ -1,74 +1,93 @@
-<!--
-  The conversation's app bar (Components/App-Bars.txt, the small app bar):
-  who you are talking to and how they are reachable, then search, the starred
-  filter and the conversation's menu. Search opens in place as the search app
-  bar: a full-width field in the bar, closed by its back button or Escape.
--->
 <script lang="ts">
+  import { tick } from "svelte";
   import Icon from "$lib/ui/Icon.svelte";
   import IconButton from "$lib/ui/IconButton.svelte";
+  import SearchField from "$lib/ui/SearchField.svelte";
+  import { shortcut } from "$lib/ui/commands";
   import PeerAvatar from "../peers/PeerAvatar.svelte";
+  import PeerBar from "../peers/PeerBar.svelte";
+  import Badge from "$lib/ui/Badge.svelte";
+  import { getUpdaterState } from "$lib/state/updater-state.svelte";
   import { getAppState } from "$lib/state/app-state.svelte";
   import type { DiscoveredDevice } from "$lib/state/model";
-  import { menu, MENU_DIVIDER } from "$lib/ui/menu-state.svelte";
+  import { menu, MENU_DIVIDER, type MenuEntry } from "$lib/ui/menu-state.svelte";
   import { tooltip } from "$lib/ui/tooltip-state.svelte";
   import { peerRouteDescription } from "$lib/utils/peer-utils";
+  import { IS_MOBILE } from "$lib/platform/platform";
+  import { openReceiveFolder } from "$lib/platform/files";
+  import { notify } from "$lib/state/snackbar.svelte";
 
   interface Props {
     device: DiscoveredDevice;
-    /** How many messages the search or the starred filter found; null while neither is on. */
-    resultCount?: number | null;
+    resultCount: number;
+    onback?: () => void;
     onsettings: () => void;
-    onopenfolder: () => void;
     onclear: () => void;
     ondelete: () => void;
   }
 
-  let { device, resultCount = null, onsettings, onopenfolder, onclear, ondelete }: Props = $props();
-
+  let { device, resultCount, onback, onsettings, onclear, ondelete }: Props = $props();
   const app = getAppState();
-  // The header is created anew for every conversation, with search closed
-  // (setActiveDevice clears the query). Coming back from Settings keeps the
-  // query, so the field is shown again and the filter stays visible.
-  let searching = $state(app.messageSearch !== "");
-  let searchField: HTMLInputElement | undefined = $state();
+  let searching = $state(!!app.messageSearch);
+  let field: SearchField | undefined = $state();
+  let bar: HTMLElement;
+  let width = $state(0);
+  const route = $derived(peerRouteDescription(device));
+  const status = $derived(device.online && device.network ? "Online · " + route : route);
+  const compact = $derived(!IS_MOBILE && !!onback);
+  const tuckStars = $derived(compact && width < 340 && !app.starredOnly);
+  const updater = getUpdaterState();
+  const update = $derived(compact && updater.needsAttention);
 
-  const routeIcon = $derived(
-    !device.online ? "cloud_off" : device.network === "tailscale" ? "vpn_lock" : "lan",
-  );
-  const status = $derived(device.online ? `Online · ${peerRouteDescription(device)}` : "Offline");
-  /** While the starred filter is on, the status line says so, with the count. */
-  const starredLine = $derived(
-    app.starredOnly && resultCount !== null
-      ? resultCount === 1
-        ? "Showing 1 starred message"
-        : `Showing ${resultCount} starred messages`
-      : "",
-  );
-  const results = $derived(
-    resultCount === null || !app.messageSearch.trim()
-      ? ""
-      : resultCount === 1
-        ? "1 message"
-        : `${resultCount} messages`,
-  );
-
-  function openSearch() {
+  export function search() {
     searching = true;
-    queueMicrotask(() => searchField?.focus());
+    void tick().then(() => field?.focus());
   }
 
-  function closeSearch() {
+  export function closeSearch() {
+    if (!searching) return false;
     searching = false;
     app.messageSearch = "";
+    void tick().then(() => bar?.querySelector<HTMLElement>("[data-start-search]")?.focus());
+    return true;
   }
 
   function openMore(anchor: HTMLElement) {
-    menu.openAt(anchor, [
+    const entries: MenuEntry[] = [
       { kind: "item", label: "Device settings", icon: "tune", onselect: onsettings },
-      { kind: "item", label: "Open receive folder", icon: "folder_open", onselect: onopenfolder },
+    ];
+    if (tuckStars) {
+      entries.unshift({
+        kind: "item",
+        label: "Starred messages",
+        icon: "star",
+        onselect: () => (app.starredOnly = true),
+      });
+    }
+    if (IS_MOBILE || compact) {
+      entries.push({
+        kind: "item",
+        label: "Settings",
+        hint: update ? "Update available" : compact ? shortcut("settings") : undefined,
+        icon: "settings",
+        onselect: () => (app.activeView = "settings"),
+      });
+    }
+    if (!IS_MOBILE) {
+      entries.push({
+        kind: "item",
+        label: "Open receive folder",
+        icon: "folder_open",
+        onselect: () =>
+          void openReceiveFolder(device.outFolder || app.settings.receiveOptions.outFolder).catch(
+            () => notify("Couldn't open the receive folder. Check Receiving in Settings."),
+          ),
+      });
+    }
+    menu.openAt(anchor, [
+      ...entries,
       MENU_DIVIDER,
-      { kind: "item", label: "Clear chat (keep starred)", icon: "mop", onselect: onclear },
+      { kind: "item", label: "Clear chat", icon: "mop", onselect: onclear },
       {
         kind: "item",
         label: "Delete conversation",
@@ -80,204 +99,127 @@
   }
 </script>
 
-<svelte:window
-  onkeydown={(event) => {
-    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "f") {
-      // Always ours: the webview's own find bar must not open.
-      event.preventDefault();
-      // A dialog, viewer, drawer or menu is on top: leave focus with it.
-      if (document.querySelector("[data-modal-layer]")) return;
-      openSearch();
-    }
-  }}
-/>
+{#snippet star()}
+  <IconButton
+    title={app.starredOnly ? "Show all messages" : "Starred messages"}
+    aria-label="Starred messages"
+    selected={app.starredOnly}
+    onclick={() => (app.starredOnly = !app.starredOnly)}
+  >
+    <Icon name="star" />
+  </IconButton>
+{/snippet}
 
-<header class="bar">
+<header
+  class={compact ? "compact flex items-center" : "app-bar border-b border-outline-variant"}
+  bind:this={bar}
+  bind:clientWidth={width}
+>
   {#if searching}
-    <div class="search enter-fade">
-      <IconButton title="Close search" onclick={closeSearch}>
-        <Icon name="arrow_back" />
-      </IconButton>
-      <input
-        bind:this={searchField}
+    <div class="min-w-0 flex-1 enter-fade">
+      <SearchField
+        bind:this={field}
         bind:value={app.messageSearch}
-        class="search-input type-body-large"
-        type="search"
-        placeholder="Search this conversation"
-        aria-label="Search this conversation"
-        autocomplete="off"
-        spellcheck="false"
-        onkeydown={(event) => {
-          if (event.key === "Escape") {
-            event.preventDefault();
-            closeSearch();
-          }
-        }}
+        label={app.starredOnly ? "Search starred" : "Search chat"}
+        count={resultCount}
+        onclose={closeSearch}
+        trailing={star}
       />
-      {#if results}
-        <span class="search-count type-label-medium" role="status">{results}</span>
-      {/if}
-      {#if app.messageSearch}
-        <IconButton
-          title="Clear"
-          aria-label="Clear search text"
-          onclick={() => {
-            app.messageSearch = "";
-            searchField?.focus();
-          }}
-        >
-          <Icon name="close" />
-        </IconButton>
-      {/if}
     </div>
   {:else}
+    {#if onback}
+      {#if compact}
+        <IconButton
+          title={"Devices (" + shortcut("devices") + ")"}
+          aria-label={app.totalUnread
+            ? "Conversations, " + app.totalUnread + " unread"
+            : "Conversations"}
+          onclick={onback}
+        >
+          {#if app.totalUnread}<Badge value={app.totalUnread}><Icon name="menu" /></Badge>
+          {:else}<Icon name="menu" />{/if}
+        </IconButton>
+      {:else}
+        <IconButton title="Back to devices" onclick={onback}>
+          <Icon name="arrow_back" />
+        </IconButton>
+      {/if}
+    {/if}
     <button
       type="button"
-      class="identity state-layer"
+      class="identity state-layer flex gap-3 items-center rounded-full min-w-0 text-start cursor-pointer py-1 px-2 min-h-(--md-spec-target-size)"
       aria-label="Device settings for {device.alias}, {status}"
       onclick={onsettings}
-      {@attach tooltip("Device settings")}
+      {@attach tooltip(() =>
+        compact ? `${device.alias} · ${status} · Device settings` : "Device settings",
+      )}
     >
-      <PeerAvatar
-        name={device.alias}
-        color={device.color}
-        icon={device.avatarIcon}
-        size="bar"
-        online={device.online}
-      />
-      <span class="identity-text">
-        <span class="identity-name type-title-large">{device.alias}</span>
-        {#if starredLine}
-          <span class="identity-status type-label-medium" role="status">
+      <span class="avatar">
+        <PeerAvatar
+          name={device.alias}
+          color={device.color}
+          icon={device.avatarIcon}
+          online={device.online}
+          size={compact ? "bar" : "list"}
+        />
+      </span>
+      <span class="flex min-w-0 flex-col">
+        <span
+          class={compact
+            ? "type-title-small-emphasized truncate"
+            : "type-title-medium-emphasized truncate"}
+        >
+          {device.alias}
+        </span>
+        <span class="flex items-center gap-1 text-on-surface-variant type-body-small">
+          {#if app.starredOnly}
             <Icon name="star" size={16} filled />
-            <span>{starredLine}</span>
-          </span>
-        {:else}
-          <span class="identity-status type-label-medium" class:identity-online={device.online}>
-            <Icon name={routeIcon} size={16} />
-            <span>{status}</span>
-          </span>
-        {/if}
+            <span class="truncate" role="status">
+              {resultCount}<span class:sr-only={compact}> starred</span>
+            </span>
+          {:else}
+            <span class="truncate">{status}</span>
+          {/if}
+        </span>
       </span>
     </button>
-    <span class="space"></span>
-    <IconButton title="Search (Ctrl+F)" aria-label="Search" onclick={openSearch}>
+    {#if compact}
+      <div class="flex-1 min-w-0"><PeerBar /></div>
+      <span class="w-6 shrink-0 self-stretch"></span>
+    {:else}
+      <span class="flex-1"></span>
+    {/if}
+    <IconButton
+      data-start-search
+      title={IS_MOBILE ? "Search" : "Search (" + shortcut("search") + ")"}
+      aria-label="Search"
+      onclick={search}
+    >
       <Icon name="search" />
     </IconButton>
+    {#if !tuckStars}{@render star()}{/if}
     <IconButton
-      title={app.starredOnly ? "Show all messages" : "Starred messages"}
-      aria-label="Starred messages"
-      selected={app.starredOnly}
-      onclick={() => (app.starredOnly = !app.starredOnly)}
-    >
-      <Icon name="star" />
-    </IconButton>
-    <IconButton
-      title="More"
-      aria-label="Conversation options"
+      title="Conversation options"
       aria-haspopup="menu"
       onclick={(event) => openMore(event.currentTarget)}
     >
-      <Icon name="more_vert" />
+      {#if update}<Badge><Icon name="more_vert" /></Badge>{:else}<Icon name="more_vert" />{/if}
     </IconButton>
   {/if}
 </header>
 
 <style>
-  .bar {
-    display: flex;
-    align-items: center;
-    flex-shrink: 0;
-    gap: var(--md-comp-app-bar-icon-button-space);
-    box-sizing: border-box;
-    block-size: var(--md-comp-app-bar-small-container-height);
-    padding-inline: var(--md-comp-app-bar-leading-space) var(--md-comp-app-bar-trailing-space);
-    color: var(--md-sys-color-on-surface);
+  header {
+    container-type: inline-size;
   }
-
-  /* Who: one button, the way into the device's settings. */
-  .identity {
-    --state-layer-color: var(--md-sys-color-on-surface);
-    display: flex;
-    align-items: center;
-    gap: var(--md-sys-measurement-space150);
-    min-inline-size: 0;
-    min-block-size: var(--md-spec-target-size);
-    margin-inline-start: var(--md-sys-measurement-space50);
-    padding: var(--md-sys-measurement-space50) var(--md-sys-measurement-space200)
-      var(--md-sys-measurement-space50) var(--md-sys-measurement-space100);
-    border: 0;
-    border-radius: var(--md-sys-shape-corner-full);
-    background-color: transparent;
-    color: inherit;
-    text-align: start;
-    cursor: pointer;
-    -webkit-tap-highlight-color: transparent;
+  .compact .identity {
+    gap: var(--md-sys-measurement-space100);
+    max-width: 50%;
   }
-  .identity-text {
-    display: flex;
-    flex-direction: column;
-    min-inline-size: 0;
-  }
-  .identity-name,
-  .identity-status span {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .identity-status {
-    display: flex;
-    align-items: center;
-    gap: var(--md-sys-measurement-space50);
-    min-inline-size: 0;
-    color: var(--md-sys-color-on-surface-variant);
-  }
-  .identity-online :global(.material-symbols-rounded) {
-    color: var(--app-color-success);
-  }
-  .space {
-    flex: 1;
-  }
-
-  /* The search app bar: md.comp.app-bar.search.* and .small.search.* */
-  .search {
-    flex: 1;
-    display: flex;
-    align-items: center;
-    gap: var(--md-sys-measurement-space50);
-    box-sizing: border-box;
-    min-inline-size: 0;
-    block-size: var(--md-comp-app-bar-small-search-container-height);
-    margin-inline: var(--md-comp-app-bar-search-leading-space);
-    padding-inline: var(--md-sys-measurement-space50);
-    border-radius: var(--md-comp-app-bar-small-search-container-shape);
-    background-color: var(--md-sys-color-surface-container);
-    color: var(--md-sys-color-on-surface-variant);
-  }
-  /* The field has no outline of its own; the bar it fills carries the focus indicator. */
-  .search:has(.search-input:focus-visible) {
-    outline: var(--md-sys-state-focus-indicator-thickness) solid var(--md-sys-color-secondary);
-    outline-offset: var(--md-sys-state-focus-indicator-inner-offset);
-  }
-  .search-input {
-    flex: 1;
-    min-inline-size: 0;
-    border: 0;
-    outline: none;
-    background-color: transparent;
-    color: var(--md-sys-color-on-surface);
-    caret-color: var(--md-sys-color-primary);
-    user-select: text;
-  }
-  .search-input::placeholder {
-    color: var(--md-sys-color-on-surface-variant);
-  }
-  .search-input::-webkit-search-cancel-button {
-    display: none;
-  }
-  .search-count {
-    flex-shrink: 0;
-    padding-inline: var(--md-sys-measurement-space100);
-    white-space: nowrap;
+  /* Keep the recipient and route readable beside four touch targets. */
+  @container (width < 40ch) {
+    header:not(.compact) .avatar {
+      display: none;
+    }
   }
 </style>

@@ -13,11 +13,12 @@
   import IconButton from "$lib/ui/IconButton.svelte";
   import LoadingIndicator from "$lib/ui/LoadingIndicator.svelte";
   import Overlay from "$lib/ui/Overlay.svelte";
-  import { downloadFile } from "$lib/platform/android";
+  import { saveToDevice } from "../save-to-device";
   import { copyImageToClipboard } from "$lib/platform/clipboard";
-  import { openFile, showInExplorer } from "$lib/platform/files";
+  import { showInExplorer } from "$lib/platform/files";
   import { getMediaUrl, releaseMediaUrl } from "$lib/platform/media";
   import { IS_MOBILE } from "$lib/platform/platform";
+  import { isContentUri } from "$lib/platform/android";
   import type { MessageAttachment } from "$lib/state/model";
   import { notify } from "$lib/state/snackbar.svelte";
   import { schemeStyle } from "$lib/theme/apply-theme";
@@ -126,7 +127,7 @@
     view = zoomBy(view, event.deltaY < 0 ? WHEEL_STEP : 1 / WHEEL_STEP);
   }
 
-  function handleDoubleClick() {
+  function toggleImageZoom() {
     if (!isImage) return;
     view = toggleZoom(view);
   }
@@ -152,22 +153,8 @@
     }
   }
 
-  async function save() {
-    if (!item) return;
-    try {
-      await downloadFile(item.path);
-      notify(`Saved ${item.name}`);
-    } catch (error) {
-      notify(`Save failed: ${errorText(error)}`);
-    }
-  }
-
   function showInFolder() {
     if (item) showInExplorer(item.path).catch((error) => notify(errorText(error)));
-  }
-
-  function openWithDefaultApp() {
-    if (item) openFile(item.path).catch((error) => notify(errorText(error)));
   }
 </script>
 
@@ -180,32 +167,40 @@
   onkeydown={handleKeydown}
 >
   {#snippet children({ close })}
-    <div class="viewer" style={schemeStyle(theme.darkTokens, true)} {@attach swipe}>
-      <header class="bar">
-        <IconButton title="Close (Esc)" aria-label="Close" onclick={close}>
+    <div
+      class="viewer flex flex-col h-full bg-surface-container-lowest text-on-surface"
+      style={schemeStyle(theme.darkTokens, true)}
+      {@attach swipe}
+    >
+      <header class="app-bar gap-0">
+        <IconButton title={IS_MOBILE ? "Close" : "Close (Esc)"} aria-label="Close" onclick={close}>
           <Icon name="arrow_back" />
         </IconButton>
-        <div class="title">
-          <span class="title-name type-title-medium">{item?.name}</span>
+        <div class="flex flex-col min-w-0 flex-1 px-2">
+          <span class="truncate type-title-medium">{item?.name}</span>
           {#if items.length > 1}
-            <span class="title-count type-body-small">{index + 1} of {items.length}</span>
+            <span class="text-on-surface-variant tabular-nums type-body-small">
+              {index + 1} of {items.length}
+            </span>
           {/if}
         </div>
+        {#if isImage && src && !failed}
+          <IconButton title={canPan(view) ? "Reset zoom" : "Zoom in"} onclick={toggleImageZoom}>
+            <Icon name={canPan(view) ? "zoom_out" : "zoom_in"} />
+          </IconButton>
+        {/if}
         {#if isImage && !IS_MOBILE}
           <IconButton title="Copy image" onclick={copyImage}>
             <Icon name="content_copy" />
           </IconButton>
         {/if}
-        {#if IS_MOBILE}
-          <IconButton title="Save" onclick={save}>
+        {#if IS_MOBILE && !isContentUri(item.path)}
+          <IconButton title="Save" onclick={() => saveToDevice([item])}>
             <Icon name="download" />
           </IconButton>
-        {:else}
+        {:else if !IS_MOBILE}
           <IconButton title="Show in folder" onclick={showInFolder}>
             <Icon name="folder_open" />
-          </IconButton>
-          <IconButton title="Open with default app" onclick={openWithDefaultApp}>
-            <Icon name="open_in_new" />
           </IconButton>
         {/if}
       </header>
@@ -213,16 +208,19 @@
       <!-- svelte-ignore a11y_click_events_have_key_events -->
       <!-- svelte-ignore a11y_no_static_element_interactions -->
       <div
-        class="stage"
+        class="relative flex flex-1 min-h-0 items-center justify-center px-2 pb-(--md-spec-layout-margin-compact) overflow-hidden"
         onclick={(event) => {
           if (event.target === event.currentTarget && !canPan(view)) close();
         }}
         onwheel={handleWheel}
       >
         {#if failed}
-          <div class="missing type-body-medium" role="status">
+          <div
+            class="flex flex-col items-center gap-2 max-w-(--app-notice-text-max-width) text-on-surface-variant text-center type-body-medium"
+            role="status"
+          >
             <Icon name={isImage ? "hide_image" : "videocam_off"} size={40} />
-            <span class="type-title-medium">This file is no longer available</span>
+            <span class="text-on-surface type-title-medium">This file is no longer available</span>
             <span>It may have been moved, renamed or deleted since it was sent.</span>
           </div>
         {:else if src && item?.type === "video"}
@@ -237,7 +235,7 @@
             class:media-zoomed={canPan(view)}
             draggable="false"
             style:transform="scale({view.scale}) translate({view.x}px, {view.y}px)"
-            ondblclick={handleDoubleClick}
+            ondblclick={toggleImageZoom}
             onpointerdown={handlePointerDown}
             onpointermove={handlePointerMove}
             onpointerup={() => (drag = null)}
@@ -251,13 +249,13 @@
              veil, with the chevron drawn bold (40dp) so it holds up over any
              picture. -->
         {#if index > 0}
-          <span class="nav nav-previous">
+          <span class="absolute top-1/2 -translate-y-1/2 start-3">
             <IconButton
               variant="tonal"
               size="medium"
               bold
               class="shadow-level2"
-              title="Previous (←)"
+              title={IS_MOBILE ? "Previous" : "Previous (←)"}
               onclick={() => go(-1)}
             >
               <Icon name="chevron_left" />
@@ -265,13 +263,13 @@
           </span>
         {/if}
         {#if index < items.length - 1}
-          <span class="nav nav-next">
+          <span class="absolute top-1/2 -translate-y-1/2 end-3">
             <IconButton
               variant="tonal"
               size="medium"
               bold
               class="shadow-level2"
-              title="Next (→)"
+              title={IS_MOBILE ? "Next" : "Next (→)"}
               onclick={() => go(1)}
             >
               <Icon name="chevron_right" />
@@ -286,45 +284,6 @@
 <style>
   .viewer {
     --app-icon-grade: var(--md-spec-icon-grade-on-dark);
-    display: flex;
-    flex-direction: column;
-    block-size: 100%;
-    background-color: var(--md-sys-color-surface-container-lowest);
-    color: var(--md-sys-color-on-surface);
-  }
-  .bar {
-    display: flex;
-    align-items: center;
-    flex-shrink: 0;
-    gap: var(--md-comp-app-bar-icon-button-space);
-    min-block-size: var(--md-comp-app-bar-small-container-height);
-    padding-inline: var(--md-comp-app-bar-leading-space) var(--md-comp-app-bar-trailing-space);
-  }
-  .title {
-    flex: 1;
-    display: flex;
-    flex-direction: column;
-    min-inline-size: 0;
-    padding-inline: var(--md-sys-measurement-space100);
-  }
-  .title-name {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .title-count {
-    color: var(--md-sys-color-on-surface-variant);
-    font-variant-numeric: tabular-nums;
-  }
-  .stage {
-    position: relative;
-    flex: 1;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    min-block-size: 0;
-    padding: 0 var(--md-sys-measurement-space100) var(--md-spec-layout-margin-compact);
-    overflow: hidden;
   }
   .media {
     max-inline-size: 100%;
@@ -338,29 +297,5 @@
   .media-zoomed {
     cursor: grab;
     transition: none;
-  }
-  .nav {
-    position: absolute;
-    inset-block-start: 50%;
-    display: flex;
-    translate: 0 -50%;
-  }
-  .nav-previous {
-    inset-inline-start: var(--md-sys-measurement-space150);
-  }
-  .nav-next {
-    inset-inline-end: var(--md-sys-measurement-space150);
-  }
-  .missing {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: var(--md-sys-measurement-space100);
-    max-inline-size: var(--app-notice-text-max-width);
-    color: var(--md-sys-color-on-surface-variant);
-    text-align: center;
-  }
-  .missing .type-title-medium {
-    color: var(--md-sys-color-on-surface);
   }
 </style>

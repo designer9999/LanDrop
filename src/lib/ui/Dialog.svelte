@@ -24,6 +24,7 @@
     /** Icon shown above the headline. */
     icon?: string;
     id?: string;
+    beforeClose?: () => boolean;
     /** After the dialog was dismissed (Escape, the scrim or the dismiss action). */
     onclose?: () => void;
     onconfirm?: () => void;
@@ -46,6 +47,7 @@
     headline,
     icon,
     id = uid,
+    beforeClose,
     onclose,
     onconfirm,
     confirmLabel = "Confirm",
@@ -62,7 +64,7 @@
 
   function handleKeydown(event: KeyboardEvent, closing: boolean) {
     if (event.key !== "Enter" || confirmDisabled || closing || actions) return;
-    if (event.isComposing) return;
+    if (event.isComposing || role === "alertdialog" || event.defaultPrevented) return;
     if ((event.target as HTMLElement | null)?.closest("textarea, button, a, select")) return;
     event.preventDefault();
     onconfirm?.();
@@ -73,6 +75,7 @@
   bind:open
   {role}
   {dismissible}
+  {beforeClose}
   {onclose}
   aria-labelledby={headline ? headlineId : undefined}
   aria-describedby={bodyId}
@@ -80,23 +83,38 @@
 >
   {#snippet children({ close, closing })}
     <!-- svelte-ignore a11y_no_static_element_interactions -->
-    <div class="dialog" {id} onkeydown={(event) => handleKeydown(event, closing)}>
+    <div
+      class="flex flex-col min-h-0 p-(--md-spec-dialog-padding)"
+      {id}
+      onkeydown={(event) => handleKeydown(event, closing)}
+    >
       {#if icon || headline}
-        <header class="dialog-header" class:dialog-header-centered={!!icon}>
-          {#if icon}<span class="dialog-icon"><Icon name={icon} /></span>{/if}
-          {#if headline}<h2 id={headlineId} class="dialog-headline">{headline}</h2>{/if}
-        </header>
+        <div
+          class="flex flex-col gap-(--md-spec-dialog-padding-between-icon-and-title) pb-(--md-spec-dialog-padding-between-title-and-body)"
+          class:items-center={!!icon}
+          class:text-center={!!icon}
+        >
+          {#if icon}<span class="inline-flex text-secondary"><Icon name={icon} /></span>{/if}
+          {#if headline}<h2 id={headlineId} class="type-headline-small text-on-surface">
+              {headline}
+            </h2>{/if}
+        </div>
       {/if}
-      <div id={bodyId} class="dialog-body">
+      <div
+        id={bodyId}
+        class="dialog-body min-h-0 overflow-y-auto wrap-anywhere text-on-surface-variant type-body-medium px-2 -mx-2"
+      >
         {@render content()}
       </div>
-      <footer class="dialog-actions">
+      <div
+        class="flex flex-wrap justify-end gap-(--md-spec-dialog-padding-between-buttons) pt-(--md-spec-dialog-padding-between-body-and-actions)"
+      >
         {#if actions}
           {@render actions({ close })}
         {:else}
-          <Button variant="text" onclick={close}>{dismissLabel}</Button>
+          <Button variant="text" disabled={!dismissible} onclick={close}>{dismissLabel}</Button>
           <Button
-            variant="text"
+            variant={role === "alertdialog" ? "error" : "text"}
             disabled={confirmDisabled}
             onclick={() => {
               // A closing dialog has already been answered "no".
@@ -106,7 +124,7 @@
             {confirmLabel}
           </Button>
         {/if}
-      </footer>
+      </div>
     </div>
   {/snippet}
 </Overlay>
@@ -118,50 +136,12 @@
     min-inline-size: min(var(--md-spec-dialog-container-min-width), 100%);
     max-inline-size: var(--md-spec-dialog-container-max-width);
   }
-  .dialog {
-    display: flex;
-    flex-direction: column;
-    min-block-size: 0;
-    padding: var(--md-spec-dialog-padding);
-  }
-  .dialog-header {
-    display: flex;
-    flex-direction: column;
-    gap: var(--md-spec-dialog-padding-between-icon-and-title);
-    padding-block-end: var(--md-spec-dialog-padding-between-title-and-body);
-  }
-  .dialog-header-centered {
-    align-items: center;
-    text-align: center;
-  }
-  .dialog-icon {
-    display: inline-flex;
-    color: var(--md-sys-color-secondary);
-  }
-  .dialog-headline {
-    margin: 0;
-    color: var(--md-sys-color-on-surface);
-    font: var(--md-sys-typescale-headline-small);
-    letter-spacing: var(--md-sys-typescale-headline-small-tracking);
-  }
   /* A long body scrolls; the headline and the actions stay in view. The
      scrolling box starts half a small line early, so the floating label of a
      text field at the top of the body is not cut off. */
   .dialog-body {
     --_overhang: calc(var(--md-sys-typescale-body-small-line-height) / 2);
-    min-block-size: 0;
     margin-block-start: calc(-1 * var(--_overhang));
     padding-block-start: var(--_overhang);
-    overflow-y: auto;
-    color: var(--md-sys-color-on-surface-variant);
-    font: var(--md-sys-typescale-body-medium);
-    letter-spacing: var(--md-sys-typescale-body-medium-tracking);
-  }
-  .dialog-actions {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: flex-end;
-    gap: var(--md-spec-dialog-padding-between-buttons);
-    padding-block-start: var(--md-spec-dialog-padding-between-body-and-actions);
   }
 </style>

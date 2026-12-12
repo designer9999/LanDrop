@@ -74,7 +74,7 @@ export class ChatController {
     return this.#outbox.deleteForEveryone(messageId);
   }
 
-  deleteForMe(messageId: string): void {
+  deleteForMe(messageId: string | ReadonlySet<string>): void {
     this.#outbox.deleteForMe(messageId);
   }
 

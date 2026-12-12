@@ -92,6 +92,43 @@ pub(crate) async fn save_history_copy(
     Ok(out_path)
 }
 
+fn camera_directory(path: &Path) -> Option<&str> {
+    let name = path.file_name()?.to_str()?;
+    uuid::Uuid::parse_str(name.strip_prefix("camera-")?).ok()?;
+    Some(name)
+}
+
+/// Each Android camera selection has a private directory so that its original
+/// name can be used on the wire. Only prior runs' unsent copies can be stale.
+#[cfg(any(target_os = "android", test))]
+pub(crate) fn sweep_camera_drafts(
+    directory: &Path,
+    started: std::time::SystemTime,
+    mut mentioned: impl FnMut(&str) -> bool,
+) -> usize {
+    let Ok(entries) = std::fs::read_dir(directory) else {
+        return 0;
+    };
+    let mut removed = 0;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Some(name) = camera_directory(&path) else {
+            continue;
+        };
+        if entry.file_type().is_ok_and(|kind| kind.is_dir())
+            && entry
+                .metadata()
+                .and_then(|m| m.modified())
+                .is_ok_and(|time| time < started)
+            && !mentioned(name)
+            && std::fs::remove_dir_all(path).is_ok()
+        {
+            removed += 1;
+        }
+    }
+    removed
+}
+
 /// Delete app-owned files that no message shows any more: only regular files
 /// inside LanDrop's own media_history and voice-note folders, never anything
 /// a path merely names (`..`, a link out of the folder) elsewhere.
@@ -114,9 +151,18 @@ pub(crate) async fn delete_history_copies(data_dir: PathBuf, paths: Vec<String>)
         };
         if roots.iter().any(|root| target.starts_with(root)) && target.is_file() {
             debug_on_err(
-                tokio::fs::remove_file(target).await,
+                tokio::fs::remove_file(&target).await,
                 "delete an app-owned attachment copy",
             );
+            if let Some(dir) = target.parent()
+                && camera_directory(dir).is_some()
+                && roots.iter().any(|root| dir.parent() == Some(root))
+            {
+                debug_on_err(
+                    tokio::fs::remove_dir(dir).await,
+                    "remove an empty camera directory",
+                );
+            }
         }
     }
 }
@@ -372,6 +418,32 @@ pub(crate) async fn write_pasted_image(
 mod tests {
     use super::StagedSends;
     use std::path::PathBuf;
+
+    #[test]
+    fn camera_sweep_only_removes_unreferenced_private_drafts_from_earlier_runs() {
+        use std::time::{Duration, SystemTime};
+        let root = crate::test_support::created_test_directory("camera-drafts");
+        let old = root.join(format!("camera-{}", uuid::Uuid::new_v4()));
+        let kept = root.join(format!("camera-{}", uuid::Uuid::new_v4()));
+        let other = root.join("camera-album");
+        for dir in [&old, &kept, &other] {
+            std::fs::create_dir(dir).unwrap();
+            std::fs::write(dir.join("same.mp4"), b"original").unwrap();
+        }
+        assert_eq!(
+            super::sweep_camera_drafts(&root, SystemTime::UNIX_EPOCH, |_| false),
+            0
+        );
+        let later = SystemTime::now() + Duration::from_secs(60);
+        assert_eq!(
+            super::sweep_camera_drafts(&root, later, |name| root.join(name) == kept),
+            1
+        );
+        assert!(!old.exists());
+        assert!(kept.join("same.mp4").is_file());
+        assert!(other.join("same.mp4").is_file());
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     #[tokio::test(flavor = "current_thread")]
     async fn release_deletes_only_files_inside_the_history_and_voice_folders() {

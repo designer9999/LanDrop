@@ -3,6 +3,7 @@
  * message being replied to or edited. Files queued before any conversation is
  * open (the quick-send hotkey) wait in the unassigned draft.
  */
+import { SvelteSet } from "svelte/reactivity";
 import type { FileInfo } from "$lib/platform/types";
 import type { Draft, MessageEntry, SelectedFile, VoiceMeta } from "./model";
 
@@ -13,22 +14,52 @@ const UNASSIGNED = "";
 const EMPTY: Draft = { text: "", files: [] };
 
 function isEmpty(draft: Draft | undefined): boolean {
-  return !draft || (!draft.text.trim() && draft.files.length === 0 && !draft.replyTo);
+  return (
+    !draft || (!draft.text.trim() && draft.files.length === 0 && !draft.replyTo && !draft.editingId)
+  );
 }
 
 export class DraftsState {
   /** Drafts by peer ID; the unassigned draft is under "". */
   byPeer = $state.raw<Readonly<Record<string, Draft>>>({});
 
+  /** Keep the app open while an OS picker, camera or clipboard operation owns the next draft. */
+  #preparing = $state(0);
+
+  get preparingAttachments(): boolean {
+    return this.#preparing > 0;
+  }
+
+  async prepareAttachments(action: () => Promise<void>) {
+    this.#preparing++;
+    try {
+      await action();
+    } finally {
+      this.#preparing--;
+    }
+  }
+
   /** Unsent text or attachments in any conversation (blocks app updates). */
   readonly hasAny = $derived(Object.values(this.byPeer).some((draft) => !isEmpty(draft)));
+  /** Preserve the user's own draft if its quoted or edited message disappears. */
+  reconcile(find: (id: string) => MessageEntry | undefined) {
+    for (const [key, draft] of Object.entries(this.byPeer)) {
+      const id = draft.editingId ?? draft.replyTo;
+      if (!id) continue;
+      const target = find(id);
+      if (target && !target.deleted && target.peerId === key) continue;
+      this.update(key, () => ({
+        text: draft.editingId ? (draft.stash ?? "") : draft.text,
+        files: draft.files,
+      }));
+    }
+  }
+
   /** Attachments queued before any conversation was opened. */
   readonly unassignedFileCount = $derived(this.byPeer[UNASSIGNED]?.files.length ?? 0);
 
   /**
-   * Called with the files of voice notes removed from a draft unsent: the
-   * user removed one, or its conversation was forgotten. They are app-owned
-   * recordings, so they can be deleted unless a message shows them.
+   * Release only app-owned recordings and private media copies removed unsent.
    */
   onFilesDiscarded: ((paths: string[]) => void) | null = null;
 
@@ -52,9 +83,18 @@ export class DraftsState {
    * redirect the file to someone else.
    */
   addFile(peerId: string | null, path: string, info: FileInfo | null, voice?: VoiceMeta) {
-    if (this.get(peerId).files.some((file) => file.path === path)) return;
-    const file: SelectedFile = voice ? { path, info, voice } : { path, info };
-    this.update(peerId, (draft) => ({ ...draft, files: [...draft.files, file] }));
+    this.addFiles(peerId, [voice ? { path, info, voice } : { path, info }]);
+  }
+
+  addFiles(peerId: string | null, files: readonly SelectedFile[]) {
+    const known = new SvelteSet(this.get(peerId).files.map((file) => file.path));
+    const fresh = files.filter(({ path }) => {
+      if (known.has(path)) return false;
+      known.add(path);
+      return true;
+    });
+    if (fresh.length)
+      this.update(peerId, (draft) => ({ ...draft, files: [...draft.files, ...fresh] }));
   }
 
   /** Take a file out of a draft unsent. A voice note's recording is let go. */
@@ -79,9 +119,15 @@ export class DraftsState {
 
   /** Attachments queued before any conversation was open follow the first one opened. */
   adoptUnassigned(peerId: string) {
-    if (isEmpty(this.byPeer[UNASSIGNED]) || !isEmpty(this.byPeer[peerId])) return;
     const { [UNASSIGNED]: pending, ...rest } = this.byPeer;
-    this.byPeer = { ...rest, [peerId]: pending };
+    if (isEmpty(pending)) return;
+    const draft = this.get(peerId);
+    const files = pending.files.filter((file) => !draft.files.some((f) => f.path === file.path));
+    this.byPeer = { ...rest, [peerId]: { ...draft, files: [...draft.files, ...files] } };
+  }
+
+  clearUnassigned() {
+    this.forget(UNASSIGNED);
   }
 
   forget(peerId: string) {
@@ -91,8 +137,8 @@ export class DraftsState {
   }
 
   #discard(files: readonly SelectedFile[]) {
-    const recordings = files.filter((file) => file.voice).map((file) => file.path);
-    if (recordings.length > 0) this.onFilesDiscarded?.(recordings);
+    const owned = files.filter((file) => file.voice || file.mediaSource).map((file) => file.path);
+    if (owned.length > 0) this.onFilesDiscarded?.(owned);
   }
 }
 

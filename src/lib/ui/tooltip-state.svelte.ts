@@ -15,7 +15,7 @@ import type { Box } from "./tooltip-position";
 
 class TooltipState {
   /** The tooltip on screen, with the box of the element it describes. */
-  current = $state<{ text: string; target: Box } | null>(null);
+  current = $state.raw<{ text: string; target: Box; node: HTMLElement } | null>(null);
 }
 
 export const tooltipState = new TooltipState();
@@ -40,7 +40,7 @@ function show(node: HTMLElement, text: string): void {
   }
   const { left, top, width, height } = node.getBoundingClientRect();
   owner = node;
-  tooltipState.current = { text, target: { left, top, width, height } };
+  tooltipState.current = { text, node, target: { left, top, width, height } };
 }
 
 function hide(): void {

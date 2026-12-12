@@ -21,12 +21,13 @@ network, with no account, no cloud storage and no LanDrop server in between.
   automatically, with progress and cancel for each
 - History without a message limit, kept in a local database on each device and
   readable while the other device is offline
-- Search inside a conversation, with matches highlighted in the messages
+- Find devices by name, address or network. Search messages and file names, filter
+  by star, and select several messages to star or delete
 - Devices find each other automatically on the local network (mDNS)
 - Works over an existing Tailscale network; the local network is preferred when both
   routes exist
-- A receive folder per device, plus tray icon, global shortcut and in-app updates on
-  desktop
+- Android camera, recent photos and videos, and an album picker
+- A receive folder per device, a tray icon and a global shortcut on desktop
 - No telemetry, account, cloud storage or application relay
 
 Messenger features such as edit, delete and reactions need LanDrop 2.0 or later on
@@ -46,9 +47,14 @@ Each release includes a `SHA256SUMS` file for its assets.
 | Linux (x64) | `.AppImage` or `.deb` |
 | Android (arm64, Android 7.0 or later) | `landrop-android-arm64-release.apk` |
 
-Desktop builds update themselves on request: **Settings → Check for updates** shows
-what is available, and nothing installs until you choose **Update now**. Android has
-no in-app updater; **Settings → Download latest Android APK** opens the download.
+Starting with 2.2.0, LanDrop checks GitHub on launch and every 24 hours while
+running. It installs verified updates automatically when idle and waits for drafts,
+recordings, pickers and transfers to finish. Desktop builds restart after installing.
+Use **Settings → About** to check manually or turn off automatic installation.
+
+Android may ask you to allow installations from LanDrop or confirm an update.
+**Download manually** opens the APK on GitHub. Earlier versions need one manual
+upgrade to get these features.
 
 Not every release is guaranteed to include an Android APK; check the release's assets.
 
@@ -59,7 +65,27 @@ Not every release is guaranteed to include an Android APK; check the release's a
 3. Select the device and send text, files or folders. Received files go to your
    receive folder (on Android, into the app until you choose **Save**).
 
-Both devices must be running LanDrop at the same time; there is no offline queue.
+Both devices need to be running LanDrop to send. Drafts stay in memory while a
+device is offline. Send them when it reconnects. Quitting clears unsent drafts.
+
+On desktop, use **Ctrl+K** to find a device, **Ctrl+O** to attach files in a chat,
+**Ctrl+F** to search the current view and **Ctrl+,** for settings. Use Command on
+macOS. Dropping files before choosing a device lets you review them in the
+conversation you select. Press **Send** when ready.
+
+On Windows, hover over a video to preview it silently. Move away to pause or
+click to open the full player. A compact chat keeps the recipient and window
+controls on one row. Open **⋮ → Settings** for app preferences.
+
+On Android, tap the **camera** beside the microphone to take photos, record video
+or pick recent media. Swipe across the strip, or swipe up and tap **Recents** to
+switch albums. **Add** queues the selection for review. New captures stay inside
+LanDrop unless you save them. The **+** button still opens the system file picker.
+
+Use the **smiley** to insert an emoji. Send one on its own to animate it, then
+tap it to replay. Right-click or long-press a message for quick reactions.
+The arrow beside them opens the full set.
+
 LanDrop listens on TCP port **29171**. On Windows, **Settings → Tailscale → Allow** adds
 two firewall rules (TCP 29171 and UDP 5353 for discovery) after asking for permission once; on other systems allow that
 port on private networks if devices cannot see each other. The
@@ -105,7 +131,7 @@ the [backlog](docs/backlog.md).
 | Architecture | [Frontend](docs/architecture/frontend.md), [backend](docs/architecture/backend.md), [protocol](docs/architecture/protocol.md), [storage](docs/architecture/storage.md), [Tailscale discovery](docs/architecture/tailscale-discovery.md), [Android](docs/architecture/android.md), [Windows notifications](docs/architecture/windows-notifications.md), [UI conventions](docs/architecture/ui-conventions.md) |
 | Releasing | [Process](docs/release/process.md), [Android signing](docs/release/android-signing.md), [icons](docs/release/icons.md) |
 | Release notes | [docs/releases](docs/releases/), with [verification records](docs/releases/verification/) |
-| Design records | [2.0 chat redesign](docs/design/2026-10-24-chat-redesign.md), [December 2026 modernization plan](docs/design/2026-12-08-modernization-plan.md) |
+| Design records | [Interaction audit and sources](docs/design/2026-12-12-ux-audit.md), [2.0 chat redesign](docs/design/2026-10-24-chat-redesign.md), [December 2026 modernization plan](docs/design/2026-12-08-modernization-plan.md) |
 | Open work | [Backlog](docs/backlog.md) |
 | History | [Archive](docs/archive/README.md) of past audits and research |
 

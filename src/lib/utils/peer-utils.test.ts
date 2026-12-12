@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { peerRouteDescription, peerRouteLabel } from "./peer-utils";
+import { matchesDevice, peerRouteDescription, peerRouteLabel } from "./peer-utils";
 import type { DiscoveredDevice } from "$lib/state/model";
 
 const device: DiscoveredDevice = {
@@ -27,4 +27,12 @@ describe("peer route labels", () => {
       "Offline",
     );
   });
+});
+
+it("matches a recipient by display name, network or either address", () => {
+  const peer = { ...device, network: "lan" as const, lanIp: device.ip, tailscaleIp: "100.64.1.18" };
+  for (const word of [" peEr ", "LAN", "tailscale", "192.168", "100.64", ""]) {
+    expect(matchesDevice(peer, word)).toBe(true);
+  }
+  expect(matchesDevice(peer, "other")).toBe(false);
 });

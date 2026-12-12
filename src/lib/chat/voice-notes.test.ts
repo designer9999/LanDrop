@@ -115,6 +115,18 @@ describe("recording and sending a voice note", () => {
     expect(recorder.phase).toBe("idle");
   });
 
+  it("keeps a voice note available to retry after a failed review", async () => {
+    const { app, ports, voice, recorder, advance } = setup();
+    ports.saveVoiceNote.mockRejectedValueOnce(new Error("disk full"));
+    await voice.start(laptop.id);
+    advance(1500);
+    await voice.keep(true);
+    expect(recorder.phase).toBe("ready");
+    await voice.keep(true);
+    expect(app.drafts.get(laptop.id).files[0].path).toBe(PATH);
+    expect(ports.sendFiles).not.toHaveBeenCalled();
+  });
+
   it("hands a recording on once, however often it is asked to", async () => {
     const { app, ports, voice, advance } = setup();
     const saving = deferred<string>();

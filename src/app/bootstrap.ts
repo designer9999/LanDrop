@@ -31,6 +31,8 @@ import type { AppServices } from "./services";
 import { repairStoredMessagePaths } from "./stored-paths";
 
 export interface StartupHooks {
+  /** Start the update schedule only once saved preferences are known. */
+  onRestored?: () => UnlistenFn;
   /** Show a short message to the user. */
   notify: (message: string) => void;
   /** A native notification was clicked. */
@@ -50,6 +52,7 @@ export function startApp(
   const { app, controller, autosave, history } = services;
   const listeners: UnlistenFn[] = [];
   let disposed = false;
+  let stopUpdates: UnlistenFn | undefined;
 
   function stopListening() {
     for (const unlisten of listeners.splice(0)) unlisten();
@@ -164,6 +167,8 @@ export function startApp(
       notify: hooks.notify,
       alive,
     });
+    alive();
+    stopUpdates = hooks.onRestored?.();
     await listenForNotificationClicks();
     await readStatus();
     await readReceiveFolders();
@@ -189,6 +194,7 @@ export function startApp(
 
   return () => {
     disposed = true;
+    stopUpdates?.();
     stopListening();
   };
 }

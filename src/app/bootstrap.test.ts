@@ -110,16 +110,31 @@ function setup({ mica = false } = {}) {
   app.messages.onChanged = (previous, next) => history.record(previous, next);
   const notify = vi.fn<(message: string) => void>();
   const onNotificationTarget = vi.fn();
+  const stopUpdates = vi.fn();
+  const onRestored = vi.fn(() => {
+    backend.calls.push(app.settings.autoUpdate ? "auto" : "manual");
+    return stopUpdates;
+  });
   const stop = startApp(
     { app, controller, autosave, history },
-    { notify, onNotificationTarget, micaEnabled: () => mica },
+    { notify, onRestored, onNotificationTarget, micaEnabled: () => mica },
   );
   /** Resolves once the sequence has run to its end: discovery started, then one last quiet step. */
   const started = async () => {
     await vi.waitFor(() => expect(backend.calls).toContain("start lan service"));
     await nextTask();
   };
-  return { app, autosave, history, notify, onNotificationTarget, stop, started };
+  return {
+    app,
+    autosave,
+    history,
+    notify,
+    onNotificationTarget,
+    onRestored,
+    stopUpdates,
+    stop,
+    started,
+  };
 }
 
 const message = (id: string, extra: Partial<MessageEntry> = {}): MessageEntry => ({
@@ -175,6 +190,17 @@ beforeEach(() => {
 });
 
 describe("the startup sequence", () => {
+  it("starts the update schedule after reading the saved opt-out and tears it down", async () => {
+    backend.load.mockResolvedValue({ ...saved(), autoUpdate: false });
+    const { onRestored, stopUpdates, started, stop } = setup();
+    expect(onRestored).not.toHaveBeenCalled();
+    await started();
+    expect(onRestored).toHaveBeenCalledOnce();
+    expect(backend.calls).toContain("manual");
+    stop();
+    expect(stopUpdates).toHaveBeenCalledOnce();
+  });
+
   it("subscribes to every backend event before it starts discovery", async () => {
     const { started } = setup();
     await started();

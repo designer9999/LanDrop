@@ -138,7 +138,7 @@
   .snackbar-layer {
     position: fixed;
     inset-inline: 0;
-    inset-block-end: var(--app-snackbar-bottom-inset);
+    inset-block-end: var(--snackbar-inset, var(--app-snackbar-bottom-inset));
     z-index: var(--app-layer-snackbar);
     display: flex;
     justify-content: center;
@@ -198,7 +198,7 @@
     justify-content: center;
     flex-shrink: 0;
     box-sizing: border-box;
-    block-size: var(--md-comp-button-small-container-height);
+    block-size: var(--md-spec-target-size);
     border: 0;
     border-radius: var(--md-sys-shape-corner-full);
     background-color: transparent;
@@ -211,7 +211,7 @@
     letter-spacing: var(--md-sys-typescale-label-large-tracking);
   }
   .snackbar-close {
-    inline-size: var(--md-comp-button-small-container-height);
+    inline-size: var(--md-spec-target-size);
     padding: 0;
     color: var(--md-sys-color-inverse-on-surface);
   }

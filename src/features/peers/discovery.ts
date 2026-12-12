@@ -24,6 +24,8 @@ export function describeDiscoveryFailure(error: unknown): string {
 
 /** Restart discovery. True when it runs; otherwise the reason is in `discoveryError`. */
 export async function rescanDevices(app: AppState): Promise<boolean> {
+  if (app.devices.scanning) return false;
+  app.devices.scanning = true;
   try {
     await refreshLanDiscovery();
     app.devices.discoveryError = "";
@@ -32,5 +34,7 @@ export async function rescanDevices(app: AppState): Promise<boolean> {
     app.logs.add("error", `Discovery could not start: ${errorText(error)}`);
     app.devices.discoveryError = describeDiscoveryFailure(error);
     return false;
+  } finally {
+    app.devices.scanning = false;
   }
 }

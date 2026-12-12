@@ -155,8 +155,7 @@ pub(crate) async fn set_default_out_folder(
     folder: String,
     state: State<'_, LanService>,
 ) -> Result<(), AppError> {
-    state.set_default_folder(&folder).await;
-    Ok(())
+    state.set_default_folder(&folder).await
 }
 
 #[tauri::command]
@@ -165,8 +164,7 @@ pub(crate) async fn set_peer_out_folder(
     folder: String,
     state: State<'_, LanService>,
 ) -> Result<(), AppError> {
-    state.set_peer_folder(&peer_id, &folder).await;
-    Ok(())
+    state.set_peer_folder(&peer_id, &folder).await
 }
 
 #[tauri::command]
@@ -186,8 +184,7 @@ pub(crate) async fn set_receive_sort_by_date(
     enabled: bool,
     state: State<'_, LanService>,
 ) -> Result<(), AppError> {
-    state.set_sort_by_date(enabled).await;
-    Ok(())
+    state.set_sort_by_date(enabled).await
 }
 
 #[tauri::command]
@@ -195,7 +192,7 @@ pub(crate) async fn set_device_alias(
     alias: String,
     state: State<'_, LanService>,
 ) -> Result<String, AppError> {
-    Ok(state.set_alias(&alias).await)
+    state.set_alias(&alias).await
 }
 
 /// This device as other devices see it.

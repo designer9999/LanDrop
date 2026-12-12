@@ -24,40 +24,20 @@
 
 <button
   type="button"
-  class="quote inset-tint state-layer focus-ring-inner"
+  class="quote flex flex-col w-full py-1.5 px-3 rounded-small text-start cursor-pointer disabled:cursor-default inset-tint state-layer focus-ring-inner"
   disabled={!target}
   aria-label="Reply to {author}: {text}. Go to that message"
   onclick={onreveal}
 >
   <span class="type-label-large">{author}</span>
-  <span class="quote-text type-body-medium">{text}</span>
+  <span class="line-clamp-2 type-body-medium">{text}</span>
 </button>
 
 <style>
   .quote {
-    display: flex;
-    flex-direction: column;
-    box-sizing: border-box;
-    inline-size: 100%;
     min-inline-size: min(var(--app-file-row-min-width), 100%);
-    padding: var(--md-sys-measurement-space75) var(--md-sys-measurement-space150);
-    border: 0;
     /* The mark of a quotation: a bar on the leading edge. */
     border-inline-start: var(--md-sys-state-focus-indicator-thickness) solid
       var(--bubble-accent, currentColor);
-    border-radius: var(--md-sys-shape-corner-small);
-    color: inherit;
-    text-align: start;
-    cursor: pointer;
-  }
-  .quote:disabled {
-    cursor: default;
-  }
-  .quote-text {
-    display: -webkit-box;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 2;
-    line-clamp: 2;
-    overflow: hidden;
   }
 </style>

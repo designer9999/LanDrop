@@ -12,9 +12,11 @@
 
   interface Props {
     open: boolean;
+    search: boolean;
+    transfers: import("$lib/chat/progress-tracker.svelte").ProgressTracker;
   }
 
-  let { open = $bindable(false) }: Props = $props();
+  let { open = $bindable(false), search, transfers }: Props = $props();
 </script>
 
 <Overlay
@@ -22,10 +24,10 @@
   placement="start"
   aria-label="Devices and conversations"
   class="nav-drawer bg-surface-container-low shadow-level1"
-  initialFocus="[aria-current]"
+  initialFocus={search ? "input" : "[aria-current]"}
 >
   {#snippet children({ close })}
-    <ConversationList onselect={close} />
+    <ConversationList {transfers} onselect={close} />
   {/snippet}
 </Overlay>
 

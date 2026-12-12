@@ -5,6 +5,7 @@
 <script lang="ts">
   import Icon from "$lib/ui/Icon.svelte";
   import IconButton from "$lib/ui/IconButton.svelte";
+  import { IS_MOBILE } from "$lib/platform/platform";
   import { messagePreview } from "$lib/chat/message-reducers";
   import type { MessageEntry } from "$lib/state/model";
 
@@ -18,6 +19,7 @@
 
   let { editing, replying, peerAlias, oncancel }: Props = $props();
 
+  const cancel = $derived(editing ? "Cancel edit" : "Cancel reply");
   const title = $derived(
     editing
       ? "Editing your message"
@@ -25,47 +27,15 @@
   );
 </script>
 
-<div class="banner enter-rise" role="status">
-  <span class="banner-icon"><Icon name={editing ? "edit" : "reply"} /></span>
-  <div class="banner-text">
-    <span class="banner-title type-label-large">{title}</span>
-    <span class="banner-preview type-body-medium">
+<div class="flex items-center gap-3 ps-4 pe-1 enter-rise" role="status">
+  <span class="inline-flex text-primary"><Icon name={editing ? "edit" : "reply"} /></span>
+  <div class="flex flex-col flex-1 min-w-0">
+    <span class="text-primary type-label-large">{title}</span>
+    <span class="truncate text-on-surface-variant type-body-medium">
       {messagePreview(editing ?? replying ?? undefined)}
     </span>
   </div>
-  <IconButton
-    title="{editing ? 'Cancel edit' : 'Cancel reply'} (Esc)"
-    aria-label={editing ? "Cancel edit" : "Cancel reply"}
-    onclick={oncancel}
-  >
+  <IconButton title={IS_MOBILE ? cancel : cancel + " (Esc)"} aria-label={cancel} onclick={oncancel}>
     <Icon name="close" />
   </IconButton>
 </div>
-
-<style>
-  .banner {
-    display: flex;
-    align-items: center;
-    gap: var(--md-sys-measurement-space150);
-    padding-inline: var(--md-sys-measurement-space200) var(--md-sys-measurement-space50);
-  }
-  .banner-icon {
-    display: inline-flex;
-    color: var(--md-sys-color-primary);
-  }
-  .banner-text {
-    flex: 1;
-    display: flex;
-    flex-direction: column;
-    min-inline-size: 0;
-  }
-  .banner-title {
-    color: var(--md-sys-color-primary);
-  }
-  .banner-preview {
-    overflow: hidden;
-    color: var(--md-sys-color-on-surface-variant);
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-</style>

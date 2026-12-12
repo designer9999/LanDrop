@@ -24,12 +24,13 @@
 
 {#if mine}
   <div
-    class="failure failure-sent type-body-small"
-    class:failure-unsure={failure.kind === "unconfirmed"}
+    class="flex items-center gap-1 px-1 type-body-small {failure.kind === 'unconfirmed'
+      ? 'text-on-surface-variant'
+      : 'text-error'}"
     role="status"
   >
     <Icon name={failure.kind === "unconfirmed" ? "help" : "error"} size={16} />
-    <span class="failure-label">{failure.label}</span>
+    <span class="min-w-0">{failure.label}</span>
     <Button
       variant="text"
       size="xsmall"
@@ -41,28 +42,8 @@
     </Button>
   </div>
 {:else}
-  <div class="failure type-body-small" role="status">
+  <div class="flex items-center gap-1 px-1 type-body-small text-on-surface-variant" role="status">
     <Icon name="warning" size={16} />
     <span>{error ?? "Some files did not arrive"}</span>
   </div>
 {/if}
-
-<style>
-  .failure {
-    display: flex;
-    align-items: center;
-    gap: var(--md-sys-measurement-space50);
-    padding-inline: var(--md-sys-measurement-space50);
-    color: var(--md-sys-color-on-surface-variant);
-  }
-  .failure-label {
-    min-inline-size: 0;
-  }
-  .failure-sent {
-    color: var(--md-sys-color-error);
-  }
-  /* Not knowing is not failing: the neutral colour, with the action still there. */
-  .failure-unsure {
-    color: var(--md-sys-color-on-surface-variant);
-  }
-</style>

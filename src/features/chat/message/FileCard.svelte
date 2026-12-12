@@ -18,92 +18,48 @@
     icon: string;
     /** What pressing it does, for the accessible name: "Open", "Preview". */
     verb?: string;
+    expanded?: boolean;
     onclick?: (event: MouseEvent) => void;
     /** A control at the trailing edge, outside the card's own button. */
     action?: Snippet;
   }
 
-  let { name, summary, icon, verb = "Open", onclick, action }: Props = $props();
+  let { name, summary, icon, verb = "Open", expanded, onclick, action }: Props = $props();
 </script>
 
-<div class="file inset-tint">
+<div class="flex items-center min-w-0 h-full rounded-medium overflow-hidden inset-tint">
   <button
     type="button"
-    class="file-main state-layer focus-ring-inner"
+    class="file-main flex flex-1 min-w-0 items-center gap-3 p-2 pe-3 min-h-(--md-comp-list-list-item-one-line-container-height) rounded-medium text-start cursor-pointer state-layer focus-ring-inner"
+    aria-expanded={expanded}
     aria-label="{verb} {name}, {summary}"
     {onclick}
   >
-    <span class="file-icon"><Icon name={icon} /></span>
-    <span class="file-text">
-      <span class="file-name type-title-small">{name}</span>
-      <span class="file-summary type-body-small">{summary}</span>
+    <span
+      class="file-icon grid place-items-center shrink-0 size-(--md-comp-list-list-item-leading-avatar-size) rounded-small"
+    >
+      <Icon name={icon} />
+    </span>
+    <span class="flex flex-col flex-1 min-w-0">
+      <span class="truncate type-title-small">{name}</span>
+      <span class="file-summary truncate tabular-nums type-body-small">{summary}</span>
     </span>
   </button>
   {#if action}
-    <span class="file-action">{@render action()}</span>
+    <span class="inline-flex shrink-0 pe-1">{@render action()}</span>
   {/if}
 </div>
 
 <style>
-  .file {
-    display: flex;
-    align-items: center;
-    box-sizing: border-box;
-    min-inline-size: 0;
-    /* Fills a box of fixed height (the composer's tray); elsewhere its own height. */
-    block-size: 100%;
-    border-radius: var(--md-sys-shape-corner-medium);
-    color: inherit;
-    overflow: hidden;
-  }
   .file-main {
-    flex: 1;
-    display: flex;
-    align-items: center;
-    gap: var(--md-sys-measurement-space150);
-    min-inline-size: 0;
-    min-block-size: var(--md-comp-list-list-item-one-line-container-height);
-    padding: var(--md-sys-measurement-space100);
-    padding-inline-end: var(--md-sys-measurement-space150);
-    border: 0;
-    border-radius: inherit;
-    background-color: transparent;
-    color: inherit;
-    text-align: start;
-    cursor: pointer;
     -webkit-tap-highlight-color: transparent;
   }
   .file-icon {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    flex-shrink: 0;
-    inline-size: var(--md-comp-list-list-item-leading-avatar-size);
-    block-size: var(--md-comp-list-list-item-leading-avatar-size);
-    border-radius: var(--md-sys-shape-corner-small);
     /* The bubble's accent pair; outside a bubble, the tonal pair. */
     background-color: var(--bubble-accent, var(--md-sys-color-secondary-container));
     color: var(--bubble-on-accent, var(--md-sys-color-on-secondary-container));
   }
-  .file-text {
-    flex: 1;
-    display: flex;
-    flex-direction: column;
-    min-inline-size: 0;
-  }
-  .file-name,
-  .file-summary {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
   .file-summary {
     color: var(--bubble-meta, var(--md-sys-color-on-surface-variant));
-    font-variant-numeric: tabular-nums;
-  }
-  .file-action {
-    display: inline-flex;
-    flex-shrink: 0;
-    padding-inline-end: var(--md-sys-measurement-space50);
   }
 </style>

@@ -32,9 +32,21 @@ discover or reach any device; LanDrop does not implement that flow yet, so it st
 The manifest also declares the Android TV launcher category and a TV banner. That is
 launcher metadata only; remote-control navigation has not been tested.
 
-Android has no in-app updater: the updater plugin is registered on desktop only. In
-Settings, **Download latest Android APK** opens the browser at the latest release's
-APK, and the user installs it over the existing app.
+## Updates
+
+At launch and every 24 hours, the shared scheduler checks the same GitHub
+`latest.json` release as desktop. The native Android plugin only downloads an
+arm64 APK for a newer version with a published SHA-256 digest. It validates the
+checksum, application ID, version name, increasing Android version code and
+installed signing certificate before staging a private PackageInstaller session.
+After a successful state flush the app can commit that session. Installer results
+use an explicit, private receiver.
+
+On Android 8 and later, **Allow and update** opens Android settings only when the
+user taps it. The app can request an unattended self-update on Android 12 and
+later. Android retains the [final approval decision](https://developer.android.com/reference/android/content/pm/PackageInstaller.SessionParams#setRequireUserAction(int)).
+LanDrop handles confirmation or cancellation and keeps **Download manually** as a
+fallback. Both the release origin and the package name are fixed in native code.
 
 ## Toolchain
 
@@ -55,28 +67,34 @@ Svelte interface (shared)
   ├─ Rust commands (shared)             LAN service, history, staging, thumbnails, voice notes
   │    └─ read_content_uri              the bytes behind a picker content:// URI
   ├─ Tauri notification plugin          incoming-message notifications, sent from Rust
-  └─ file-helper plugin (Kotlin)        display names, open in another app, export
+  └─ file-helper plugin (Kotlin)        camera and gallery, display names, open, export
 ```
 
 The frontend decides between the desktop and mobile paths from the user agent. The
 `file-helper` plugin exists only on Android and is registered by the Rust setup code
 under the Android application ID.
 
-The webview has no file-system plugin permission. Picked `content://` URIs are read by
-the backend's own `read_content_uri` command, which accepts a `content://` URI that
-names a provider and nothing else: not a `file://` URL and not a path. The fs plugin's
+The webview has no file-system plugin permission. The backend's `read_content_uri`
+command validates the provider and uses the native-only `checkPickedUri` call to
+require an explicit read grant for the individual picker URI. The file-name lookup
+checks the same grant. Library access alone cannot authorise a WebView read. The fs plugin's
 read command skips its scope check for URLs, so granting it would have let the webview
 read any app file, including the device identity and the history.
 
 ## File helper plugin
 
-The window's Android capability grants three plugin commands and nothing else:
+The Android main window can call four attachment commands and four self-update commands.
 
 | Command | Permission | What it does |
 | --- | --- | --- |
+| `plugin:file-helper\|pickMedia` | `file-helper:allow-pick-media` | Opens the private camera activity and returns confirmed files with their sizes and capture flags. Cancellation returns an empty list. |
 | `plugin:file-helper\|getFileName` | `file-helper:allow-get-file-name` | Returns `{ name, mimeType }` for a picker `content://` URI from Android's content resolver, on a worker thread. If the provider reports no display name, one is made from the URI and MIME type (`IMG_<time>.jpg`, `VID_<time>.mp4`, `file_<time>`); the interface does the same when the command fails. |
 | `plugin:file-helper\|openFile` | `file-helper:allow-open-file` | Opens one app-owned attachment in another app through the FileProvider with a read-only URI grant. |
 | `plugin:file-helper\|saveToDownloads` | `file-helper:allow-save-to-downloads` | Exports one app-owned attachment to shared storage and resolves with `{ savedPath }` (the destination URI). |
+| `plugin:file-helper\|checkUpdate` | `file-helper:allow-check-update` | Reads the release manifest on a worker thread. |
+| `plugin:file-helper\|allowUpdates` | `file-helper:allow-update-settings` | Opens this app's installation settings. |
+| `plugin:file-helper\|downloadUpdate` | `file-helper:allow-download-update` | Verifies and stages the LanDrop APK. |
+| `plugin:file-helper\|installUpdate` | `file-helper:allow-install-update` | Commits the staged LanDrop upgrade. |
 
 `openFile` and `saveToDownloads` accept a path only if, after canonicalisation, it is
 a readable regular file inside one of LanDrop's four attachment roots:
@@ -102,7 +120,31 @@ The plugin is created once per process and survives activity recreation: it keep
 application context, asks for the live activity when it has to launch one, and never
 shuts down its two worker threads (one for exports, one for provider queries).
 
+## Camera and gallery
+
+The camera button opens a non-exported Compose activity. The [CameraX controller](https://developer.android.com/media/camera/camerax/video-capture)
+uses preview and one capture mode at a time. Video sound is optional. The
+viewfinder handles tap-to-focus and pinch-to-zoom. Expanding the Material sheet
+releases the camera. Back first collapses the gallery, then returns to the chat
+after a discard check if needed.
+
+The horizontal strip and album grid share one ordered selection of up to 100
+items. [MediaStore](https://developer.android.com/training/data-storage/shared/media)
+provides metadata on a worker thread. Coil loads thumbnails for visible tiles.
+The app refreshes access on resume and supports [limited access](https://developer.android.com/about/versions/14/changes/partial-photo-video-access)
+and reselection. The [system photo picker](https://developer.android.com/training/data-storage/shared/photopicker)
+works even when library access is denied.
+
+**Add** streams each original into its own private directory under
+`files/media_history/camera-<uuid>/` using a bounded buffer. The gallery index
+stays native and the webview receives only confirmed file paths, sizes and
+capture flags. Cancelling a copy or failing to read an item rolls back the batch.
+Removing a captured draft asks for confirmation because the user may have no
+other copy. See [media lifetime](storage.md#app-owned-media-copies).
+
 ## Sending a picked file
+
+The **+** button uses the separate Android document picker.
 
 1. The system picker returns `content://` URIs. The composer asks `getFileName` for
    the display name and shows the attachment with an unknown size.
@@ -122,8 +164,8 @@ shuts down its two worker threads (one for exports, one for provider queries).
    also emptied at startup.
 
 The whole file passes through WebView memory during step 2, so staging a large file
-needs at least its size in memory, and a raw request body is limited to 512 MiB; there
-is no streaming path from a content URI yet.
+needs at least its size in memory, and a raw request body is limited to 512 MiB.
+The native camera and gallery path avoids this step.
 
 History copies and voice notes are deleted through `delete_history_files` when no
 remaining message shows them. That command deletes only regular files inside the
@@ -221,12 +263,13 @@ it starts without it.
 | `CHANGE_WIFI_MULTICAST_STATE` | The multicast lock needed for mDNS, and the prerequisite for a `connectedDevice` service |
 | `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_CONNECTED_DEVICE` | The background service above |
 | `POST_NOTIFICATIONS` | Incoming and service notifications on Android 13+ |
-| `RECORD_AUDIO`, `MODIFY_AUDIO_SETTINGS` | Voice notes. The WebView asks for both at runtime the first time the page records |
+| `RECORD_AUDIO`, `MODIFY_AUDIO_SETTINGS` | Voice notes and optional sound when recording video |
+| `CAMERA` | Requested when opening the in-chat camera |
+| `READ_EXTERNAL_STORAGE` through API 32, `READ_MEDIA_IMAGES` and `READ_MEDIA_VIDEO` from API 33 | Optional local gallery access after choosing **Show recent media** or **Allow access** |
+| `READ_MEDIA_VISUAL_USER_SELECTED` from API 34 | Show only the items the user permits and offer **Manage access** |
 
-The microphone is declared as an optional hardware feature, so the app still installs
-on devices without one. LanDrop requests no storage, media, location or contacts
-permission. Reads go through the system picker and writes through MediaStore or the
-document picker.
+Camera and microphone hardware are optional. The **+** picker requires neither
+camera nor library access. Shared exports use MediaStore or the document picker.
 
 Release builds do not allow cleartext HTTP in the WebView; this manifest flag governs
 the WebView's own traffic and is unrelated to the LanDrop TCP protocol, which is
@@ -252,7 +295,7 @@ light and dark by whichever has the higher contrast against it. The last colour 
 remembered, so the next launch starts with matching bars.
 
 Desktop-only features are absent on Android: tray icon, global shortcut, window-state
-restore, the updater, and the Windows firewall helper.
+restore and the Windows firewall helper.
 
 ## Tailscale
 
@@ -281,8 +324,8 @@ gates are described in the [release process](../release/process.md).
   (the `connectedDevice` service, voice notes, the Gradle 9 toolchain, R8 output) were
   checked by compiling, Android lint and JVM unit tests only, not on a device.
 - No migration from the pre-1.8.2 Android app.
-- Picked files are staged through memory and limited to 512 MiB, as described above.
+- Files selected through **+** are staged through memory and limited to 512 MiB, as described above.
 - On Android 11 and older, Back finishes the activity; whether receiving continues
   with only the service left has not been checked.
-- No conversation routing from notifications, and no in-app updater.
+- No conversation routing from notifications.
 - Android TV is launcher metadata only.

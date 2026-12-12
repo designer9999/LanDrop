@@ -3,6 +3,7 @@ import { DEFAULT_HOTKEYS } from "./model";
 import type { HotkeySettings, PersistedAppState, ReceiveOptions } from "./model";
 
 export class SettingsState {
+  autoUpdate = $state(true);
   notificationsEnabled = $state(true);
   popOnReceive = $state(false);
   /**
@@ -32,8 +33,11 @@ export class SettingsState {
 
   /** Take the preferences of a saved snapshot. Receive options are not in it: Rust owns them. */
   restore(
-    saved: Partial<Pick<PersistedAppState, "notificationsEnabled" | "popOnReceive" | "hotkeys">>,
+    saved: Partial<
+      Pick<PersistedAppState, "autoUpdate" | "notificationsEnabled" | "popOnReceive" | "hotkeys">
+    >,
   ) {
+    this.autoUpdate = saved.autoUpdate !== false;
     this.notificationsEnabled = saved.notificationsEnabled ?? true;
     this.popOnReceive = saved.popOnReceive ?? false;
     this.receiveOptions = {};

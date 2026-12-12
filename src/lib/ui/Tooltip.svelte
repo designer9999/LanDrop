@@ -14,6 +14,19 @@
   let position = $state<{ left: number; top: number } | null>(null);
 
   const request = $derived(tooltipState.current);
+  const redundant = $derived(request?.node.getAttribute("aria-label") === request?.text);
+
+  // Extra information belongs to the triggering control. Avoid repeating its name.
+  $effect(() => {
+    if (!request || redundant) return;
+    const node = request.node;
+    const previous = node.getAttribute("aria-describedby");
+    node.setAttribute("aria-describedby", [previous, TOOLTIP_ID].filter(Boolean).join(" "));
+    return () => {
+      if (previous) node.setAttribute("aria-describedby", previous);
+      else node.removeAttribute("aria-describedby");
+    };
+  });
 
   $effect(() => {
     const current = request;
@@ -47,6 +60,7 @@
       class="tooltip"
       class:tooltip-placed={position !== null}
       role="tooltip"
+      aria-hidden={redundant}
       style:left="{position?.left ?? 0}px"
       style:top="{position?.top ?? 0}px"
     >

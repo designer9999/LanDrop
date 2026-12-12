@@ -5,6 +5,7 @@
 -->
 <script lang="ts">
   import type { MessageReactions } from "$lib/state/model";
+  import Emoji from "$lib/ui/Emoji.svelte";
   import { tooltip } from "$lib/ui/tooltip-state.svelte";
 
   interface Props {
@@ -27,7 +28,7 @@
         onclick={() => onreact(emoji)}
         {@attach tooltip(`${peerAlias} reacted`)}
       >
-        {emoji}
+        {#key emoji}<Emoji {emoji} play />{/key}
       </button>
     {/if}
     {#if reactions.mine}
@@ -40,7 +41,7 @@
         onclick={() => onreact(emoji)}
         {@attach tooltip("Your reaction · press to remove")}
       >
-        {emoji}
+        {#key emoji}<Emoji {emoji} play />{/key}
       </button>
     {/if}
   </div>

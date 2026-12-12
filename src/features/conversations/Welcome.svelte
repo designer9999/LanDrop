@@ -1,181 +1,101 @@
-<!--
-  Shown until the first device or conversation exists: what the app is doing
-  right now, what it needs from you, and how to help it along.
--->
 <script lang="ts">
   import Button from "$lib/ui/Button.svelte";
   import Icon from "$lib/ui/Icon.svelte";
   import LoadingIndicator from "$lib/ui/LoadingIndicator.svelte";
   import { getAppState } from "$lib/state/app-state.svelte";
   import { rescanDevices } from "../peers/discovery";
+  import TrustNotice from "../common/TrustNotice.svelte";
 
+  let { ondevice }: { ondevice: () => void } = $props();
   const app = getAppState();
-  const problem = $derived(app.devices.discoveryError);
-  const tailscale = $derived(app.devices.tailscaleStatus);
-
-  const STEPS = [
-    {
-      icon: "install_desktop",
-      title: "Install LanDrop on your other device",
-      text: "It runs on Windows, macOS, Linux and Android.",
-    },
-    {
-      icon: "wifi",
-      title: "Put both on the same network",
-      text: "The same Wi-Fi or LAN, or the same Tailscale tailnet when you are apart.",
-    },
-    {
-      icon: "forum",
-      title: "Open LanDrop on both",
-      text: "The other device appears here by itself. Choose it to chat and send files.",
-    },
-  ];
-
-  let rescanning = $state(false);
-  /** A failure shows in the status below, which says why and offers to try again. */
-  async function rescan() {
-    if (rescanning) return;
-    rescanning = true;
-    await rescanDevices(app);
-    rescanning = false;
-  }
+  const devices = app.devices;
+  const problem = $derived(devices.discoveryError);
 </script>
 
-<div class="welcome">
-  <div class="welcome-card enter-rise">
-    <img src="/app-icon.png" alt="" width="56" height="56" />
-    <h2 class="type-headline-small">Welcome to LanDrop</h2>
-    <p class="welcome-lead type-body-large">
-      Chat and send files straight between your own devices, over your network or Tailscale.
-    </p>
-
-    <ol class="steps">
-      {#each STEPS as step, index (step.icon)}
-        <li class="step">
-          <span class="step-mark"><Icon name={step.icon} /></span>
-          <span class="step-text">
-            <span class="type-title-small">{index + 1}. {step.title}</span>
-            <span class="type-body-medium">{step.text}</span>
-          </span>
-        </li>
-      {/each}
-    </ol>
-
-    <div class="status" class:status-problem={!!problem} role="status">
-      {#if problem}
-        <Icon name="wifi_off" />
-      {:else}
-        <LoadingIndicator size={32} aria-label="Looking for devices" />
-      {/if}
-      <span class="status-text">
-        <span class="type-title-small">
-          {problem ? "LanDrop can't look for devices" : "Looking for devices…"}
+<div class="flex flex-1 overflow-y-auto p-4">
+  <section
+    class="m-auto w-full max-w-(--app-notice-max-width) flex flex-col gap-4 items-center enter-rise text-center"
+  >
+    {#if !problem}
+      <div class="flex gap-3 items-center text-primary" aria-hidden="true">
+        <span class="device bg-secondary-container text-on-secondary-container">
+          <Icon name="laptop" size={40} />
         </span>
-        <span class="type-body-small">
-          {problem ||
-            (tailscale
-              ? `Searching your network. Tailscale: ${tailscale.message}.`
-              : "Searching your network and your tailnet.")}
+        <Icon name="more_horiz" />
+        <span class="grid place-items-center size-14 bg-primary text-on-primary rounded-full">
+          <Icon name="swap_horiz" size={32} />
         </span>
-      </span>
-      <Button variant="tonal" disabled={rescanning} onclick={rescan}>
-        {problem ? "Try again" : "Rescan"}
-      </Button>
+        <Icon name="more_horiz" />
+        <span class="device bg-tertiary-container text-on-tertiary-container">
+          <Icon name="smartphone" size={40} />
+        </span>
+      </div>
+    {/if}
+    <div class="flex flex-col items-center gap-2" role="status">
+      {#if problem}<span class="text-error"><Icon name="wifi_off" size={40} /></span>{/if}
+      <h2 class="type-headline-small">{problem ? "Discovery is off" : "Connect your devices"}</h2>
+      <p class="type-body-large text-on-surface-variant max-w-(--app-notice-text-max-width)">
+        {problem ||
+          "Open LanDrop on another device on the same Wi‑Fi, local network or Tailscale network."}
+      </p>
     </div>
 
-    <Button variant="text" onclick={() => (app.activeView = "settings")}>
-      <Icon name="settings" />
-      Name this device in Settings
-    </Button>
-  </div>
+    <div class="segmented-list w-full text-start">
+      <button
+        type="button"
+        class="flex items-center gap-3 bg-surface-container p-4 state-layer cursor-pointer text-start focus-ring-inner rounded-extra-small"
+        onclick={ondevice}
+      >
+        <Icon name="devices" />
+        <span class="flex flex-1 flex-col min-w-0">
+          <span class="type-body-small text-on-surface-variant">This device</span>
+          <span class="type-title-medium truncate">
+            {devices.identity?.alias || devices.localIp}
+          </span>
+        </span>
+        <Icon name="edit" size={20} />
+      </button>
+      <div class="flex items-center gap-3 bg-surface-container p-4 rounded-extra-small">
+        {#if devices.scanning}<LoadingIndicator size={24} aria-label="Scanning" />
+        {:else}<span class={problem ? "text-error" : "text-primary"}>
+            <Icon name={problem ? "error" : "radar"} />
+          </span>{/if}
+        <div class="flex-1 min-w-0" role="status">
+          <p class="type-title-small">
+            {problem
+              ? "Discovery unavailable"
+              : devices.scanning
+                ? "Scanning…"
+                : "Looking for devices"}
+          </p>
+          <p class="type-body-small text-on-surface-variant">
+            {problem
+              ? "Check the log in Settings."
+              : devices.tailscaleStatus?.message || "Devices appear automatically."}
+          </p>
+        </div>
+        <Button disabled={devices.scanning} onclick={() => void rescanDevices(app)}>
+          {problem ? "Try again" : "Rescan"}
+        </Button>
+      </div>
+    </div>
+    <div class="px-3"><TrustNotice /></div>
+    <details class="text-on-surface-variant type-body-medium">
+      <summary class="cursor-pointer p-3 type-label-large text-primary">
+        Can't find a device?
+      </summary>
+      Make sure both devices are awake and running LanDrop. Guest Wi-Fi can isolate devices. Try a private
+      network, or check Tailscale in Settings.
+    </details>
+  </section>
 </div>
 
 <style>
-  .welcome {
-    flex: 1;
-    display: flex;
-    min-block-size: 0;
-    padding: var(--md-spec-layout-margin-compact);
-    overflow-y: auto;
-  }
-  .welcome-card {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: var(--md-sys-measurement-space150);
-    inline-size: 100%;
-    max-inline-size: var(--app-notice-max-width);
-    /* Centred while it fits, scrolling from its top when it does not. */
-    margin: auto;
-    text-align: center;
-  }
-  .welcome-card h2,
-  .welcome-card p {
-    margin: 0;
-  }
-  .welcome-lead {
-    color: var(--md-sys-color-on-surface-variant);
-  }
-
-  .steps {
-    display: flex;
-    flex-direction: column;
-    gap: var(--md-comp-list-segmented-gap);
-    inline-size: 100%;
-    margin: var(--md-sys-measurement-space100) 0 0;
-    padding: 0;
-    border-radius: var(--md-comp-list-container-shape);
-    list-style: none;
-    overflow: hidden;
-    text-align: start;
-  }
-  .step {
-    display: flex;
-    align-items: center;
-    gap: var(--md-comp-list-list-item-between-space);
-    min-block-size: var(--md-comp-list-list-item-two-line-container-height);
-    padding: var(--md-comp-list-list-item-top-space) var(--md-comp-list-list-item-leading-space);
-    border-radius: var(--md-comp-list-list-item-container-expressive-shape);
-    background-color: var(--md-sys-color-surface-container);
-  }
-  .step-mark {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    flex-shrink: 0;
-    inline-size: var(--md-comp-list-list-item-leading-avatar-size);
-    block-size: var(--md-comp-list-list-item-leading-avatar-size);
-    border-radius: var(--md-sys-shape-corner-medium);
-    background-color: var(--md-sys-color-secondary-container);
-    color: var(--md-sys-color-on-secondary-container);
-  }
-  .step-text,
-  .status-text {
-    flex: 1;
-    display: flex;
-    flex-direction: column;
-    min-inline-size: 0;
-  }
-  .step-text > :last-child,
-  .status-text > :last-child {
-    color: var(--md-sys-color-on-surface-variant);
-  }
-
-  .status {
-    display: flex;
-    align-items: center;
-    gap: var(--md-sys-measurement-space150);
-    inline-size: 100%;
-    padding: var(--md-sys-measurement-space150) var(--md-sys-measurement-space200);
-    border-radius: var(--md-comp-list-container-shape);
-    background-color: var(--md-sys-color-surface-container);
-    color: var(--md-sys-color-primary);
-    text-align: start;
-  }
-  .status-text > :first-child {
-    color: var(--md-sys-color-on-surface);
-  }
-  .status-problem {
-    color: var(--md-sys-color-error);
+  .device {
+    display: grid;
+    place-items: center;
+    width: var(--md-sys-measurement-space900);
+    aspect-ratio: 1;
+    border-radius: var(--md-sys-shape-corner-extra-large);
   }
 </style>

@@ -31,6 +31,8 @@ export interface MenuDivider {
 export interface MenuReactions {
   kind: "reactions";
   reactions: string[];
+  /** The full set can insert into a draft or react directly to a message. */
+  palette?: "insert" | "react";
   selected?: string;
   onreact: (emoji: string) => void;
 }

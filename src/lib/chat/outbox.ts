@@ -233,12 +233,13 @@ export class Outbox {
     await this.#sendEvent(message.peerId, { kind: "delete", id: messageId }, "Deleted");
   }
 
-  deleteForMe(messageId: string) {
-    const message = this.#app.messages.get(messageId);
-    if (!message) return;
-    if (message.status === "sending") void this.cancel(messageId);
-    this.#app.messages.remove(messageId);
-    this.#transfers.forget(messageId);
+  deleteForMe(target: string | ReadonlySet<string>) {
+    const ids = typeof target === "string" ? new Set([target]) : target;
+    for (const id of ids) {
+      if (this.#app.messages.get(id)?.status === "sending") void this.cancel(id);
+      this.#transfers.forget(id);
+    }
+    this.#app.messages.removeMany(ids);
   }
 
   /** Set, change or (with the same emoji again) remove our reaction to a message. */

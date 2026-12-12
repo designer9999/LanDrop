@@ -13,12 +13,13 @@
   import LoadingIndicator from "$lib/ui/LoadingIndicator.svelte";
   import Overlay from "$lib/ui/Overlay.svelte";
   import EmptyState from "../../common/EmptyState.svelte";
+  import { saveToDevice } from "../save-to-device";
   import { fileIcon } from "../message/file-icon";
   import { copyToClipboard } from "$lib/platform/clipboard";
   import { openFile, showInExplorer } from "$lib/platform/files";
   import { IS_MOBILE } from "$lib/platform/platform";
   import type { FilePreview } from "$lib/platform/types";
-  import { loadHighlighter } from "$lib/chat/rich-text";
+  import { highlight } from "$lib/chat/rich-text";
   import { notify } from "$lib/state/snackbar.svelte";
   import { errorText } from "$lib/utils/errors";
   import { fileNameFromPath, fileSizeStr } from "$lib/utils/file-utils";
@@ -103,32 +104,6 @@
       : [],
   );
 
-  /**
-   * Attachment that (re-)highlights the code block whenever the content or
-   * language changes. highlight.js is loaded on first use (shared with chat
-   * code blocks); until it arrives, and if it cannot be loaded, the plain
-   * text is shown.
-   */
-  function highlight(content: string, language: string) {
-    return (node: HTMLElement) => {
-      let cancelled = false;
-      node.textContent = content;
-      node.className = language ? `language-${language}` : "";
-      loadHighlighter()
-        .then((hljs) => {
-          if (cancelled) return;
-          node.textContent = content;
-          // hljs refuses to re-highlight a node it has already processed.
-          node.removeAttribute("data-highlighted");
-          hljs.highlightElement(node);
-        })
-        .catch(() => {});
-      return () => {
-        cancelled = true;
-      };
-    };
-  }
-
   async function handleCopy() {
     if (!preview?.content) return;
     try {
@@ -158,50 +133,76 @@
   bind:open
   aria-labelledby="{uid}-name"
   {onclose}
-  class="file-preview flex flex-col bg-surface-container-high text-on-surface rounded-extra-large shadow-level3"
+  class="w-full h-full max-w-(--app-content-max-width) overflow-hidden flex flex-col bg-surface-container-high text-on-surface rounded-extra-large shadow-level3"
 >
   {#snippet children({ close })}
-    <header class="head">
-      <span class="head-icon"><Icon name={fileIcon(name)} /></span>
-      <div class="head-text">
-        <h2 id="{uid}-name" class="head-name type-title-medium">{name}</h2>
+    <header class="app-bar ps-4 gap-0">
+      <span class="inline-flex text-primary"><Icon name={fileIcon(name)} /></span>
+      <div class="min-w-0 flex-1 px-3">
+        <h2 id="{uid}-name" class="truncate type-title-medium">{name}</h2>
         {#if facts.length > 0}
-          <p class="head-facts type-body-small">{facts.join(" · ")}</p>
+          <p class="truncate text-on-surface-variant tabular-nums type-body-small">
+            {facts.join(" · ")}
+          </p>
         {/if}
       </div>
       {#if preview?.content}
-        <IconButton title={copied ? "Copied" : "Copy all"} onclick={handleCopy}>
+        <IconButton
+          title={copied ? "Copied" : preview.truncated ? "Copy preview" : "Copy all"}
+          onclick={handleCopy}
+        >
           <Icon name={copied ? "check" : "content_copy"} />
         </IconButton>
       {/if}
-      {#if !IS_MOBILE}
+      {#if IS_MOBILE && !loading}
+        <IconButton title="Save" onclick={() => saveToDevice([{ path, type: "file" }])}>
+          <Icon name="download" />
+        </IconButton>
+      {:else if preview?.content}
         <IconButton title="Show in folder" onclick={showInFolder}>
           <Icon name="folder_open" />
         </IconButton>
       {/if}
-      <IconButton title="Close (Esc)" aria-label="Close" onclick={close}>
+      <IconButton title={IS_MOBILE ? "Close" : "Close (Esc)"} aria-label="Close" onclick={close}>
         <Icon name="close" />
       </IconButton>
     </header>
 
-    <div class="body">
+    <div
+      class="flex flex-1 min-h-0 mx-2 mb-2 rounded-large bg-surface-container-lowest overflow-hidden"
+    >
       {#if loading}
-        <div class="state"><LoadingIndicator aria-label="Loading the preview" /></div>
+        <div class="flex-1 grid place-items-center">
+          <LoadingIndicator aria-label="Loading the preview" />
+        </div>
       {:else if preview?.content}
         <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-        <div class="code" tabindex="0" role="region" aria-label="Content of {name}">
-          <div class="numbers" aria-hidden="true">
+        <div
+          class="code flex flex-1 items-start min-w-0 overflow-auto type-body-medium"
+          tabindex="0"
+          role="region"
+          aria-label="Content of {name}"
+        >
+          <div
+            class="sticky start-0 flex flex-col shrink-0 py-4 px-3 bg-surface-container-lowest text-on-surface-variant tabular-nums text-end select-none"
+            aria-hidden="true"
+          >
             {#each lineNumbers as number (number)}<span>{number}</span>{/each}
           </div>
-          <pre><code {@attach highlight(preview.content, lang)}>{preview.content}</code></pre>
+          <pre class="flex-1 py-4 pe-4 select-text cursor-text"><code
+              {@attach highlight(lang, preview.content)}></code></pre>
         </div>
       {:else}
         <EmptyState icon="visibility_off" title="No preview for this file">
-          <p>LanDrop shows text and code. Open this one with the app your system uses for it.</p>
+          <p>
+            {IS_MOBILE
+              ? "Open this file in another app on your device."
+              : "Show the file in its folder to open it with another app."}
+          </p>
           {#snippet actions()}
-            <Button variant="tonal" onclick={openWithDefaultApp}>
-              <Icon name="open_in_new" />
-              Open
+            <Button variant="tonal" onclick={IS_MOBILE ? openWithDefaultApp : showInFolder}>
+              <Icon name={IS_MOBILE ? "open_in_new" : "folder_open"} />
+              {IS_MOBILE ? "Open" : "Show in folder"}
             </Button>
           {/snippet}
         </EmptyState>
@@ -211,87 +212,10 @@
 </Overlay>
 
 <style>
-  /* The surface belongs to Overlay; only its size is set here. */
-  :global(.file-preview) {
-    inline-size: 100%;
-    max-inline-size: var(--app-content-max-width);
-    block-size: 100%;
-    overflow: hidden;
-  }
-  .head {
-    display: flex;
-    align-items: center;
-    flex-shrink: 0;
-    gap: var(--md-comp-app-bar-icon-button-space);
-    min-block-size: var(--md-comp-app-bar-small-container-height);
-    padding-inline: var(--md-sys-measurement-space200) var(--md-sys-measurement-space100);
-  }
-  .head-icon {
-    display: inline-flex;
-    color: var(--md-sys-color-primary);
-  }
-  .head-text {
-    flex: 1;
-    min-inline-size: 0;
-    padding-inline: var(--md-sys-measurement-space150);
-  }
-  .head-text h2,
-  .head-text p {
-    margin: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .head-facts {
-    color: var(--md-sys-color-on-surface-variant);
-    font-variant-numeric: tabular-nums;
-  }
-
-  .body {
-    flex: 1;
-    display: flex;
-    min-block-size: 0;
-    margin: 0 var(--md-sys-measurement-space100) var(--md-sys-measurement-space100);
-    border-radius: var(--md-sys-shape-corner-large);
-    background-color: var(--md-sys-color-surface-container-lowest);
-    overflow: hidden;
-  }
-  .state {
-    flex: 1;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-  }
   .code {
-    flex: 1;
-    display: flex;
-    align-items: flex-start;
-    min-inline-size: 0;
-    overflow: auto;
-    font: var(--md-sys-typescale-body-medium);
     font-family: var(--app-font-mono);
   }
-  .numbers {
-    position: sticky;
-    inset-inline-start: 0;
-    display: flex;
-    flex-direction: column;
-    flex-shrink: 0;
-    padding: var(--md-sys-measurement-space200) var(--md-sys-measurement-space150);
-    background-color: var(--md-sys-color-surface-container-lowest);
-    color: var(--md-sys-color-on-surface-variant);
-    font-variant-numeric: tabular-nums;
-    text-align: end;
-    user-select: none;
-  }
   pre {
-    flex: 1;
-    margin: 0;
-    padding: var(--md-sys-measurement-space200) var(--md-sys-measurement-space200)
-      var(--md-sys-measurement-space200) 0;
     font: inherit;
-    white-space: pre;
-    user-select: text;
-    cursor: text;
   }
 </style>

@@ -1,27 +1,15 @@
 /** Menu entries for a message: one source for right-click, long-press and the ⋮ button. */
-import { downloadFile } from "$lib/platform/android";
+import { saveToDevice } from "./save-to-device";
 import { copyImageToClipboard, copyToClipboard } from "$lib/platform/clipboard";
-import { openFile, showInExplorer } from "$lib/platform/files";
+import { showInExplorer } from "$lib/platform/files";
 import { IS_MOBILE } from "$lib/platform/platform";
 import type { AppState } from "$lib/state/app-state.svelte";
-import { QUICK_REACTIONS, type MessageAttachment, type MessageEntry } from "$lib/state/model";
+import { QUICK_REACTIONS } from "$lib/chat/emoji";
+import type { MessageEntry } from "$lib/state/model";
 import { notify } from "$lib/state/snackbar.svelte";
-import { menu, MENU_DIVIDER, type MenuEntry } from "$lib/ui/menu-state.svelte";
+import { MENU_DIVIDER, type MenuEntry } from "$lib/ui/menu-state.svelte";
 import { errorText } from "$lib/utils/errors";
 import type { ChatContext } from "./chat-context";
-
-/** Android: export received attachments to shared storage, stopping at the first that fails. */
-async function saveToDevice(attachments: readonly MessageAttachment[]): Promise<void> {
-  for (const attachment of attachments) {
-    try {
-      await downloadFile(attachment.path);
-    } catch (error) {
-      notify(`Save failed: ${errorText(error)}`);
-      return;
-    }
-  }
-  notify(attachments.length > 1 ? `Saved ${attachments.length} items` : "Saved");
-}
 
 export function messageMenuEntries(
   message: MessageEntry,
@@ -35,12 +23,20 @@ export function messageMenuEntries(
   const single = attachments.length === 1 ? attachments[0] : null;
   const entries: MenuEntry[] = [];
 
+  if (app.starredOnly || app.messageSearch.trim()) {
+    entries.push({
+      kind: "item",
+      label: "Show in conversation",
+      icon: "chat",
+      onselect: () => chat.revealMessage(message.id),
+    });
+  }
   if (message.deleted) {
     entries.push({
       kind: "item",
       label: "Remove from this device",
       icon: "delete",
-      onselect: () => controller.deleteForMe(message.id),
+      onselect: () => chat.remove(message.id),
     });
     return entries;
   }
@@ -106,29 +102,12 @@ export function messageMenuEntries(
     });
   }
 
-  const others = app.devices.online.filter((d) => d.id !== message.peerId);
-  if (
-    (message.text || attachments.length > 0) &&
-    others.length > 0 &&
-    message.status !== "receiving"
-  ) {
+  if ((message.text || attachments.length) && message.status !== "receiving") {
     entries.push({
       kind: "item",
       label: "Forward",
       icon: "forward",
-      onselect: () => {
-        const { innerWidth, innerHeight } = window;
-        menu.open(
-          innerWidth / 2 - 110,
-          innerHeight / 3,
-          others.map((target) => ({
-            kind: "item",
-            label: target.alias,
-            icon: target.deviceType === "mobile" ? "smartphone" : "computer",
-            onselect: () => void controller.forward(message.id, target.id),
-          })),
-        );
-      },
+      onselect: () => chat.forward(message.id),
     });
   }
 
@@ -146,10 +125,9 @@ export function messageMenuEntries(
       if (single) {
         entries.push({
           kind: "item",
-          label: "Open",
-          icon: "open_in_new",
-          onselect: () =>
-            void openFile(single.path).catch((error) => notify(`Open failed: ${errorText(error)}`)),
+          label: single.type === "folder" ? "Open folder" : "Preview",
+          icon: single.type === "folder" ? "folder" : "visibility",
+          onselect: () => chat.openFilePreview(single.path),
         });
       }
       entries.push({
@@ -171,6 +149,12 @@ export function messageMenuEntries(
     onselect: () => app.messages.toggleStar(message.id),
   });
 
+  entries.push({
+    kind: "item",
+    label: "Select",
+    icon: "check_circle",
+    onselect: () => chat.select(message.id),
+  });
   entries.push(MENU_DIVIDER);
 
   if (mine && message.status === "failed") {
@@ -179,6 +163,7 @@ export function messageMenuEntries(
       label: "Retry",
       icon: "refresh",
       disabled: !online,
+      hint: online ? undefined : "Offline",
       onselect: () => void controller.retry(message.id),
     });
   }
@@ -195,7 +180,7 @@ export function messageMenuEntries(
     kind: "item",
     label: "Delete for me",
     icon: "delete",
-    onselect: () => controller.deleteForMe(message.id),
+    onselect: () => chat.remove(message.id),
   });
   if (mine && message.status !== "failed") {
     entries.push({
@@ -204,7 +189,8 @@ export function messageMenuEntries(
       icon: "delete_forever",
       danger: true,
       disabled: !online,
-      onselect: () => void controller.deleteForEveryone(message.id),
+      hint: online ? undefined : "Offline",
+      onselect: () => chat.remove(message.id, true),
     });
   }
   return entries;

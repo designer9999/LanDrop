@@ -3,6 +3,34 @@ import { DraftsState } from "./drafts.svelte";
 
 const voice = { durationMs: 4200, waveform: "" };
 
+it("keeps camera picks in the original draft and releases only unsent private copies", () => {
+  const drafts = new DraftsState();
+  const discard = vi.fn();
+  drafts.onFilesDiscarded = discard;
+  const photo = { path: "/private/photo.jpg", info: null, mediaSource: "capture" } as const;
+  const clip = { path: "/private/movie.mp4", info: null, mediaSource: "library" } as const;
+  drafts.addFiles("phone", [photo, clip, clip]);
+  expect(drafts.get("phone").files).toEqual([photo, clip]);
+  drafts.addFiles("laptop", []);
+  expect(drafts.isEmpty("laptop")).toBe(true);
+  drafts.removeSent("phone", [photo]);
+  drafts.forget("phone");
+  expect(discard).toHaveBeenCalledExactlyOnceWith([clip.path]);
+});
+
+it("protects overlapping attachment picks and releases cancelled or failed picks", async () => {
+  const drafts = new DraftsState();
+  await drafts.prepareAttachments(async () => {
+    await expect(
+      drafts.prepareAttachments(async () => {
+        throw new Error("cancelled");
+      }),
+    ).rejects.toThrow("cancelled");
+    expect(drafts.preparingAttachments).toBe(true);
+  });
+  expect(drafts.preparingAttachments).toBe(false);
+});
+
 describe("voice notes in drafts", () => {
   it("keeps a recording's metadata with the queued file", () => {
     const drafts = new DraftsState();

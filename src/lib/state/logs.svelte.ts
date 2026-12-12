@@ -13,6 +13,10 @@ export class LogsState {
   }
 
   clear() {
+    const previous = this.entries;
     this.entries = [];
+    return () => {
+      this.entries = [...previous, ...this.entries].slice(-MAX_LOG_ENTRIES);
+    };
   }
 }

@@ -77,10 +77,10 @@ impl History {
         state.get_or_insert_with(|| self.inner.open());
     }
 
-    /// Delete the voice notes in `directory` that no stored message shows,
+    /// Delete private camera drafts and voice notes no stored message shows,
     /// made before `made_before` (`media::voice::sweep_unshown`). Not when
     /// the history failed to open. Blocking; returns how many were deleted.
-    pub(crate) fn sweep_voice_notes(&self, directory: &Path, made_before: SystemTime) -> usize {
+    pub(crate) fn sweep_private_drafts(&self, directory: &Path, made_before: SystemTime) -> usize {
         let state = self
             .inner
             .state
@@ -89,9 +89,16 @@ impl History {
         let Some(Ok(opened)) = state.as_ref() else {
             return 0;
         };
-        crate::media::voice::sweep_unshown(directory, made_before, |name| {
-            opened.db.mentions(name).unwrap_or(true)
-        })
+        let mentioned = |name: &str| opened.db.mentions(name).unwrap_or(true);
+        let removed = crate::media::voice::sweep_unshown(directory, made_before, mentioned);
+        #[cfg(target_os = "android")]
+        let removed = removed
+            + crate::media::store::sweep_camera_drafts(
+                &directory.with_file_name("media_history"),
+                made_before,
+                mentioned,
+            );
+        removed
     }
 
     async fn run<T: Send + 'static>(
@@ -205,7 +212,7 @@ mod tests {
             .await
             .unwrap();
 
-        assert_eq!(history.sweep_voice_notes(&voice, SystemTime::now()), 1);
+        assert_eq!(history.sweep_private_drafts(&voice, SystemTime::now()), 1);
         assert!(shown.exists(), "a stored message shows it");
         assert!(!draft.exists(), "no message shows it");
 
@@ -224,9 +231,9 @@ mod tests {
         let note = earlier_voice_note(&voice, "voice-note-20261201-101010-aaaaaaaa.m4a");
 
         let history = History::new(path);
-        assert_eq!(history.sweep_voice_notes(&voice, SystemTime::now()), 0);
+        assert_eq!(history.sweep_private_drafts(&voice, SystemTime::now()), 0);
         history.open_now();
-        assert_eq!(history.sweep_voice_notes(&voice, SystemTime::now()), 0);
+        assert_eq!(history.sweep_private_drafts(&voice, SystemTime::now()), 0);
         assert!(note.exists());
 
         drop(history);

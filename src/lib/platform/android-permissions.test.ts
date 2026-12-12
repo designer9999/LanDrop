@@ -8,10 +8,15 @@ const grants = [
   "file-helper:allow-open-file",
   "file-helper:allow-save-to-downloads",
   "file-helper:allow-get-file-name",
+  "file-helper:allow-pick-media",
+  "file-helper:allow-check-update",
+  "file-helper:allow-update-settings",
+  "file-helper:allow-download-update",
+  "file-helper:allow-install-update",
 ];
 
 describe("Android file-helper permission contract", () => {
-  it("grants only the three attachment commands to the local Android main window", () => {
+  it("grants only attachment and self-update commands to the local Android main window", () => {
     const mobile = JSON.parse(read("capabilities/mobile.json"));
     expect(mobile.platforms).toEqual(["android"]);
     expect(mobile.windows).toEqual(["main"]);
@@ -50,6 +55,7 @@ describe("Android file-helper permission contract", () => {
   it("reads picked content URIs through a backend command that accepts nothing else", () => {
     const command = read("src/media/content_uri.rs");
     expect(command).toContain('url.scheme() != "content"');
+    expect(command).toContain('"checkPickedUri"');
     expect(read("src/commands/files.rs")).toContain("async fn read_content_uri(");
     expect(read("src/lib.rs")).toContain("commands::read_content_uri,");
   });
@@ -63,11 +69,34 @@ describe("Android file-helper permission contract", () => {
       ["allow-open-file", "openFile"],
       ["allow-save-to-downloads", "saveToDownloads"],
       ["allow-get-file-name", "getFileName"],
+      ["allow-pick-media", "pickMedia"],
     ]);
     expect(permissions).not.toContain("[default]");
     expect(permissions).not.toContain("*");
     expect(permissions).not.toContain("getThumbnail");
     expect(permissions).not.toContain("saveDocumentResult");
+    expect(permissions).not.toContain("mediaResult");
+    expect(permissions).not.toContain("checkPickedUri");
+  });
+
+  it("exposes only the self-update steps and keeps installer results private", () => {
+    const permissions = read("permissions/file-helper/updates.toml");
+    expect(
+      [...permissions.matchAll(/commands\.allow = \["([^"]+)"\]/g)].map((match) => match[1]),
+    ).toEqual(["checkUpdate", "allowUpdates", "downloadUpdate", "installUpdate"]);
+    expect(permissions).not.toContain("*");
+    expect(read("gen/android/app/src/main/AndroidManifest.xml")).toMatch(
+      /\.updates\.UpdateResult"[^>]*android:exported="false"/,
+    );
+  });
+
+  it("keeps the camera private, optional and compatible with limited library access", () => {
+    const manifest = read("gen/android/app/src/main/AndroidManifest.xml");
+    expect(manifest).toMatch(/\.camera\.CameraActivity"[^>]*android:exported="false"/);
+    expect(manifest).toMatch(/android.hardware.camera" android:required="false"/);
+    expect(manifest).toContain("READ_MEDIA_VISUAL_USER_SELECTED");
+    expect(manifest).toContain('READ_EXTERNAL_STORAGE" android:maxSdkVersion="32"');
+    expect(manifest).not.toMatch(/WRITE_EXTERNAL_STORAGE|MANAGE_EXTERNAL_STORAGE/);
   });
 
   it("registers the inlined manifest that makes the native grants resolvable", () => {

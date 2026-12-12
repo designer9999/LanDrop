@@ -52,6 +52,8 @@
      * Without a match it goes to the first focusable element.
      */
     initialFocus?: string;
+    /** Return false to keep a dirty editor open until its owner confirms dismissal. */
+    beforeClose?: () => boolean;
     /** After a dismissal has finished. Not called when the owner closes the layer. */
     onclose?: () => void;
     /** Key presses inside the surface. */
@@ -71,6 +73,7 @@
     "aria-describedby": ariaDescribedby,
     class: className = "",
     initialFocus = "[data-autofocus]",
+    beforeClose,
     onclose,
     onkeydown,
     children,
@@ -107,7 +110,7 @@
   }
 
   function close() {
-    beginExit(true);
+    if (dismissible && beforeClose?.() !== false) beginExit(true);
   }
 
   // Follow the owner: mount when `open` turns true, leave when it turns false.
@@ -133,23 +136,19 @@
     });
   });
 
-  // Stacking and the inert background, for as long as the layer is mounted.
-  $effect(() => {
-    if (!layer) return;
-    return pushLayer(layer);
-  });
-
   // Focus moves in when the layer mounts and back when it is gone.
   $effect(() => {
-    if (!surface) return;
+    if (!surface || !layer) return;
     const node = surface;
     const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const pop = pushLayer(layer);
     void tick().then(() => {
       if (!node.isConnected || node.contains(document.activeElement)) return;
       const preferred = node.querySelector<HTMLElement>(initialFocus);
       (preferred ?? focusableWithin(node)[0] ?? node).focus();
     });
     return () => {
+      pop();
       clearTimeout(exitTimer);
       // After this flush, when the rest of the document is no longer inert.
       queueMicrotask(() => {

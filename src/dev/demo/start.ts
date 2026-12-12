@@ -8,6 +8,7 @@
  * a screenshot shows is what the app really does.
  */
 import { mount, tick } from "svelte";
+import { getUpdaterState } from "$lib/state/updater-state.svelte";
 import { getAppState } from "$lib/state/app-state.svelte";
 import { notify } from "$lib/state/snackbar.svelte";
 import { getThemeState } from "$lib/theme/theme-store.svelte";
@@ -106,6 +107,15 @@ async function seedLiveState(world: DemoWorld, backend: DemoBackend, scene: Scen
 async function open(name: Openable, backend: DemoBackend) {
   const app = getAppState();
   const peer = app.activeDeviceId;
+  const section =
+    name === "theme"
+      ? "Appearance"
+      : name === "log"
+        ? "Troubleshooting"
+        : name === "about"
+          ? "About"
+          : null;
+  if (section) await click('nav[aria-label="Settings categories"] button', section);
   switch (name) {
     case "drawer":
       return click('button[aria-label^="Conversations"]');
@@ -143,6 +153,10 @@ async function open(name: Openable, backend: DemoBackend) {
       return tick();
     }
     case "starred":
+      if (!document.querySelector('button[aria-label="Starred messages"]')) {
+        await open("more", backend);
+        return click('[role="menuitem"]', "Starred messages");
+      }
       return click('button[aria-label="Starred messages"]');
     case "reply":
       app.draft.setReplyTo(MESSAGES.grid);
@@ -189,9 +203,7 @@ async function open(name: Openable, backend: DemoBackend) {
     case "theme":
       return reveal("#settings-appearance");
     case "about":
-      // Check, as a person would: the update the scene offers is found.
-      await click("#settings-about button", "Check for updates");
-      await wait(300);
+      await getUpdaterState().check();
       return reveal("#settings-about");
     case "log":
       await click("button[aria-controls]", "Debug log");
@@ -221,12 +233,15 @@ async function showScene(scene: Scene, backend: DemoBackend) {
   await tick();
   await wait(150);
 
-  if (scene.at) {
+  // Simulated reading takes over from the initial bottom pin, just like a wheel gesture.
+  const at = scene.at ?? (scene.open.includes("play") ? "voiceIn" : null);
+  if (at) {
     const scroller = (await find('[role="log"]'))?.parentElement;
-    if (scene.at === "top") scroller?.scrollTo({ top: 0 });
-    else if (scene.at === "bottom") scroller?.scrollTo({ top: scroller.scrollHeight });
+    scroller?.dispatchEvent(new WheelEvent("wheel"));
+    if (at === "top") scroller?.scrollTo({ top: 0 });
+    else if (at === "bottom") scroller?.scrollTo({ top: scroller.scrollHeight });
     else {
-      (await find(message(scene.at as keyof typeof MESSAGES)))?.scrollIntoView({ block: "start" });
+      (await find(message(at as keyof typeof MESSAGES)))?.scrollIntoView({ block: "start" });
     }
     await wait(100);
   }

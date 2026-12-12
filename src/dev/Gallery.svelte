@@ -30,6 +30,7 @@
   import Button from "$lib/ui/Button.svelte";
   import Card from "$lib/ui/Card.svelte";
   import ContextMenu from "$lib/ui/ContextMenu.svelte";
+  import SearchField from "$lib/ui/SearchField.svelte";
   import Dialog from "$lib/ui/Dialog.svelte";
   import Divider from "$lib/ui/Divider.svelte";
   import Icon from "$lib/ui/Icon.svelte";
@@ -100,6 +101,7 @@
   let sortBy = $state("name");
 
   let dialogOpen = $state(false);
+  let searchQuery = $state("");
   let iconDialogOpen = $state(false);
   let formDialogOpen = $state(false);
   let longDialogOpen = $state(false);
@@ -317,7 +319,7 @@
         supportingText="F33 is not a key on this keyboard"
       />
       <TextField label="Disabled" value="Read only" disabled supportingText="Set by your admin" />
-      <TextField label="Search" placeholder="Name or address" leadingIcon="search" />
+      <SearchField label="Search devices" bind:value={searchQuery} />
       <TextField label="Port" value="29171" mono trailingIcon="lan" />
       <TextField aria-label="No label" placeholder="A field without a label" />
       <TextField label="Notes" bind:value={notes} multiline rows={3} />

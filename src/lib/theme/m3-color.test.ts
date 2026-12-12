@@ -1,6 +1,6 @@
 import { registerHooks } from "node:module";
 import { describe, expect, it } from "vitest";
-import { defaultSchemeColors } from "../design/tokens";
+import { appValues, defaultSchemeColors } from "../design/tokens";
 import { THEME_COLOR_ROLES, type ThemeColorRole, type ThemeColorTokens } from "./color-roles";
 
 // @material/material-color-utilities 0.4.0 imports some of its own files
@@ -112,6 +112,19 @@ describe("generateColorTokens", () => {
       }
     }
     expect(failures).toEqual([]);
+  });
+
+  it("keeps media timestamps readable over black and white pixels", () => {
+    const opacity = appValues["media-veil-opacity"];
+    for (const { label, tokens } of everyScheme()) {
+      for (const pixel of [0, 255]) {
+        const background = tokens.inverseSurface.replace(/[0-9a-f]{2}/gi, (channel) => {
+          const mixed = parseInt(channel, 16) * opacity + pixel * (1 - opacity);
+          return Math.round(mixed).toString(16).padStart(2, "0");
+        });
+        expect(contrast(tokens.inverseOnSurface, background), label).toBeGreaterThanOrEqual(4.5);
+      }
+    }
   });
 
   it("matches the static colours the stylesheet starts with", () => {

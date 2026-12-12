@@ -51,6 +51,17 @@ describe("the quick-send shortcut", () => {
     expect(app.drafts.unassignedFileCount).toBe(1);
   });
 
+  it("keeps the original target through asynchronous selection and clipboard lookups", async () => {
+    const app = new AppState();
+    app.upsertDevice(laptop);
+    app.upsertDevice({ ...laptop, id: "other" });
+    const pending = quickSend(app, sources([], ["/notes.txt"]));
+    app.setActiveDevice("other");
+    await pending;
+    expect(app.drafts.get("laptop").files[0].path).toBe("/notes.txt");
+    expect(app.draft.hasFiles).toBe(false);
+  });
+
   it("only brings the window forward when there is nothing to send", async () => {
     const app = new AppState();
     const from = sources([]);

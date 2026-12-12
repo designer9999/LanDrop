@@ -1,0 +1,19 @@
+[[permission]]
+identifier = "allow-check-update"
+description = "Read the published LanDrop release manifest."
+commands.allow = ["checkUpdate"]
+
+[[permission]]
+identifier = "allow-update-settings"
+description = "Open Android's install permission for LanDrop."
+commands.allow = ["allowUpdates"]
+
+[[permission]]
+identifier = "allow-download-update"
+description = "Stage a verified upgrade of this application only."
+commands.allow = ["downloadUpdate"]
+
+[[permission]]
+identifier = "allow-install-update"
+description = "Commit the staged LanDrop upgrade through Android's installer."
+commands.allow = ["installUpdate"]

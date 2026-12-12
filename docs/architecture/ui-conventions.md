@@ -99,6 +99,9 @@ and names the token sets it follows in its header comment.
 | `Button` | Elevated, filled, tonal, outlined and text styles, the sizes, and the press morph; `error` for destructive actions |
 | `IconButton` | 40 px container in a 48 px target; standard, filled, tonal and outlined; toggle with `selected` (sets `aria-pressed`). `title` or `aria-label` is required by its type |
 | `TextField` | Outlined text field |
+| `SearchField` | Device, recipient, message and settings search with one clear action and live count |
+| `EditDialog` | Explicit save with validation, discard protection and inline failure |
+| `ColorSwatches` | Even rows of labelled choices with one Tab stop and arrow keys |
 | `Switch`, `Slider` | Selection and continuous values |
 | `Dialog` | Basic dialog with text actions, built on `Overlay` |
 | `Overlay` | Every modal layer: dialogs, drawers, sheets, viewers, previews |
@@ -196,8 +199,9 @@ twice.
   `aria-expanded` for disclosure. Do not add accessibility suppressions to avoid
   implementing the intended interaction.
 - **Focus.** Keyboard focus is always visible. A modal keeps focus inside and returns
-  it to its trigger on close. In a dialog, Enter confirms unless focus is on a button,
-  link, select or multi-line field; Enter on Cancel cancels.
+  it to its trigger on close. In an ordinary dialog, Enter can submit a single-line
+  field. Destructive confirmations require explicit activation of their action.
+  Focus starts on the safe action in a destructive dialog.
 - **Roving focus.** The message list is one Tab stop. The arrow keys, Home, End and
   Page Up/Down (eight messages) move between messages; Tab walks the controls of the
   focused message and then leaves the list. Search, reveal and jump-to-latest reach
@@ -221,9 +225,17 @@ its own title bar and, on Windows, can apply a translucent backdrop behind its
 surfaces.
 
 Layout follows Material's window size classes. Compact and medium windows (below
-840 px) show one pane: the title bar carries the device strip and the conversation
-list opens as a drawer. From the expanded class (840 px) the list is a pane beside the
-conversation. Settings replace both.
+840 px) show either the device list or the conversation. In a desktop chat the
+title bar hosts the recipient, other online devices that fit, search, conversation
+actions and the window controls. The drawer lists all devices. On phones, Back
+returns to the list. From the expanded class (840 px) the list and conversation
+sit side by side. Settings use the same breakpoint for categories and detail.
+The welcome view takes the entire content area when there is no conversation.
+
+The shared spacing step in `app.css` maps to `space50` (4 dp). Use named component
+tokens for component measurements. Keyboard commands in `lib/ui/commands.ts`
+drive both key handling and shortcut help. See the [interaction audit](../design/2026-12-12-ux-audit.md)
+for the screen inventory and decision record.
 
 ## Custom title bar
 
@@ -252,9 +264,9 @@ There is no timer and no drag-region attribute. New interactive content placed i
 title bar must either be one of the element types above or carry `data-no-drag`, or
 pressing it will drag the window.
 
-The title bar shows **Minimize** and **Close to tray** buttons; maximize is the
-double-click gesture. Close hides the window rather than quitting, and the app stays
-available from the tray.
+The title bar shows **Minimize** and **Close to tray**.
+Double-clicking the empty area maximizes or restores the window. Close hides the window.
+Choose **Quit** from the tray to exit.
 
 The window calls need these permissions in the window's capability, and all four are
 granted: `core:window:allow-start-dragging`, `core:window:allow-minimize`,

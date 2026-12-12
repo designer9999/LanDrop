@@ -69,7 +69,7 @@ describe("session device discovery", () => {
     expect(app.messages.forPeer(laptop.id)).toHaveLength(1);
   });
 
-  it("keeps a departing peer's conversation open, read-only, with its draft", () => {
+  it("keeps a departing peer's conversation open with its draft", () => {
     const app = new AppState();
     app.upsertDevice(laptop);
     app.upsertDevice({ ...laptop, id: "other" });
@@ -83,6 +83,60 @@ describe("session device discovery", () => {
     expect(app.draft.text).toBe("");
     expect(app.devices.online.map((device) => device.id)).toEqual(["other", "third"]);
     expect(app.devices.all).toHaveLength(3);
+  });
+
+  it("keeps the device list open on rediscovery and retains an offline draft without history", () => {
+    const app = new AppState();
+    app.upsertDevice(laptop);
+    app.draft.text = "Unsaved";
+    app.showDeviceList();
+    app.upsertDevice(laptop);
+    expect(app.activeDeviceId).toBeNull();
+    app.devices.markOffline(laptop.id);
+    expect(app.conversations.map(({ device }) => device.id)).toEqual([laptop.id]);
+    app.drafts.forget(laptop.id);
+    expect(app.conversations).toEqual([]);
+  });
+
+  it("merges queued files only on explicit choice without overwriting existing text or duplicating paths", () => {
+    const app = new AppState();
+    app.upsertDevice(laptop);
+    app.draft.text = "Keep";
+    app.drafts.addFile(laptop.id, "/a", null);
+    app.setActiveDevice(null);
+    app.drafts.addFile(null, "/a", null);
+    app.drafts.addFile(null, "/b", null);
+    app.openConversation(laptop.id, false);
+    expect(queued(app)).toEqual(["/a"]);
+    app.openConversation(laptop.id);
+    expect(queued(app)).toEqual(["/a", "/b"]);
+    expect(app.draft.text).toBe("Keep");
+    expect(app.drafts.unassignedFileCount).toBe(0);
+  });
+
+  it("restores the draft if a batch operation removes its edit or reply target", () => {
+    const app = new AppState();
+    app.upsertDevice(laptop);
+    const a = app.messages.add({ peerId: laptop.id, direction: "sent", text: "Old" });
+    const b = app.messages.add({ peerId: laptop.id, direction: "received", text: "Hi" });
+    app.draft.text = "Keep";
+    app.draft.startEditing(a.id);
+    app.messages.removeMany(new Set([a.id]));
+    expect(app.draft.text).toBe("Keep");
+    expect(app.draft.editing).toBeNull();
+    app.draft.setReplyTo(b.id);
+    app.messages.clear(laptop.id);
+    expect(app.draft.text).toBe("Keep");
+    expect(app.draft.value.replyTo).toBeUndefined();
+  });
+
+  it("undoes a log clear without losing events that arrived after it", () => {
+    const { logs } = new AppState();
+    logs.add("info", "before");
+    const undo = logs.clear();
+    logs.add("info", "after");
+    undo();
+    expect(logs.entries.map(({ text }) => text)).toEqual(["before", "after"]);
   });
 
   it("opens offline history and clears filters when switching conversations", () => {
@@ -468,4 +522,27 @@ describe("changes to the history", () => {
     expect(changes[1][0]).toBe(changes[0][1]);
     expect(changes[2][0]).toBe(changes[1][1]);
   });
+});
+
+it("searches starred files by nested file name and limits bulk changes to the selection", () => {
+  const app = new AppState();
+  app.upsertDevice(laptop);
+  const folder: MessageAttachment = {
+    type: "folder",
+    name: "Reports",
+    path: "/Reports",
+    children: [{ type: "file", name: "Budget.csv", path: "/Reports/Budget.csv" }],
+  };
+  const report = app.messages.add({
+    peerId: laptop.id,
+    direction: "received",
+    text: "",
+    attachments: [folder],
+  });
+  app.messages.add({ peerId: laptop.id, direction: "sent", text: "Budget" });
+  const selection = new Set([report.id]);
+  app.messages.setStarred(selection, true);
+  expect(app.messages.search("budget", laptop.id, true).map((m) => m.id)).toEqual([report.id]);
+  app.messages.removeMany(selection);
+  expect(app.messages.search("budget", laptop.id)).toHaveLength(1);
 });

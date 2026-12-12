@@ -30,13 +30,15 @@ export async function quickSend(
   app: AppState,
   sources: QuickSendSources = platformSources,
 ): Promise<void> {
-  let paths = await sources.explorerSelection().catch(() => [] as string[]);
-  if (paths.length === 0) paths = await sources.clipboardFiles().catch(() => [] as string[]);
-  // The conversation open when the key was pressed gets the files, whatever is open later.
+  // Capture before asking the OS. Either lookup may outlive a device switch.
   const target = app.activeDeviceId;
-  for (const path of paths) {
-    app.drafts.addFile(target, path, await sources.fileInfo(path));
-  }
+  await app.drafts.prepareAttachments(async () => {
+    let paths = await sources.explorerSelection().catch(() => [] as string[]);
+    if (paths.length === 0) paths = await sources.clipboardFiles().catch(() => [] as string[]);
+    for (const path of paths) {
+      app.drafts.addFile(target, path, await sources.fileInfo(path));
+    }
+  });
   await sources.showWindow();
 }
 

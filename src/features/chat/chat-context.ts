@@ -10,6 +10,10 @@ export interface ChatContext {
   /** Scroll to a message and briefly highlight it (reply quotes). */
   revealMessage: (messageId: string) => void;
   focusComposer: () => void;
+  readonly selection: ReadonlySet<string>;
+  select: (id: string) => void;
+  forward: (id: string) => void;
+  remove: (id: string, everyone?: boolean) => void;
 }
 
 const KEY = Symbol("chat-context");

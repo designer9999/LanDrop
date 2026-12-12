@@ -1,12 +1,17 @@
 {
   "$schema": "../gen/schemas/mobile-schema.json",
   "identifier": "mobile",
-  "description": "Android only: the three native attachment commands. Picked content:// URIs are read by the app's own read_content_uri command, which accepts nothing else; the webview has no fs plugin permission",
+  "description": "Android attachment and self-update actions for the main window. The native picker returns confirmed files and keeps the media catalogue private.",
   "platforms": ["android"],
   "windows": ["main"],
   "permissions": [
     "file-helper:allow-open-file",
     "file-helper:allow-save-to-downloads",
-    "file-helper:allow-get-file-name"
+    "file-helper:allow-get-file-name",
+    "file-helper:allow-pick-media",
+    "file-helper:allow-check-update",
+    "file-helper:allow-update-settings",
+    "file-helper:allow-download-update",
+    "file-helper:allow-install-update"
   ]
 }

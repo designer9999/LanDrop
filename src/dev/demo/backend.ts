@@ -17,6 +17,7 @@ import type {
   TailscaleStatus,
   TransferProgress,
 } from "$lib/platform/types";
+import { IS_MOBILE } from "$lib/platform/platform";
 import { fileExtension } from "$lib/utils/file-utils";
 import { DEMO_AUDIO, DEMO_MEDIA, DEMO_PICTURES } from "./assets";
 import { demoFileInfo, type DemoWorld } from "./seed";
@@ -141,12 +142,12 @@ export function installDemoBackend(options: DemoBackendOptions): DemoBackend {
 
   const identity: DeviceIdentity = {
     id: "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
-    alias: "Surface Laptop",
-    device_type: "desktop",
+    alias: IS_MOBILE ? "My phone" : "Surface Laptop",
+    device_type: IS_MOBILE ? "mobile" : "desktop",
   };
   const receive: ReceiveFolderSettings = {
-    default_out_folder: options.empty ? "" : world.receiveFolder,
-    peer_folders: options.empty ? {} : world.peerFolders,
+    default_out_folder: options.empty || IS_MOBILE ? "" : world.receiveFolder,
+    peer_folders: options.empty || IS_MOBILE ? {} : world.peerFolders,
     sort_by_date: !options.empty,
   };
   let firewall: FirewallStatus = { supported: true, configured: false };
@@ -268,6 +269,8 @@ export function installDemoBackend(options: DemoBackendOptions): DemoBackend {
         return [];
       case "save_clipboard_image":
         return DEMO_PICTURES[1];
+      case "plugin:file-helper|pickMedia":
+        return { items: [{ path: DEMO_PICTURES[2], size: 240000, captured: true }] };
       case "plugin:dialog|open": {
         const picking = (args.options ?? {}) as { directory?: boolean; multiple?: boolean };
         if (picking.directory) return "C:\\Users\\Sam\\Projects\\brand-assets";
@@ -279,6 +282,10 @@ export function installDemoBackend(options: DemoBackendOptions): DemoBackend {
         return false;
       case "plugin:notification|is_permission_granted":
         return true;
+      case "plugin:file-helper|checkUpdate":
+        return options.update
+          ? { version: options.update.version, body: options.update.notes, needsPermission: true }
+          : {};
       case "plugin:updater|check":
         await wait(700);
         return options.update

@@ -5,11 +5,14 @@ import android.content.ContentResolver
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
+import android.os.Process
 import android.provider.DocumentsContract
 import android.provider.MediaStore
+import android.provider.Settings
 import android.provider.OpenableColumns
 import android.webkit.MimeTypeMap
 import androidx.activity.result.ActivityResult
@@ -25,6 +28,9 @@ import app.tauri.plugin.Invoke
 import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
 import app.tauri.plugin.PluginManager
+import io.github.designer9999.landrop.camera.CameraActivity
+import io.github.designer9999.landrop.updates.AndroidUpdates
+import org.json.JSONArray
 import java.io.File
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.BlockingQueue
@@ -69,11 +75,56 @@ class FileHelperPlugin(activity: Activity) : Plugin(activity) {
     // save dialog is open, the only phase that depends on an activity.
     private val pendingExport = AtomicReference<Invoke?>(null)
     private val awaitingPicker = AtomicReference<Invoke?>(null)
+    private val cameraPicker = AtomicReference<Invoke?>(null)
 
     // Idle threads exit after 30 seconds, so neither worker needs a shutdown. Exports can run
     // for minutes; provider queries get their own thread so that a send is never stuck behind one.
     private val exportWorker = worker(ArrayBlockingQueue(1))
     private val queryWorker = worker(LinkedBlockingQueue())
+
+    private val updates = AndroidUpdates(appContext)
+    private val updateWorker = worker(LinkedBlockingQueue())
+
+    private fun updateTask(invoke: Invoke, run: () -> Unit) {
+        updateWorker.execute {
+            try {
+                run()
+            } catch (e: Exception) {
+                invoke.reject(e.message ?: "Update failed")
+            }
+        }
+    }
+
+    @Command
+    fun checkUpdate(invoke: Invoke) = updateTask(invoke) { invoke.resolve(updates.check()) }
+
+    @Command
+    fun downloadUpdate(invoke: Invoke) = updateTask(invoke) {
+        updates.download()
+        invoke.resolve()
+    }
+
+    @Command
+    fun installUpdate(invoke: Invoke) = updateTask(invoke) { updates.install(invoke) }
+
+    @Command
+    fun allowUpdates(invoke: Invoke) {
+        if (Build.VERSION.SDK_INT < 26 || updates.allowed()) {
+            invoke.resolve(JSObject().put("allowed", true))
+            return
+        }
+        try {
+            val intent = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, "package:${appContext.packageName}".toUri())
+            startActivityForResult(invoke, intent, "updatePermissionResult")
+        } catch (e: Exception) {
+            invoke.reject("Unable to open Android installation settings")
+        }
+    }
+
+    @ActivityCallback
+    fun updatePermissionResult(invoke: Invoke, @Suppress("UNUSED_PARAMETER") result: ActivityResult) {
+        invoke.resolve(JSObject().put("allowed", updates.allowed()))
+    }
 
     private val historyRoot: File
         get() = File(appContext.filesDir, "media_history")
@@ -95,11 +146,71 @@ class FileHelperPlugin(activity: Activity) : Plugin(activity) {
         // already running does not need an activity at all. Only a dialog whose activity is
         // going away for good can no longer answer.
         if (activity.isFinishing) {
+            cameraPicker.getAndSet(null)?.reject("Camera closed with LanDrop")
             awaitingPicker.getAndSet(null)?.let { invoke ->
                 finishExport(invoke, null, "Save cancelled because LanDrop closed")
             }
         }
         super.onDestroy(activity)
+    }
+
+    @Command
+    fun pickMedia(invoke: Invoke) {
+        if (!cameraPicker.compareAndSet(null, invoke)) {
+            invoke.reject("Camera is already open")
+            return
+        }
+        try {
+            val intent = Intent(appContext, CameraActivity::class.java)
+            startActivityForResult(invoke, intent, "mediaResult")
+        } catch (e: Exception) {
+            cameraPicker.compareAndSet(invoke, null)
+            invoke.reject("Unable to open camera: ${e.message}")
+        }
+    }
+
+    @ActivityCallback
+    fun mediaResult(invoke: Invoke, result: ActivityResult) {
+        if (!cameraPicker.compareAndSet(invoke, null)) return
+        val data = result.data?.takeIf { result.resultCode == Activity.RESULT_OK }
+        val captures = data?.getStringArrayListExtra(CameraActivity.CAPTURES).orEmpty().toSet()
+        val items = JSONArray()
+        try {
+            for (path in data?.getStringArrayListExtra(CameraActivity.PATHS).orEmpty()) {
+                val file = authorizedAttachment(path, listOf(historyRoot))
+                items.put(JSObject().apply {
+                    put("path", file.path)
+                    put("size", file.length())
+                    put("captured", path in captures)
+                })
+            }
+            invoke.resolve(JSObject().put("items", items))
+        } catch (e: Exception) {
+            invoke.reject("Unable to attach media: ${e.message}")
+        }
+    }
+
+    // Only the system picker's explicit per-URI grant is accepted here. The optional
+    // library permission must never turn read_content_uri into a general gallery API.
+    private fun pickedUri(value: String): Uri {
+        val uri = value.toUri()
+        require(uri.scheme == ContentResolver.SCHEME_CONTENT) { "Not a content URI" }
+        val grant = appContext.checkUriPermission(
+            uri, Process.myPid(), Process.myUid(), Intent.FLAG_GRANT_READ_URI_PERMISSION
+        )
+        require(grant == PackageManager.PERMISSION_GRANTED) { "Select this file again using Attach" }
+        return uri
+    }
+
+    /** Called only by the Rust command. No WebView grant. */
+    @Command
+    fun checkPickedUri(invoke: Invoke) {
+        try {
+            pickedUri(invoke.parseArgs(UriArgs::class.java).uri)
+            invoke.resolve(JSObject())
+        } catch (e: Exception) {
+            invoke.reject(e.message)
+        }
     }
 
     @Command
@@ -248,8 +359,7 @@ class FileHelperPlugin(activity: Activity) : Plugin(activity) {
 
     private fun resolveFileName(invoke: Invoke, uriString: String) {
         try {
-            val uri = uriString.toUri()
-            require(uri.scheme == ContentResolver.SCHEME_CONTENT) { "not a content URI" }
+            val uri = pickedUri(uriString)
             val resolver = appContext.contentResolver
             val mimeType = resolver.getType(uri) ?: ""
             var name = ""

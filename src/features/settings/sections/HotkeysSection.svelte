@@ -4,8 +4,10 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import Icon from "$lib/ui/Icon.svelte";
-  import ListItem from "$lib/ui/ListItem.svelte";
-  import Switch from "$lib/ui/Switch.svelte";
+  import { commands, shortcut } from "$lib/ui/commands";
+  import Button from "$lib/ui/Button.svelte";
+  import { DEFAULT_HOTKEYS } from "$lib/state/model";
+  import Preference from "../Preference.svelte";
   import TextField from "$lib/ui/TextField.svelte";
   import SettingsBlock from "../SettingsBlock.svelte";
   import SettingsSection from "../SettingsSection.svelte";
@@ -56,21 +58,14 @@
   }
 </script>
 
-<SettingsSection title="Shortcut">
-  <ListItem
-    lines={3}
-    supportingText="Press a key anywhere, even with LanDrop minimized, to send files to the open conversation"
-  >
-    {#snippet leading()}<Icon name="keyboard" />{/snippet}
-    Quick send
-    {#snippet trailing()}
-      <Switch
-        aria-label="Quick send shortcut"
-        checked={settings.hotkeys.enabled}
-        onchange={(enabled) => settings.updateHotkeys({ enabled })}
-      />
-    {/snippet}
-  </ListItem>
+<SettingsSection>
+  <Preference
+    label="Quick send"
+    icon="keyboard"
+    description="Add selected or copied files to the open chat from any app. Review them before sending."
+    checked={settings.hotkeys.enabled}
+    onchange={(enabled) => settings.updateHotkeys({ enabled })}
+  />
   {#if settings.hotkeys.enabled}
     <SettingsBlock>
       <TextField
@@ -89,20 +84,38 @@
         onblur={commitHotkey}
         onkeydown={(event) => {
           if (event.key === "Enter") commitHotkey();
-          else if (event.key === "Escape") discardHotkeyDraft();
+          else if (event.key === "Escape" && hotkeyDraft !== settings.hotkeys.quickSend) {
+            event.preventDefault();
+            discardHotkeyDraft();
+          }
         }}
       />
+      {#if hotkeyDraft !== DEFAULT_HOTKEYS.quickSend}
+        <div>
+          <Button
+            variant="text"
+            onclick={() => {
+              hotkeyDraft = DEFAULT_HOTKEYS.quickSend;
+              commitHotkey();
+            }}
+          >
+            Reset to {DEFAULT_HOTKEYS.quickSend}
+          </Button>
+        </div>
+      {/if}
     </SettingsBlock>
     {#if platform && !platform.supports_global_hotkeys}
       <SettingsBlock>
-        <div class="wayland type-body-medium">
+        <div
+          class="wayland flex items-start gap-(--md-comp-list-list-item-between-space) type-body-medium"
+        >
           <Icon name="info" />
-          <div class="wayland-text">
+          <div class="flex flex-col gap-2 min-w-0">
             <p>
               Wayland does not let apps register global shortcuts. On Hyprland, add this line to
               <code>~/.config/hypr/hyprland.conf</code>:
             </p>
-            <code class="wayland-code">
+            <code class="block py-2 px-3 rounded-small bg-surface-container-highest">
               bind = , F3, exec, hyprctl dispatch focuswindow class:com.landrop.app
             </code>
           </div>
@@ -110,32 +123,26 @@
       </SettingsBlock>
     {/if}
   {/if}
+  <SettingsBlock label="In LanDrop">
+    <dl class="grid grid-cols-[1fr_auto] items-center gap-3 type-body-medium">
+      {#each Object.entries(commands) as [id, command] (id)}
+        <dt>{command.label}</dt>
+        <dd class="text-end"><kbd>{shortcut(id as keyof typeof commands)}</kbd></dd>
+      {/each}
+      <dt>New line</dt>
+      <dd class="text-end"><kbd>Shift+Enter</kbd></dd>
+      <dt>Edit last message</dt>
+      <dd class="text-end"><kbd>↑</kbd></dd>
+      <dt>Close or go back</dt>
+      <dd class="text-end"><kbd>Esc</kbd></dd>
+    </dl>
+  </SettingsBlock>
 </SettingsSection>
 
 <style>
-  .wayland {
-    display: flex;
-    align-items: flex-start;
-    gap: var(--md-comp-list-list-item-between-space);
-  }
-  .wayland-text {
-    display: flex;
-    flex-direction: column;
-    gap: var(--md-sys-measurement-space100);
-    min-inline-size: 0;
-  }
-  .wayland-text p {
-    margin: 0;
-  }
   .wayland code {
     font-family: var(--app-font-mono);
     color: var(--md-sys-color-on-surface);
     overflow-wrap: anywhere;
-  }
-  .wayland-code {
-    display: block;
-    padding: var(--md-sys-measurement-space100) var(--md-sys-measurement-space150);
-    border-radius: var(--md-sys-shape-corner-small);
-    background-color: var(--md-sys-color-surface-container-highest);
   }
 </style>

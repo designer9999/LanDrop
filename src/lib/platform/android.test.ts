@@ -9,6 +9,40 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
+describe("Android camera and gallery", () => {
+  it("returns ordered private copies with sizes and capture provenance, without reading bytes", async () => {
+    const { pickCameraMedia } = await import("./android");
+    const photo = "/private/camera-1/IMG_001.jpg";
+    const clip = "/private/camera-2/Trip.MP4";
+    mocks.invoke.mockResolvedValue({
+      items: [
+        { path: photo, size: 4012, captured: true },
+        { path: clip, size: 720000000, captured: false },
+      ],
+    });
+    expect(await pickCameraMedia()).toEqual([
+      {
+        path: photo,
+        info: { name: "IMG_001.jpg", size_bytes: 4012, type: ".jpg" },
+        mediaSource: "capture",
+      },
+      {
+        path: clip,
+        info: { name: "Trip.MP4", size_bytes: 720000000, type: ".mp4" },
+        mediaSource: "library",
+      },
+    ]);
+    expect(mocks.invoke).toHaveBeenCalledExactlyOnceWith("plugin:file-helper|pickMedia");
+  });
+
+  it("treats Back as cancellation and reports native failures", async () => {
+    const { pickCameraMedia } = await import("./android");
+    mocks.invoke.mockResolvedValueOnce({ items: [] }).mockRejectedValueOnce("Camera unavailable");
+    expect(await pickCameraMedia()).toEqual([]);
+    await expect(pickCameraMedia()).rejects.toThrow("Camera unavailable");
+  });
+});
+
 describe("Android attachment export", () => {
   it("passes only the path to native scoped-storage export without reading file bytes", async () => {
     mocks.invoke.mockResolvedValue({ savedPath: "content://media/external/downloads/42" });

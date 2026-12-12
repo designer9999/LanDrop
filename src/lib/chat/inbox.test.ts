@@ -67,6 +67,14 @@ describe("which conversation is open", () => {
     expect(app.activeDeviceId).toBe(phone.id);
   });
 
+  it("keeps the list open when the user has deliberately gone back", () => {
+    const { app, controller } = setupChat();
+    app.showDeviceList();
+    controller.handleText({ peer_id: phone.id, text: "ping", id: "m1" });
+    expect(app.activeDeviceId).toBeNull();
+    expect(app.totalUnread).toBe(1);
+  });
+
   it("leaves Settings, and files waiting for a recipient, alone", () => {
     const { app, controller } = setupChat();
     app.setActiveDevice(null);

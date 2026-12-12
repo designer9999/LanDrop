@@ -12,3 +12,8 @@ commands.allow = ["saveToDownloads"]
 identifier = "allow-get-file-name"
 description = "Read the display name of a user-selected content URI."
 commands.allow = ["getFileName"]
+
+[[permission]]
+identifier = "allow-pick-media"
+description = "Open the native camera and gallery, returning only confirmed attachments."
+commands.allow = ["pickMedia"]

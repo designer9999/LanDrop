@@ -43,8 +43,9 @@
 
   function toggle() {
     if (disabled) return;
-    checked = !checked;
-    onchange?.(checked);
+    // Controlled switches follow the owner's value after an asynchronous save.
+    if (onchange) onchange(!checked);
+    else checked = !checked;
   }
 </script>
 

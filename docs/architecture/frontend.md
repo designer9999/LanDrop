@@ -12,7 +12,7 @@ the Rust backend only through Tauri commands and events; that contract is in
 | Path | Holds |
 | --- | --- |
 | `main.ts` | Mounts the app, or in development the `?gallery` or `?demo` page |
-| `App.svelte` | Layout only: one pane or two by window size class, settings, overlays |
+| `App.svelte` | Adaptive panes, navigation, global key handling, native drops and overlays |
 | `app.css` | Tailwind mapped onto the tokens, composite utilities, document styles |
 | `app/` | What the app does around its screens: startup, saving, hotkeys, update checks, the title bar, the drawer |
 | `features/` | Screens and their parts: `chat/` (message list, bubbles, composer, viewer), `conversations/`, `peers/`, `settings/`, `transfer/` (drop overlay) |
@@ -44,7 +44,12 @@ touch more than one slice. Components get it with `getAppState()`.
   whoever listens (the history writer) and releases app-owned media files that no
   message shows any more.
 - `drafts` holds one draft per conversation (text, attachments, reply or edit
-  target) in memory; they are not saved across restarts.
+  target) in memory until quit. A draft with no recipient waits for explicit
+  selection. Discovery and notifications cannot assign it. Removing an edit or
+  reply target restores the previous draft or clears the invalid quote.
+- The regular conversation list is derived independently of the draft text. A
+  second pass keeps offline devices with an unsent draft accessible. Returning
+  to the list explicitly suspends automatic selection until a device is chosen.
 - Values computed from state are `$derived`; arrays that are replaced wholesale are
   `$state.raw`.
 
@@ -99,6 +104,8 @@ message text. `events.ts` gives typed subscriptions to the backend's events, and
 
 ## Saving
 
+- The backend owns device name and receive routing. It publishes changes only
+  after an atomic write succeeds. The UI retains the existing value on error.
 - **Settings snapshot.** `app/autosave.svelte.ts` writes the snapshot that
   `lib/persistence/snapshot.ts` exports (devices, read markers, notification settings,
   hotkeys) through the store plugin (`lib/persistence/app-store.ts`), shortly after a

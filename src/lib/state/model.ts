@@ -120,6 +120,8 @@ export interface Draft {
 export interface SelectedFile {
   path: string;
   info: FileInfo | null;
+  /** Private Android draft copy. A fresh capture has no original outside LanDrop. */
+  mediaSource?: "capture" | "library";
   /** A voice note recorded for this draft (an app-owned file). */
   voice?: VoiceMeta;
 }
@@ -148,14 +150,13 @@ export interface PersistedAppState {
   /** ISO time each conversation was last viewed, for unread badges. */
   lastReadAt?: Record<string, string>;
   notificationsEnabled: boolean;
+  autoUpdate?: boolean;
   popOnReceive: boolean;
   receiveOptions: ReceiveOptions;
   hotkeys: HotkeySettings;
 }
 
 export const PERSISTED_STATE_VERSION = 3;
-
-export const QUICK_REACTIONS = ["👍", "❤️", "😂", "😮", "🙏", "🔥"];
 
 export const PEER_COLORS = [
   "#6750A4",

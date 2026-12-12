@@ -13,7 +13,8 @@ const FOCUSABLE = [
 /** The elements inside `root` that Tab can reach, in document order. */
 export function focusableWithin(root: HTMLElement): HTMLElement[] {
   return [...root.querySelectorAll<HTMLElement>(FOCUSABLE)].filter(
-    (element) => !element.closest("[inert]") && element.getClientRects().length > 0,
+    (element) =>
+      element.tabIndex >= 0 && !element.closest("[inert]") && element.getClientRects().length > 0,
   );
 }
 

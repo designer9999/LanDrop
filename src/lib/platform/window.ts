@@ -1,4 +1,5 @@
 /** This window: its controls, the Mica backdrop, and files dragged onto it. */
+import { onBackButtonPress } from "@tauri-apps/api/app";
 import { invokeCommand } from "./bridge";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -44,6 +45,12 @@ async function setMica(enabled: boolean): Promise<void> {
 export function applyMica(enabled: boolean): Promise<void> {
   applyTransparencyToDOM(enabled, getThemeState().micaOpacity);
   return setMica(enabled);
+}
+
+/** Let Android handle Back normally as soon as we reach the root device list. */
+export function onAndroidBack(handler: () => void) {
+  const listener = onBackButtonPress(handler).catch(() => null);
+  return () => void listener.then((subscription) => subscription?.unregister());
 }
 
 /** Files dragged from the system onto the window (desktop only). */

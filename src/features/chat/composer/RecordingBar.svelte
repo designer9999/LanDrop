@@ -1,13 +1,14 @@
 <!--
   The composer's bar while a voice note records: delete, the pulsing record
   dot and the time, the live waveform, pause or resume where the recorder
-  can, and send. Escape deletes the recording. At the length limit the
+  can, and send. Escape keeps the recording for review. At the length limit the
   recording stops by itself and waits here to be sent.
 
   The state and the time are announced politely, every ten seconds while
   recording, so a screen reader is told without being talked over.
 -->
 <script lang="ts">
+  import Dialog from "$lib/ui/Dialog.svelte";
   import Icon from "$lib/ui/Icon.svelte";
   import IconButton from "$lib/ui/IconButton.svelte";
   import type { VoiceRecorder } from "$lib/audio/recorder.svelte";
@@ -17,11 +18,13 @@
   interface Props {
     recorder: VoiceRecorder;
     onsend: () => void;
+    onreview: () => void;
     ondiscard: () => void;
   }
 
-  let { recorder, onsend, ondiscard }: Props = $props();
+  let { recorder, onsend, ondiscard, onreview }: Props = $props();
 
+  let confirming = $state(false);
   let sendButton: HTMLElement | undefined = $state();
 
   const phase = $derived(recorder.phase);
@@ -64,30 +67,53 @@
     if (event.key === "Escape") {
       event.preventDefault();
       event.stopPropagation();
-      ondiscard();
+      onreview();
     }
   }
 </script>
 
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-<div class="recording" role="group" aria-label="Voice message recording" onkeydown={handleKeydown}>
-  <IconButton title="Delete recording" disabled={phase === "stopping"} onclick={ondiscard}>
+<div
+  class="flex flex-1 items-center gap-1 min-w-0 min-h-(--md-comp-icon-button-small-container-height)"
+  role="group"
+  aria-label="Voice message recording"
+  onkeydown={handleKeydown}
+>
+  <IconButton
+    title="Delete recording"
+    disabled={phase === "stopping"}
+    onclick={() => {
+      if (recording) recorder.pause();
+      confirming = true;
+    }}
+  >
     <Icon name="delete" />
   </IconButton>
 
-  <span class="status">
-    <span class="dot" class:dot-live={recording} class:dot-held={paused || ready} aria-hidden="true"
+  <span class="inline-flex items-center gap-2 px-1">
+    <span
+      class="flex-none size-(--app-record-indicator-size) rounded-full bg-error"
+      class:dot-live={recording}
+      class:dot-held={paused || ready}
+      aria-hidden="true"
     ></span>
-    <span class="time type-title-medium" role="timer" aria-label="Recorded time">
+    <span
+      class="min-w-[4ch] tabular-nums text-on-surface type-title-medium"
+      role="timer"
+      aria-label="Recorded time"
+    >
       {formatDuration(recorder.elapsedMs)}
     </span>
   </span>
 
-  <span class="wave" class:wave-held={!recording}>
+  <span
+    class="wave flex flex-1 min-w-0 items-center px-2 h-(--app-voice-live-height) text-on-surface-variant"
+    class:wave-held={!recording}
+  >
     {#if ready && recorder.limitReached}
-      <span class="note type-body-medium">Limit reached</span>
+      <span class="truncate type-body-medium">Limit reached</span>
     {:else if phase === "requesting"}
-      <span class="note type-body-medium">Starting the microphone…</span>
+      <span class="truncate type-body-medium">Starting the microphone…</span>
     {:else}
       <WaveBars levels={recorder.live} mode="recent" />
     {/if}
@@ -102,7 +128,10 @@
     </IconButton>
   {/if}
 
-  <span class="send" bind:this={sendButton}>
+  <IconButton title="Stop and review" disabled={busy} onclick={onreview}>
+    <Icon name="stop_circle" />
+  </IconButton>
+  <span class="inline-flex" bind:this={sendButton}>
     <IconButton variant="filled" title="Send voice message" disabled={busy} onclick={onsend}>
       <Icon name="send" filled />
     </IconButton>
@@ -111,28 +140,21 @@
   <span class="sr-only" aria-live="polite">{announcement}</span>
 </div>
 
+<Dialog
+  bind:open={confirming}
+  role="alertdialog"
+  headline="Delete recording?"
+  dismissLabel="Keep"
+  confirmLabel="Delete"
+  onconfirm={() => {
+    confirming = false;
+    ondiscard();
+  }}
+>
+  <p>This voice message hasn't been sent. You can't recover the recording once deleted.</p>
+</Dialog>
+
 <style>
-  .recording {
-    flex: 1;
-    display: flex;
-    align-items: center;
-    gap: var(--md-sys-measurement-space50);
-    min-inline-size: 0;
-    min-block-size: var(--md-comp-icon-button-small-container-height);
-  }
-  .status {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--md-sys-measurement-space100);
-    padding-inline: var(--md-sys-measurement-space50);
-  }
-  .dot {
-    flex: none;
-    inline-size: var(--app-record-indicator-size);
-    block-size: var(--app-record-indicator-size);
-    border-radius: var(--md-sys-shape-corner-full);
-    background-color: var(--md-sys-color-error);
-  }
   /* A slow breath, not a blink; an opacity change only, so it stays with
      reduced motion as the progress indicators' pulse does. */
   .dot-live {
@@ -146,30 +168,10 @@
       opacity: var(--app-pulse-opacity);
     }
   }
-  .time {
-    min-inline-size: 4ch;
-    font-variant-numeric: tabular-nums;
-    color: var(--md-sys-color-on-surface);
-  }
   .wave {
-    flex: 1;
-    display: flex;
-    align-items: center;
-    min-inline-size: 0;
-    block-size: var(--app-voice-live-height);
-    padding-inline: var(--md-sys-measurement-space100);
-    color: var(--md-sys-color-on-surface-variant);
     --wave-active: var(--md-sys-color-primary);
   }
   .wave-held {
     --wave-active: var(--md-sys-color-on-surface-variant);
-  }
-  .note {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .send {
-    display: inline-flex;
   }
 </style>

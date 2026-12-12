@@ -1,8 +1,9 @@
-import { check, type DownloadEvent, type Update } from "@tauri-apps/plugin-updater";
+import type { DownloadEvent } from "@tauri-apps/plugin-updater";
+import { checkRelease, type UpdateResource } from "$lib/platform/updates";
 import { relaunch } from "@tauri-apps/plugin-process";
 import { errorText } from "$lib/utils/errors";
 
-type UpdateResource = Pick<Update, "version" | "body" | "download" | "install" | "close">;
+type Guard = () => boolean;
 type AvailableCallback = (version: string) => void | Promise<void>;
 type UpdatePhase =
   | "idle"
@@ -36,6 +37,7 @@ export class UpdaterState {
   downloadedBytes = $state(0);
   totalBytes = $state<number | null>(null);
   hasChecked = $state(false);
+  permissionRequired = $state(false);
 
   private resource: UpdateResource | null = null;
   private checkInFlight: Promise<void> | null = null;
@@ -52,7 +54,7 @@ export class UpdaterState {
 
   constructor(dependencies: Partial<UpdaterDependencies> = {}) {
     this.deps = {
-      check: dependencies.check ?? (() => check({ timeout: 30_000 })),
+      check: dependencies.check ?? checkRelease,
       relaunch: dependencies.relaunch ?? relaunch,
     };
     this.connect({
@@ -68,6 +70,15 @@ export class UpdaterState {
 
   get busy(): boolean {
     return this.phase === "checking" || this.phase === "downloading" || this.phase === "installing";
+  }
+
+  get needsAttention(): boolean {
+    return (
+      this.phase === "available" ||
+      this.phase === "downloaded" ||
+      this.phase === "ready" ||
+      this.errorPhase === "install"
+    );
   }
 
   get blockedReason(): string {
@@ -115,6 +126,7 @@ export class UpdaterState {
         return;
       }
       this.resource = update;
+      this.permissionRequired = !!update?.requestPermission;
       this.hasChecked = true;
       this.version = update?.version ?? "";
       this.releaseNotes = update?.body ?? "";
@@ -133,8 +145,8 @@ export class UpdaterState {
     }
   }
 
-  /** Call only following the user's Update now / Retry update action. */
-  install(): Promise<boolean> {
+  /** Automatic attempts recheck the preference and activity at every exit boundary. */
+  install(allowAutomatic?: Guard): Promise<boolean> {
     if (this.installInFlight) return this.installInFlight;
     if (this.disposed || this.checkInFlight || this.phase === "ready")
       return Promise.resolve(false);
@@ -142,19 +154,26 @@ export class UpdaterState {
       this.error = this.blockedReason;
       return Promise.resolve(false);
     }
-    this.installInFlight = this.performInstall().finally(() => {
+    this.installInFlight = this.performInstall(allowAutomatic).finally(() => {
       this.installInFlight = null;
     });
     return this.installInFlight;
   }
 
-  private async performInstall(): Promise<boolean> {
+  private async performInstall(allowAutomatic?: Guard): Promise<boolean> {
     this.error = "";
     this.errorPhase = null;
     try {
       if (!this.resource) await this.performCheck();
       const update = this.resource;
       if (!update || this.disposed) return false;
+      if (this.permissionRequired && update.requestPermission) {
+        // Opening Android settings is only ever the result of an explicit tap.
+        if (allowAutomatic) return false;
+        this.permissionRequired = !(await update.requestPermission());
+        if (this.disposed || this.permissionRequired) return false;
+      }
+      if (this.blockedReason || (allowAutomatic && !allowAutomatic())) return false;
       if (this.phase !== "downloaded") {
         this.phase = "downloading";
         this.downloadedBytes = 0;
@@ -174,19 +193,19 @@ export class UpdaterState {
       }
       if (this.disposed) return false;
       this.phase = "downloaded";
-      if (this.blockedReason) {
-        this.error = this.blockedReason;
+      if (this.blockedReason || (allowAutomatic && !allowAutomatic())) {
+        if (!allowAutomatic) this.error = this.blockedReason;
         return false;
       }
       this.phase = "installing";
       await this.host.prepareToExit();
       if (this.disposed) return false;
-      if (this.blockedReason) {
+      if (this.blockedReason || (allowAutomatic && !allowAutomatic())) {
         this.phase = "downloaded";
-        this.error = this.blockedReason;
+        if (!allowAutomatic) this.error = this.blockedReason;
         return false;
       }
-      // Windows exits here to run the installer; this action is always explicit.
+      // Windows hands off to the signed installer, which reopens LanDrop.
       await update.install({ restartAfterInstall: true });
       if (this.disposed) return false;
       this.phase = "ready";
@@ -212,26 +231,26 @@ export class UpdaterState {
     }
   }
 
-  restart(): Promise<boolean> {
+  restart(allowAutomatic?: Guard): Promise<boolean> {
     if (this.restartInFlight) return this.restartInFlight;
     if (this.disposed || this.phase !== "ready") return Promise.resolve(false);
     if (this.blockedReason) {
       this.error = this.blockedReason;
       return Promise.resolve(false);
     }
-    this.restartInFlight = this.performRestart().finally(() => {
+    this.restartInFlight = this.performRestart(allowAutomatic).finally(() => {
       this.restartInFlight = null;
     });
     return this.restartInFlight;
   }
 
-  private async performRestart(): Promise<boolean> {
+  private async performRestart(allowAutomatic?: Guard): Promise<boolean> {
     this.error = "";
     try {
       await this.host.prepareToExit();
       if (this.disposed) return false;
-      if (this.blockedReason) {
-        this.error = this.blockedReason;
+      if (this.blockedReason || (allowAutomatic && !allowAutomatic())) {
+        if (!allowAutomatic) this.error = this.blockedReason;
         return false;
       }
       await this.deps.relaunch();

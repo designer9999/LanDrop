@@ -43,7 +43,7 @@
   }
 </script>
 
-<SettingsSection title="Troubleshooting" id="settings-log">
+<SettingsSection>
   <ListItem
     supportingText={count === 0
       ? "Nothing logged yet"
@@ -60,27 +60,41 @@
   </ListItem>
   {#if open}
     <SettingsBlock>
-      <div id="{uid}-log" bind:this={logEl} class="log" role="log" aria-label="Debug log">
+      <div
+        id="{uid}-log"
+        bind:this={logEl}
+        class="max-h-(--app-log-max-height) overflow-y-auto py-2 rounded-small bg-surface-container-highest"
+        role="log"
+        aria-label="Debug log"
+      >
         {#if count === 0}
-          <p class="log-empty type-body-medium">
+          <p class="p-4 text-center text-on-surface-variant type-body-medium">
             Events and transfers of this session show up here.
           </p>
         {:else}
           {#each logs.entries as log (log)}
-            <div class="entry entry-{log.level}">
-              <span class="entry-time">{log.time}</span>
+            <div
+              class="entry flex items-baseline gap-2 py-0.5 px-3 type-body-small entry-{log.level}"
+            >
+              <span class="shrink-0 whitespace-nowrap text-on-surface-variant">{log.time}</span>
               <span class="entry-level">{log.level.toUpperCase()}</span>
-              <span class="entry-text">{log.text}</span>
+              <span class="entry-text min-w-0 text-on-surface whitespace-pre-wrap wrap-anywhere">
+                {log.text}
+              </span>
             </div>
           {/each}
         {/if}
       </div>
-      <div class="actions">
+      <div class="flex justify-end gap-2">
         <Button variant="text" onclick={copyLog} disabled={count === 0}>
           <Icon name="content_copy" />
           Copy
         </Button>
-        <Button variant="text" onclick={() => logs.clear()} disabled={count === 0}>
+        <Button
+          variant="text"
+          onclick={() => notify("Log cleared", logs.clear())}
+          disabled={count === 0}
+        >
           <Icon name="delete_sweep" />
           Clear
         </Button>
@@ -98,33 +112,8 @@
     rotate: 180deg;
   }
 
-  .log {
-    max-block-size: var(--app-log-max-height);
-    overflow-y: auto;
-    padding-block: var(--md-sys-measurement-space100);
-    border-radius: var(--md-sys-shape-corner-small);
-    background-color: var(--md-sys-color-surface-container-highest);
-  }
-  .log-empty {
-    margin: 0;
-    padding: var(--md-sys-measurement-space200);
-    text-align: center;
-    color: var(--md-sys-color-on-surface-variant);
-  }
-  /* Log lines: body-small in the monospace face, so columns line up. */
   .entry {
-    display: flex;
-    align-items: baseline;
-    gap: var(--md-sys-measurement-space100);
-    padding: var(--md-sys-measurement-space25) var(--md-sys-measurement-space150);
-    font: var(--md-sys-typescale-body-small);
     font-family: var(--app-font-mono);
-    letter-spacing: var(--md-sys-typescale-body-small-tracking);
-  }
-  .entry-time {
-    flex-shrink: 0;
-    white-space: nowrap;
-    color: var(--md-sys-color-on-surface-variant);
   }
   .entry-level {
     flex-shrink: 0;
@@ -142,19 +131,6 @@
   .entry-success .entry-level {
     color: var(--app-color-success);
   }
-  .entry-text {
-    min-inline-size: 0;
-    color: var(--md-sys-color-on-surface);
-    white-space: pre-wrap;
-    overflow-wrap: anywhere;
-  }
-
-  .actions {
-    display: flex;
-    justify-content: flex-end;
-    gap: var(--md-sys-measurement-space100);
-  }
-
   @media (prefers-reduced-motion: reduce) {
     .chevron {
       transition: none;

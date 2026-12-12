@@ -759,7 +759,7 @@
   --app-icon-optical-size: 24;
   --app-inset-tint-opacity: 0.08;
   --app-track-tint-opacity: 0.24;
-  --app-media-veil-opacity: 0.72;
+  --app-media-veil-opacity: 0.9;
   --app-bubble-max-width: 480px;
   --app-bubble-max-share: 0.84;
   --app-bubble-padding-block: var(--md-sys-measurement-space100);

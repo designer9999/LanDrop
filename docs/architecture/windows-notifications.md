@@ -1,4 +1,4 @@
-# Windows notifications and update consent
+# Windows notifications and automatic updates
 
 What LanDrop does when a message arrives or an update is available while the window
 is not in front, and how a click on a Windows notification gets back to the right
@@ -9,8 +9,8 @@ archived in [windows-experience-research.md](../archive/windows-experience-resea
 
 A notification is a navigation request. Activating one can open a conversation or the
 update screen and nothing else: it cannot open a file, follow a URL, choose a download
-source, or install anything. Installing an update always needs an explicit click inside
-the app.
+source, or install anything. The running app controls installation separately through the
+preference in **Settings → About**.
 
 ## When a notification is sent
 
@@ -18,7 +18,7 @@ the app.
 | --- | --- | --- | --- |
 | Incoming message or files | Notifications enabled and the window does not have focus | Sender's name; the text or a received-files summary | The sender's conversation |
 | Incoming reaction | Same | Sender's name; the reaction and a short quote | The sender's conversation |
-| Update available | Notifications enabled; once per version per session | `LanDrop <version> is available`; `View the update and choose when to install it.` | The update screen |
+| Update available | Manual installation and notifications enabled, once per version per session | `LanDrop <version> is available`; `View the update and choose when to install it.` | The update screen |
 
 The in-app **Notifications** switch governs all three. The separate "show window on
 receive" preference is independent of notifications. LanDrop plays its own receive
@@ -108,28 +108,30 @@ opens once, and a later webview reload does not replay old clicks.
   history and no device entry is created. Drafts belong to their own conversation, so
   opening another one never discards or retargets a draft. Opening a conversation does
   not make an offline device sendable.
-- **Update target:** switches to Settings, opens the update details and runs a
-  metadata check. Nothing is downloaded.
+- **Update target** opens Settings at the update details. An idle updater refreshes
+  metadata so a stale notification cannot pick a release.
 
 ## Update lifecycle
 
-Desktop only. The updater reads the release manifest from the project's GitHub
-releases and verifies artifacts against the public key built into the app.
+After restoring preferences, the running production app checks GitHub at launch
+and every 24 hours. A focus or visibility event catches up once after a missed
+deadline. There is no scheduled service while the app is closed. The check in
+Settings is independent and simultaneous requests share a single check.
 
-- **Checking** retrieves metadata only. LanDrop checks 30 seconds after startup and
-  then every six hours while it runs, and on demand from Settings. This is polling
-  from the running app; there is no background service.
-- **Update now** is the only path to installation. It is refused, with the reason
-  shown, while a transfer is being sent or received or while any conversation has an
-  unsent draft or attachment. The guard runs before the download, again after it, and
-  a third time after the app state has been saved immediately before the installer
-  starts, because a file can arrive or a draft can be typed while the download runs.
-- While an update is downloading or installing, sending is refused.
-- If saving the app state fails, the installation does not proceed.
-- On Windows, starting the installer exits LanDrop. Where the platform installs in
-  place instead, the screen offers **Restart now**, guarded by the same checks.
-- Concurrent checks and installs are coalesced, and a failed attempt can be retried
-  from the same screen.
+Automatic installation defaults to on. Turning it off keeps checks and manual
+installation available. A pending automatic update waits for dialogs and 15 seconds
+of quiet after input, then retries locally without another download. Network or
+verification failures wait for a manual retry, the next launch or the next daily check.
+
+A transfer, recording, draft, attachment picker or unreadable store prevents an
+update. Sending remains available while an update downloads. LanDrop checks again
+after downloading and after flushing both stores. A failed save prevents installation.
+
+The [Tauri updater](https://v2.tauri.app/plugin/updater/) verifies desktop packages
+against the embedded public key. Windows uses a quiet per-user NSIS install with
+restart enabled. On other desktops the automatic path requests a relaunch after
+installation, with the same safety checks. The manual path also offers **Restart now**.
+Android uses the [native package installer](android.md#updates).
 
 The update screen shows the version, the notes text carried by the update manifest,
 and download progress when the server reports a size.

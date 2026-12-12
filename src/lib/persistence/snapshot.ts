@@ -18,6 +18,7 @@ export function exportAppState(app: AppState): PersistedAppState {
     devices: devicesForPersistence(app.devices.all),
     activeDeviceId: null,
     lastReadAt: app.readMarkers.lastReadAt,
+    autoUpdate: app.settings.autoUpdate,
     notificationsEnabled: app.settings.notificationsEnabled,
     popOnReceive: app.settings.popOnReceive,
     // Receive routing (outFolder/sortByDate) lives in Rust's

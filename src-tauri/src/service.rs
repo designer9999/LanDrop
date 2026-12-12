@@ -376,22 +376,26 @@ impl LanService {
         self.transfers.cancel(message_id)
     }
 
-    pub(crate) async fn set_peer_folder(&self, peer_id: &str, folder: &str) {
+    pub(crate) async fn set_peer_folder(
+        &self,
+        peer_id: &str,
+        folder: &str,
+    ) -> Result<(), AppError> {
         self.settings
             .update(|settings| settings.set_peer_folder(peer_id, folder))
-            .await;
+            .await
     }
 
-    pub(crate) async fn set_default_folder(&self, folder: &str) {
+    pub(crate) async fn set_default_folder(&self, folder: &str) -> Result<(), AppError> {
         self.settings
             .update(|settings| settings.default_out_folder = folder.to_string())
-            .await;
+            .await
     }
 
-    pub(crate) async fn set_sort_by_date(&self, enabled: bool) {
+    pub(crate) async fn set_sort_by_date(&self, enabled: bool) -> Result<(), AppError> {
         self.settings
             .update(|settings| settings.sort_by_date = enabled)
-            .await;
+            .await
     }
 
     pub(crate) async fn receive_settings(&self) -> ReceiveSettings {
@@ -401,26 +405,20 @@ impl LanService {
     /// Apply a sanitized, size-capped alias, persist it, and notify the
     /// running discovery loop so it re-registers mDNS with the new name.
     /// Returns the alias that was actually applied.
-    pub(crate) async fn set_alias(&self, new_alias: &str) -> String {
+    pub(crate) async fn set_alias(&self, new_alias: &str) -> Result<String, AppError> {
         let sanitized = identity::sanitize_alias(new_alias);
         if sanitized.is_empty() {
-            return self.alias_tx.borrow().clone();
+            return Err(AppError::invalid_input("Enter a device name"));
         }
         let alias_file = self.data_dir.join("device_alias.txt");
-        let contents = sanitized.clone();
-        // File I/O (with an fsync) belongs on the blocking pool.
-        let saved = tokio::task::spawn_blocking(move || {
-            crate::platform::paths::write_atomic(&alias_file, contents.as_bytes())
+        let alias_tx = self.alias_tx.clone();
+        tokio::task::spawn_blocking(move || {
+            crate::platform::paths::write_atomic(&alias_file, sanitized.as_bytes())
+                .map_err(|e| AppError::io("Failed to save the device name", e))?;
+            alias_tx.send_replace(sanitized.clone());
+            Ok(sanitized)
         })
-        .await;
-        // The alias applies to this session either way.
-        match saved {
-            Ok(Ok(())) => {}
-            Ok(Err(error)) => tracing::error!(%error, "the device alias was not saved"),
-            Err(error) => tracing::error!(%error, "saving the device alias did not finish"),
-        }
-        self.alias_tx.send_replace(sanitized.clone());
-        sanitized
+        .await?
     }
 
     pub(crate) async fn get_identity(&self) -> DeviceIdentity {
