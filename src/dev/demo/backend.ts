@@ -282,6 +282,14 @@ export function installDemoBackend(options: DemoBackendOptions): DemoBackend {
         return false;
       case "plugin:notification|is_permission_granted":
         return true;
+      case "plugin:file-helper|loadUpdateDrafts":
+        return {};
+      case "plugin:file-helper|allowUpdates":
+        return { allowed: true };
+      case "plugin:file-helper|downloadUpdate":
+      case "plugin:file-helper|installUpdate":
+        await wait(700);
+        return null;
       case "plugin:file-helper|checkUpdate":
         return options.update
           ? { version: options.update.version, body: options.update.notes, needsPermission: true }
