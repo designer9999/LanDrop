@@ -24,6 +24,16 @@ pub(crate) async fn start_lan_service(state: State<'_, LanService>) -> Result<()
     state.start().await
 }
 
+/// Part of the existing, user-initiated "Forget this device" action.
+/// Clearing history alone must never reset the saved encryption identity.
+#[tauri::command]
+pub(crate) async fn forget_peer_key(
+    peer_id: uuid::Uuid,
+    state: State<'_, LanService>,
+) -> Result<(), AppError> {
+    state.forget_peer_key(peer_id).await
+}
+
 /// Force a fresh mDNS scan by restarting the discovery service.
 /// Useful when peers can't find each other due to lost multicast packets.
 #[tauri::command]

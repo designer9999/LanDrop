@@ -1,68 +1,26 @@
-//! Connections: the UUID handshake, then framed reads and writes on one TCP
-//! stream.
+//! Framing and route checks. Only the secure transport can construct a live transfer.
 
 use std::net::SocketAddr;
 use std::time::Duration;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::time;
+use tokio_util::sync::CancellationToken;
 
 use super::frame::{MAX_CONTROL_FRAME_BYTES, Message, TCP_PORT, encode_frame, validate_message};
 use crate::error::AppError;
 
-const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
 pub(crate) const CONTROL_IO_TIMEOUT: Duration = Duration::from_secs(30);
 pub(crate) const FILE_IDLE_TIMEOUT: Duration = Duration::from_secs(120);
 
-/// Which side of the UUID handshake this device is.
-#[derive(Clone, Copy)]
-pub(crate) enum HandshakeSide {
-    /// Connected out: sends its UUID first, then reads the peer's.
-    Initiator,
-    /// Accepted the connection: reads the peer's UUID, then answers with its own.
-    Acceptor,
-}
+trait Transport: AsyncRead + AsyncWrite + Send + Sync + Unpin {}
+impl<T: AsyncRead + AsyncWrite + Send + Sync + Unpin> Transport for T {}
 
-/// The handshake every session and probe opens with: each side sends its 16
-/// UUID bytes. This identifies a peer but does not cryptographically
-/// authenticate it. Returns the peer's UUID.
-pub(crate) async fn exchange_uuids(
-    stream: &mut TcpStream,
-    my_uuid: &[u8; 16],
-    side: HandshakeSide,
-) -> Result<[u8; 16], AppError> {
-    let mut peer_uuid = [0u8; 16];
-    if let HandshakeSide::Acceptor = side {
-        read_peer_uuid(stream, &mut peer_uuid).await?;
-    }
-    stream
-        .write_all(my_uuid)
-        .await
-        .map_err(|e| AppError::io("Failed to send local identity", e))?;
-    stream
-        .flush()
-        .await
-        .map_err(|e| AppError::io("Failed to flush identity handshake", e))?;
-    if let HandshakeSide::Initiator = side {
-        read_peer_uuid(stream, &mut peer_uuid).await?;
-    }
-    Ok(peer_uuid)
-}
-
-async fn read_peer_uuid(stream: &mut TcpStream, peer_uuid: &mut [u8; 16]) -> Result<(), AppError> {
-    stream
-        .read_exact(peer_uuid)
-        .await
-        .map_err(|e| AppError::io("Failed to read peer identity", e))?;
-    Ok(())
-}
-
-/// One TCP stream after its handshake. Each connection has one user, which
+/// One encrypted stream after mutual verification. Each connection has one user, which
 /// reads and writes it in turn.
 pub(crate) struct Connection {
-    stream: TcpStream,
-    /// The peer advertises `ack` (see `mark_ack_capable`).
-    ack_capable: bool,
+    stream: Box<dyn Transport>,
+    revoked: CancellationToken,
     #[cfg(windows)]
     tailnet_route: Option<(
         std::net::Ipv4Addr,
@@ -71,38 +29,52 @@ pub(crate) struct Connection {
 }
 
 impl Connection {
-    pub(crate) fn from_stream(stream: TcpStream) -> Self {
+    pub(super) fn authenticated(
+        stream: tokio_rustls::TlsStream<TcpStream>,
+        revoked: CancellationToken,
+    ) -> Result<Self, AppError> {
         #[cfg(windows)]
-        let tailnet_route = stream
-            .peer_addr()
-            .ok()
-            .and_then(|address| match address.ip() {
-                std::net::IpAddr::V4(ip) if crate::discovery::tailnet::is_tailscale_ipv4(ip) => {
-                    Some((ip, crate::discovery::tailnet::windows::binding_for(ip)))
-                }
-                _ => None,
-            });
-        Self {
-            stream,
-            ack_capable: false,
+        let tailnet_route =
+            stream
+                .get_ref()
+                .0
+                .peer_addr()
+                .ok()
+                .and_then(|address| match address.ip() {
+                    std::net::IpAddr::V4(ip)
+                        if crate::discovery::tailnet::is_tailscale_ipv4(ip) =>
+                    {
+                        Some((ip, crate::discovery::tailnet::windows::binding_for(ip)))
+                    }
+                    _ => None,
+                });
+        let connection = Self {
+            stream: Box::new(stream),
+            revoked,
             #[cfg(windows)]
             tailnet_route,
+        };
+        connection.ensure_current_route()?;
+        Ok(connection)
+    }
+
+    /// Plain sockets are restricted to framing fixtures in unit tests.
+    #[cfg(test)]
+    pub(crate) fn from_stream(stream: TcpStream) -> Self {
+        Self {
+            stream: Box::new(stream),
+            revoked: CancellationToken::new(),
+            #[cfg(windows)]
+            tailnet_route: None,
         }
     }
 
-    /// The peer is known to advertise `ack`. From then on a unit that carried
-    /// an id and gets no acknowledgement is a failed send, not `Sent`.
-    pub(crate) fn mark_ack_capable(&mut self) {
-        self.ack_capable = true;
-    }
-
-    pub(crate) fn is_ack_capable(&self) -> bool {
-        self.ack_capable
-    }
-
     /// Windows tailnet sockets must never continue under a stale adapter/profile
-    /// snapshot. This is route validation, not cryptographic UUID authentication.
+    /// snapshot. Revoking a pin also stops subsequent reads and writes.
     pub(crate) fn ensure_current_route(&self) -> Result<(), AppError> {
+        if self.revoked.is_cancelled() {
+            return Err(AppError::Security("Device forgotten. Transfer stopped."));
+        }
         #[cfg(windows)]
         if let Some((ip, binding)) = self.tailnet_route
             && (binding.is_none() || crate::discovery::tailnet::windows::binding_for(ip) != binding)
@@ -112,51 +84,6 @@ impl Connection {
             ));
         }
         Ok(())
-    }
-
-    /// Accept incoming connection: read sender's UUID, send our UUID back.
-    /// Returns (connection, sender_uuid_string).
-    pub(crate) async fn from_incoming(
-        mut stream: TcpStream,
-        my_uuid: &[u8; 16],
-    ) -> Result<(Self, String), AppError> {
-        stream.set_nodelay(true)?;
-
-        let peer_uuid = time::timeout(
-            HANDSHAKE_TIMEOUT,
-            exchange_uuids(&mut stream, my_uuid, HandshakeSide::Acceptor),
-        )
-        .await
-        .map_err(|_| AppError::timeout("Incoming identity handshake timed out"))??;
-
-        let sender_id = uuid::Uuid::from_bytes(peer_uuid).to_string();
-        Ok((Self::from_stream(stream), sender_id))
-    }
-
-    /// Connect to a peer: send our UUID and verify the UUID they return.
-    pub(crate) async fn from_outgoing(
-        mut stream: TcpStream,
-        my_uuid: &[u8; 16],
-        expected_peer_uuid: &[u8; 16],
-    ) -> Result<Self, AppError> {
-        stream.set_nodelay(true)?;
-
-        let peer_uuid = time::timeout(
-            HANDSHAKE_TIMEOUT,
-            exchange_uuids(&mut stream, my_uuid, HandshakeSide::Initiator),
-        )
-        .await
-        .map_err(|_| AppError::timeout("Outgoing identity handshake timed out"))??;
-
-        if peer_uuid != *expected_peer_uuid {
-            let expected = uuid::Uuid::from_bytes(*expected_peer_uuid);
-            let received = uuid::Uuid::from_bytes(peer_uuid);
-            return Err(AppError::protocol(format!(
-                "Peer identity mismatch: expected {expected}, received {received}"
-            )));
-        }
-
-        Ok(Self::from_stream(stream))
     }
 
     pub(crate) async fn send_message(&mut self, msg: &Message) -> Result<(), AppError> {
@@ -210,47 +137,9 @@ impl Connection {
     /// invalid message is an error.
     pub(crate) async fn recv_message(&mut self) -> Result<Option<Message>, AppError> {
         self.ensure_current_route()?;
-        let r = &mut self.stream;
-        let mut len_buf = [0u8; 4];
-        // One budget for the whole frame: three separate timeouts would let a
-        // peer stretch a single frame to three times the limit.
-        let deadline = time::Instant::now() + CONTROL_IO_TIMEOUT;
-
-        let first_byte_count = time::timeout_at(deadline, r.read(&mut len_buf[..1]))
-            .await
-            .map_err(|_| AppError::timeout("Timed out waiting for a control message"))?
-            .map_err(|e| AppError::io("Failed to read control frame", e))?;
-        if first_byte_count == 0 {
-            return Ok(None);
-        }
-
-        time::timeout_at(deadline, r.read_exact(&mut len_buf[1..]))
-            .await
-            .map_err(|_| AppError::timeout("Timed out reading control frame length"))?
-            .map_err(|e| AppError::io("Truncated control frame length", e))?;
-
-        let len = u32::from_be_bytes(len_buf) as usize;
-
-        if len == 0 {
-            return Err(AppError::protocol("Empty control frame"));
-        }
-        if len > MAX_CONTROL_FRAME_BYTES {
-            return Err(AppError::protocol(format!(
-                "Control message too large: {len} bytes (maximum {MAX_CONTROL_FRAME_BYTES})"
-            )));
-        }
-
-        let mut buf = vec![0u8; len];
-        time::timeout_at(deadline, r.read_exact(&mut buf))
-            .await
-            .map_err(|_| AppError::timeout("Timed out reading control frame payload"))?
-            .map_err(|e| AppError::io("Truncated control frame payload", e))?;
-
-        let message: Message = serde_json::from_slice(&buf)
-            .map_err(|e| AppError::protocol(format!("Invalid control message: {e}")))?;
-        validate_message(&message)?;
+        let message = read_frame(&mut self.stream).await?;
         self.ensure_current_route()?;
-        Ok(Some(message))
+        Ok(message)
     }
 
     #[cfg(all(test, windows))]
@@ -322,35 +211,55 @@ pub(crate) fn peer_address(peer_ip: &str) -> Result<SocketAddr, AppError> {
         .map_err(|e: std::net::AddrParseError| AppError::invalid_input(e.to_string()))
 }
 
-/// Establish and verify a route before any transfer payload is sent.
-pub(crate) async fn connect_to_peer(
-    peer_ip: &str,
-    my_uuid: &[u8; 16],
-    expected_peer_uuid: &[u8; 16],
-) -> Result<Connection, AppError> {
-    connect_at(peer_address(peer_ip)?, my_uuid, expected_peer_uuid).await
-}
+pub(super) async fn read_frame(
+    r: &mut (impl AsyncRead + Unpin),
+) -> Result<Option<Message>, AppError> {
+    let mut len_buf = [0u8; 4];
+    // One budget for the whole frame: three separate timeouts would let a
+    // peer stretch a single frame to three times the limit.
+    let deadline = time::Instant::now() + CONTROL_IO_TIMEOUT;
 
-pub(crate) async fn connect_at(
-    addr: SocketAddr,
-    my_uuid: &[u8; 16],
-    expected_peer_uuid: &[u8; 16],
-) -> Result<Connection, AppError> {
-    time::timeout(Duration::from_secs(3), async {
-        let stream = connect_stream(addr)
-            .await
-            .map_err(|e| AppError::connection(format!("Cannot connect to {addr}: {e}")))?;
-        Connection::from_outgoing(stream, my_uuid, expected_peer_uuid).await
-    })
-    .await
-    .map_err(|_| AppError::timeout(format!("Connection timeout to {addr}")))?
+    let first_byte_count = time::timeout_at(deadline, r.read(&mut len_buf[..1]))
+        .await
+        .map_err(|_| AppError::timeout("Timed out waiting for a control message"))?
+        .map_err(|e| AppError::io("Failed to read control frame", e))?;
+    if first_byte_count == 0 {
+        return Ok(None);
+    }
+
+    time::timeout_at(deadline, r.read_exact(&mut len_buf[1..]))
+        .await
+        .map_err(|_| AppError::timeout("Timed out reading control frame length"))?
+        .map_err(|e| AppError::io("Truncated control frame length", e))?;
+
+    let len = u32::from_be_bytes(len_buf) as usize;
+
+    if len == 0 {
+        return Err(AppError::protocol("Empty control frame"));
+    }
+    if len > MAX_CONTROL_FRAME_BYTES {
+        return Err(AppError::protocol(format!(
+            "Control message too large: {len} bytes (maximum {MAX_CONTROL_FRAME_BYTES})"
+        )));
+    }
+
+    let mut buf = vec![0u8; len];
+    time::timeout_at(deadline, r.read_exact(&mut buf))
+        .await
+        .map_err(|_| AppError::timeout("Timed out reading control frame payload"))?
+        .map_err(|e| AppError::io("Truncated control frame payload", e))?;
+
+    let message: Message = serde_json::from_slice(&buf)
+        .map_err(|e| AppError::protocol(format!("Invalid control message: {e}")))?;
+    validate_message(&message)?;
+    Ok(Some(message))
 }
 
 #[cfg(test)]
 mod tests {
     use super::{Connection, MAX_CONTROL_FRAME_BYTES};
     use crate::test_support::tcp_pair;
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::io::AsyncWriteExt;
 
     #[tokio::test(flavor = "current_thread")]
     #[cfg(windows)]
@@ -364,37 +273,6 @@ mod tests {
         assert!(connection.send_message(&Message::Done).await.is_err());
         assert!(connection.recv_message().await.is_err());
         assert!(connection.recv_raw(&mut [0; 8]).await.is_err());
-    }
-
-    #[tokio::test(flavor = "current_thread")]
-    async fn outgoing_handshake_rejects_unexpected_peer_uuid() {
-        let (client, mut server) = tcp_pair().await;
-        let my_uuid = [1u8; 16];
-        let expected_peer_uuid = [2u8; 16];
-        let unexpected_peer_uuid = [3u8; 16];
-
-        let server_handshake = async {
-            let mut received_uuid = [0u8; 16];
-            server
-                .read_exact(&mut received_uuid)
-                .await
-                .expect("read client identity");
-            assert_eq!(received_uuid, my_uuid);
-            server
-                .write_all(&unexpected_peer_uuid)
-                .await
-                .expect("send server identity");
-        };
-
-        let (connection, ()) = tokio::join!(
-            Connection::from_outgoing(client, &my_uuid, &expected_peer_uuid),
-            server_handshake
-        );
-        let error = connection
-            .err()
-            .expect("identity mismatch should fail")
-            .to_string();
-        assert!(error.contains("Peer identity mismatch"), "{error}");
     }
 
     #[tokio::test(flavor = "current_thread")]

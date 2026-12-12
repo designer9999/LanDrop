@@ -11,6 +11,44 @@ use crate::session::outbound::UnitMeta;
 use crate::session::progress::TransferEvents;
 use crate::wire::frame::Message;
 
+/// Two installations with independent on-disk keys. Session tests use
+/// the production encrypted transport on loopback, including first use.
+pub(crate) struct TestDevice {
+    pub(crate) dir: PathBuf,
+    pub(crate) id: uuid::Uuid,
+    pub(crate) security: std::sync::Arc<crate::wire::secure::Security>,
+}
+
+impl TestDevice {
+    pub(crate) fn new(id: uuid::Uuid) -> Self {
+        let dir = created_test_directory("encrypted");
+        let security = crate::wire::secure::Security::open(&dir, id).unwrap();
+        Self { dir, id, security }
+    }
+
+    pub(crate) fn pair() -> (Self, Self) {
+        (
+            Self::new(uuid::Uuid::from_bytes([1; 16])),
+            Self::new(uuid::Uuid::from_bytes([2; 16])),
+        )
+    }
+
+    pub(crate) async fn receive(&self, stream: TcpStream) -> crate::wire::conn::Connection {
+        let crate::wire::secure::Incoming::Transfer(connection, _) =
+            self.security.accept(stream).await.unwrap()
+        else {
+            panic!("expected transfer")
+        };
+        connection
+    }
+}
+
+impl Drop for TestDevice {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
 pub(crate) async fn tcp_pair() -> (TcpStream, TcpStream) {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
         .await

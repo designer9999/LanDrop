@@ -18,18 +18,54 @@ Include:
 
 ## Current security boundaries
 
-LanDrop is intended for trusted networks: your own local network, or your own
-Tailscale network. In the current protocol:
+### Which builds encrypt transfers?
 
-- discovery records and device UUIDs are not cryptographic identities;
-- file and text transfers are neither encrypted nor authenticated by LanDrop;
-- receivers do not ask for approval before writing an incoming transfer;
-- confidentiality and sender authenticity must not be assumed.
+**Released versions up to and including 2.2.0 use plaintext.** Tailscale protects
+traffic routed through [its tunnel](https://tailscale.com/docs/concepts/tailscale-encryption).
+LanDrop prefers the local route when both exist. Installing Tailscale alone cannot
+guarantee confidentiality on those versions.
 
-Tailscale encrypts and authenticates its own tunnel; that protection belongs to
-Tailscale and applies only to the Tailscale route. Do not expose LanDrop's TCP port
-(29171) directly to the internet. Firewall access should be limited to private
-networks.
+**LanDrop 3.0.0 requires encryption on both devices.**
+Every connection carrying user data uses [TLS 1.3](https://www.rfc-editor.org/rfc/rfc8446)
+directly between the two apps. This includes filenames, file and folder contents,
+messages, replies, voice notes, edits, deletions, reactions and receipts. Rustls
+and AWS-LC handle the cryptography. Neither endpoint falls back to plaintext
+when discovery, a transfer, a retry or a route change fails. Earlier installations
+may still appear in discovery but cannot exchange content with this build.
+
+- Each transfer has a fresh [X25519MLKEM768 key exchange](https://docs.rs/rustls/latest/rustls/crypto/aws_lc_rs/kx_group/static.X25519MLKEM768.html).
+  AES-256-GCM or ChaCha20-Poly1305 protects the records. Early data and session
+  resumption are disabled. Both endpoints prove possession of Ed25519 signing
+  keys using [raw public keys](https://www.rfc-editor.org/rfc/rfc7250).
+  The hybrid exchange protects session secrets. The signatures are classical.
+- **Trust on first use** keeps setup automatic. The first encrypted transfer
+  handshake for a device ID, incoming or outgoing, saves its public key. Later
+  connections must present the same key, even on another route. Discovery cannot
+  enroll a device. An active impersonator present at first contact could still
+  be remembered instead of the intended device. Device names are public labels.
+  Use trusted networks and restrict which devices can reach TCP 29171.
+- **If a key changes**, transfers stop. Check the other device independently.
+  A new address, ordinary app update or restart should not change the key.
+  Only after confirming a legitimate replacement, use **Device settings → Forget
+  this device** to remove the old binding. This also deletes its local chat,
+  draft and settings. Clearing chat alone keeps the key. Never reset a binding
+  just to bypass an unexpected warning.
+- **Receiving is automatic.** A reachable new sender can initiate a first
+  transfer. Encryption provides no guarantee that incoming files are safe to
+  open. Never expose TCP 29171 directly to the internet.
+- **Outside the encrypted channel**, discovery names, IDs, addresses, traffic
+  size and timing can be visible. Device access, notifications, local chat
+  history, cached media, files in Downloads and recipients' copies are outside
+  the transfer encryption boundary. Protect your devices and backups.
+- The native app keeps keys in a private directory. Windows protects its
+  private key with [user-scoped DPAPI](https://learn.microsoft.com/en-us/windows/win32/api/dpapi/nf-dpapi-cryptprotectdata).
+  Unix uses owner-only permissions. Android uses private app storage with
+  backups disabled. An unreadable key or damaged binding store blocks transfers.
+  Never attach this directory to a report.
+
+See the [wire protocol](docs/architecture/protocol.md#handshake) and
+[storage reference](docs/architecture/storage.md#device-identity) for details.
+This implementation has not undergone an independent cryptographic review.
 
 Desktop installers are not signed with Windows Authenticode or notarised by Apple.
 Tauri updater signatures verify updates against LanDrop's updater key; they are not a

@@ -113,13 +113,14 @@ explains direct and relayed paths.
 
 ## Limits and trust
 
-- Tailscale encrypts traffic inside its tunnel. LanDrop's own protocol is plaintext
-  and unpaired, so the direct LAN route is not encrypted, and matching a device ID is
-  not cryptographic pairing. Use trusted LANs and a deliberately scoped tailnet
-  policy. See [`SECURITY.md`](../../SECURITY.md).
-- Between two LanDrop 2.x devices the receiver acknowledges each message and file
-  batch, which is what the second check mark shows. There is still no per-file
-  integrity digest and no resume of an interrupted transfer. Details are in the
+- Tailscale protects its own tunnel. The new LanDrop protocol also encrypts
+  messages and files between the apps on either route. Both endpoints must
+  support it. Versions through 2.2.0 send plaintext on LAN.
+- The first encrypted exchange remembers the other device's key automatically.
+  Start on a trusted network and keep your tailnet policy narrow. A changed
+  key stops transfers. See [SECURITY.md](../../SECURITY.md).
+- The second check mark means the receiver acknowledged delivery. Interrupted
+  transfers must be retried from the start. See the
   [protocol reference](../architecture/protocol.md).
 - LanDrop has no relay of its own. Tailscale may relay its encrypted tunnel when a
   direct path is not possible; the "Tailscale" route in LanDrop does not say which.

@@ -17,8 +17,8 @@ pub(crate) const CAP_CHAT: &str = "chat2";
 /// a sender attaches the metadata whatever the peer advertises, and a peer
 /// without it receives an ordinary audio file.
 pub(crate) const CAP_VOICE: &str = "voice1";
-/// Capabilities this build advertises in mDNS TXT (`caps=ack,chat2,voice1`) and identity.
-pub(crate) const LOCAL_CAPS: &[&str] = &[CAP_ACK, CAP_CHAT, CAP_VOICE];
+/// Discovery hint only. No capability can disable authenticated transport.
+pub(crate) const LOCAL_CAPS: &[&str] = &[CAP_ACK, CAP_CHAT, CAP_VOICE, "tls13"];
 /// Bounds applied to capability lists received from the network.
 pub(crate) const MAX_CAPS: usize = 16;
 pub(crate) const MAX_CAP_BYTES: usize = 32;
@@ -581,7 +581,7 @@ mod tests {
 
     #[test]
     fn advertises_the_voice_capability() {
-        assert_eq!(super::local_caps(), vec!["ack", "chat2", "voice1"]);
+        assert_eq!(super::local_caps(), vec!["ack", "chat2", "voice1", "tls13"]);
     }
 
     #[test]

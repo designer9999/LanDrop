@@ -11,11 +11,7 @@ use super::tailnet;
 use crate::wire::probe::{self, probe_peer_id};
 
 /// TCP-scan-only peers also expire, even if no mDNS goodbye ever arrives.
-pub(super) async fn monitor_routes(
-    cancel: CancellationToken,
-    my_uuid: [u8; 16],
-    registry: PeerRegistry,
-) {
+pub(super) async fn monitor_routes(cancel: CancellationToken, registry: PeerRegistry) {
     let mut interval = time::interval(Duration::from_secs(15));
     interval.set_missed_tick_behavior(time::MissedTickBehavior::Delay);
     loop {
@@ -27,13 +23,11 @@ pub(super) async fn monitor_routes(
             SWEEP_WIDTH,
             |(id, ip): (String, String)| async move {
                 let alive = if ip.parse().is_ok_and(tailnet::is_tailscale_ipv4) {
-                    probe::probe_peer_info(&ip, &my_uuid)
+                    probe::probe_peer_info(&ip)
                         .await
                         .is_ok_and(|info| info.id == id)
                 } else {
-                    probe_peer_id(&ip, &my_uuid)
-                        .await
-                        .is_ok_and(|found| found == id)
+                    probe_peer_id(&ip).await.is_ok_and(|found| found == id)
                 };
                 (id, ip, alive)
             },

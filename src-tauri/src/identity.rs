@@ -219,11 +219,6 @@ impl DeviceIdentity {
             persisted: loaded.persisted,
         }
     }
-
-    /// Return the 16 raw UUID bytes for the TCP handshake.
-    pub(crate) fn id_bytes(&self) -> [u8; 16] {
-        *self.id.as_bytes()
-    }
 }
 
 #[cfg(test)]

@@ -10,14 +10,11 @@ end of the [December 2026 modernization](design/2026-12-08-modernization-plan.md
 
 ## Security
 
-- **Transport encryption and device pairing.** The top open item. The protocol is
-  plaintext and peers are not cryptographically identified. It needs its own reviewed
-  design (pairing, authenticated transport) and was explicitly out of scope for the
-  December 2026 program. (October audit, P1; July audit; December 2026 plan.)
-- **UUID spoofing.** Any host on the LAN or tailnet can claim another device's UUID
-  and send as that device. An inbound claim can no longer displace a discovered route,
-  but the messages are still shown under the claimed name. Needs authenticated
-  identity. (December 2026 backend audit.)
+- **Independent review of encrypted transport.** Verify the trust-on-first-use
+  model, device key storage, mixed-version behaviour and the TLS configuration
+  across actual LAN and Tailscale devices. Initial contact can still be
+  impersonated. Investigate independent identity checks that preserve automatic
+  setup. See [SECURITY.md](../SECURITY.md).
 - **Slow-drip slot holding.** The stall rule drops a file body below 64 KiB per
   60 seconds, but a host sending just above that can still hold its eight transfer
   slots, and four cooperating addresses can hold all 32. Bounding this per device
@@ -37,10 +34,10 @@ end of the [December 2026 modernization](design/2026-12-08-modernization-plan.md
 Nothing of the December 2026 program could be verified on these; each needs a run
 and a record under `docs/releases/verification/`.
 
-- **Two physical devices.** Exchanges between current, 2.0.x and 1.8.x versions,
-  voice notes to older peers, the sender queue against a real receiver, and
-  capability discovery over mDNS have been run between emulators and simulated peers
-  only. (October audit; 2.0.0 verification; December 2026 plan.)
+- **Two physical devices.** Verify encrypted messages, files, voice notes,
+  sender queues and mDNS discovery. Check that mixed versions block transfers
+  until both devices support encryption. Current coverage uses emulators and
+  simulated peers. (December 2026 plan and encrypted transport work.)
 - **A physical Android phone.** Physical phones, native arm64 devices and 16 KB-page
   devices. The `connectedDevice` service and its **Stop** action, microphone
   permission and recording, system bars, backup exclusion, the Gradle 9 / AGP 9 build

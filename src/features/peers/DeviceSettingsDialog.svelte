@@ -18,7 +18,7 @@
   import type { DiscoveredDevice } from "$lib/state/model";
   import { notify } from "$lib/state/snackbar.svelte";
   import { pickSaveFolder } from "$lib/platform/files";
-  import { setPeerOutFolder } from "$lib/platform/settings";
+  import { forgetPeerKey, setPeerOutFolder } from "$lib/platform/settings";
   import { errorText } from "$lib/utils/errors";
   import { peerRouteDescription } from "$lib/utils/peer-utils";
 
@@ -85,11 +85,12 @@
         await setPeerOutFolder(device.id, "");
         app.devices.updateSettings(device.id, { outFolder: undefined });
       }
+      await forgetPeerKey(device.id);
       app.forgetDevice(device.id);
       onclose();
       notify("Device forgotten");
     } catch (error) {
-      problem = "Couldn't remove this device's folder setting. " + errorText(error);
+      problem = "Couldn't forget this device. " + errorText(error);
     } finally {
       forgetting = false;
     }
@@ -203,8 +204,8 @@
   onclose={() => (problem = "")}
 >
   <p>
-    This removes {device.alias}, its settings, messages and draft from this device. Saved files stay
-    in place. An online device can appear again.
+    This removes {device.alias}, its saved encryption key, settings, messages and draft. Saved files
+    stay in place. LanDrop will remember the device’s key again on the next transfer.
   </p>
   {#if problem}<p class="text-error mt-3" role="alert">{problem}</p>{/if}
 </Dialog>

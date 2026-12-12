@@ -1,7 +1,7 @@
 # LanDrop protocol
 
 This is the maintained reference for how LanDrop devices find each other and exchange
-messages and files: LAN discovery, the TCP wire protocol (version 2), the session
+messages and files: LAN discovery, the TCP wire protocol (version 3), the session
 rules a listener enforces, and the command and event contract between the native
 backend and the interface. It describes the behaviour of the current source. The
 original 2.0 design is kept as a record in
@@ -10,12 +10,11 @@ Tailscale discovery has its own document,
 [`tailscale-discovery.md`](tailscale-discovery.md). Where files end up on disk is in
 [`storage.md`](storage.md).
 
-> [!WARNING]
-> The protocol is plaintext and unauthenticated. Device UUIDs are public identifiers,
-> the address checks below are routing heuristics, and receivers do not ask before
-> writing a file. Nothing here is a security boundary. See
-> [What the protocol does not provide](#what-the-protocol-does-not-provide) and
-> [`SECURITY.md`](../../SECURITY.md).
+> [!IMPORTANT]
+> Both devices must use the encrypted transport. Releases through 2.2.0 used
+> plaintext and cannot exchange content with this build. Discovery remains
+> public. The first encrypted transfer handshake establishes trust automatically.
+> See [security boundaries](../../SECURITY.md#which-builds-encrypt-transfers).
 
 ## Overview
 
@@ -27,9 +26,9 @@ Tailscale discovery has its own document,
 - Sending is on demand. One TCP connection carries one unit — a text, a batch of
   files, a chat event or a probe — and is then closed. There are no persistent
   connections, keepalives or offline queue.
-- Version 2 adds message IDs, acknowledgements, replies, edit/delete/react events and
-  voice-note metadata as optional fields and capability-gated frames, so current,
-  2.0.x and 1.8.x devices still exchange text and files.
+- Version 3 wraps the transfer frames in TLS 1.3 and binds the sender and receiver
+  UUIDs to device keys. The JSON shapes from version 2 remain inside the channel.
+  Probes have a separate fixed preface and cannot carry a transfer.
 
 ## Discovery on the LAN
 
@@ -56,7 +55,7 @@ with these TXT properties:
 | `id` | device UUID |
 | `alias` | user-visible name |
 | `dtype` | `desktop` or `mobile` |
-| `caps` | comma-separated capabilities, currently `ack,chat2,voice1` (absent on 1.8.x) |
+| `caps` | comma-separated capabilities, currently `ack,chat2,voice1,tls13` |
 
 The record carries the local address chosen when the service started. Every 5 seconds
 the current local address is compared with the announced one; when it changed, the
@@ -77,9 +76,8 @@ directly; the route monitor below decides when a device is gone.
 Every 30 seconds, and at once when the local address changes, LanDrop probes every
 other host address of the local `/24` on TCP `29171`, 16 at a time, with a 700 ms
 budget per probe. The scan runs only when the local address is private (RFC 1918) or
-link-local: on a public address the neighbours are strangers and would learn this
-device's UUID. A probe is only the UUID handshake. A new UUID, or a known UUID at a
-new address, is added to the device list. Because a UUID handshake carries no name,
+link-local. The scan uses the public UUID probe. A new UUID, or a known UUID at a
+new address, is added to the device list. Because a UUID probe carries no name,
 the scan then asks a device whose capabilities are still unknown for its identity (see
 [Probes](#probes)) to learn its alias, type and capabilities; until then it is shown as
 `Device-<first 8 characters>`.
@@ -96,7 +94,7 @@ from the live list (`lan_peer_lost`) when it has no address left.
 Devices are keyed by UUID. Each entry holds at most one LAN address and one Tailscale
 address learned from discovery (a verified mDNS record, a scan, a tailnet probe or a
 successful outgoing connection), and possibly one unverified fallback: the source
-address of an inbound session that claimed the UUID. The fallback never replaces or
+address of an encrypted inbound session for the UUID. The fallback never replaces or
 outranks a discovery route. The LAN address is preferred whenever it is known; the
 entry's `network` field says which route is selected. Every change is published with
 `lan_peer_discovered`, which therefore acts as an upsert. At most 64 devices known
@@ -107,23 +105,43 @@ dropped and reported lost.
 
 ### Handshake
 
-Immediately after connecting, the initiator writes its 16 raw UUID bytes and the
-listener answers with its own 16 bytes. Each side allows 5 seconds for the exchange.
-A sender that opens a connection for a transfer has 3 seconds for connect plus
-handshake and aborts if the returned UUID is not the one it expected. The handshake
-identifies the peer; it does not authenticate it.
+Both kinds of connection start with a 16-byte ASCII preface. Only the two
+literal prefaces below are accepted. A raw UUID from an older initiator receives
+no reply, so it cannot trigger a plaintext send to the new listener.
+
+- `LanDrop probe v3` asks for the listener's UUID. The initiator closes or sends
+  the exact encoded `discover` frame for an `identity` response. Processing then
+  stops. A probe never creates a key binding or a receive destination.
+- `LanDrop TLS v3\r\n` (ending in bytes 0D 0A) starts a TLS 1.3 session. No other
+  transport can reach the transfer reader. The handshake has a five-second
+  deadline on both sides, including TCP connect on the initiator.
+
+Both endpoints require ALPN `landrop/3`, X25519MLKEM768, Ed25519 raw public
+keys in both directions and either AES-256-GCM or ChaCha20-Poly1305. Rustls
+verifies the handshake signatures against the presented keys. Session tickets,
+resumption and early data are disabled. There is no certificate authority or
+server in the middle. See [security boundaries](../../SECURITY.md) for references.
+
+Inside TLS the listener sends its 16 UUID bytes. The initiator checks the expected
+UUID and existing key binding, then sends its own UUID and the listener UUID
+in that order. The listener checks the target and binds the sender UUID to the
+authenticated key on first use. It sends 01 for success or 00 for refusal.
+The initiator also persists its first binding before sending any content.
+A key cannot switch UUIDs or replace a saved key. A racing first connection
+must match the first successful disk commit. A changed key, invalid identity
+store or failed write blocks the transfer. Each installation remembers at most
+4,096 devices. Only the explicit Forget device action removes a binding.
 
 ### Control frames
 
-After the handshake both directions carry control frames: a `u32` big-endian length
+Within the encrypted transfer channel, both directions carry control frames with a `u32` big-endian length
 followed by that many bytes of UTF-8 JSON. The JSON object has a `type` field naming
 the frame. A zero length, a length above 1 MiB (1,048,576 bytes), truncated data,
 invalid JSON, an unknown `type` or a field beyond its limit ends the session with an
 error. Unknown fields are ignored. Reading one control frame — length and payload
 together — has a single 30-second budget; writing one also times out after 30 seconds.
 
-The raw content of a file follows its `file` frame directly on the same stream,
-without framing, for exactly `size` bytes. File data is written in chunks of up to
+Exactly `size` file bytes follow the `file` frame inside the encrypted stream. File data is written in chunks of up to
 256 KiB. A sender gives up when one chunk cannot be written for 120 seconds; a
 receiver applies the [stall rule](#stall-rule).
 
@@ -179,19 +197,15 @@ an `id`.
 | `ack` | The device sends `ack` frames |
 | `chat2` | The device understands `chat` frames |
 | `voice1` | The device stores a `batch` with `voice` metadata as a voice note |
+| `tls13` | Discovery hint for encrypted transfers. Its absence never permits a downgrade |
 
 Capabilities are advertised in the mDNS `caps` property and in `identity`. Received
 lists are de-duplicated, entries longer than 32 bytes are dropped, and at most 16 are
-kept. A 1.8.x device advertises none. For a device first seen through a bare UUID
-handshake the list is unknown until an identity probe answers; the result is cached
-on the device entry.
+kept. For a device first seen through a UUID probe the list is unknown until
+an identity probe answers. The result is cached on the device entry.
 
-`chat2` gates sending: a `chat` frame is never sent to a device without it. `ack`
-changes how a sender reads silence (see
-[Acknowledgement and delivery state](#acknowledgement-and-delivery-state)). `voice1` is
-informational: `voice` is sent regardless, and a 2.0.x or 1.8.x device ignores the
-field and receives an ordinary audio file. `id` and the other optional fields are sent
-regardless of `ack`, relying on old receivers ignoring unknown fields.
+The `chat2` capability gates chat events. `voice1` is informational. Receipts
+are mandatory for messages with IDs regardless of discovery hints.
 
 ## Sessions
 
@@ -276,8 +290,8 @@ initiator                         listener
                           ◀──────  ack {id, ok}            (only if id was present)
 ```
 
-The sender expands folders recursively, skips symbolic links and sends every regular
-file. Names are relative paths with `/` separators, starting with the folder's own
+The sender expands folders recursively, skipping symbolic links and LanDrop’s
+private identity directory and key file. Names are relative paths with `/` separators, starting with the folder's own
 name. A path that does not exist fails the whole send before connecting. The declared
 size comes from the open file handle; if the file ends early the send fails.
 
@@ -306,13 +320,13 @@ unverified fallback route of the claimed UUID (see
 [One device, up to three routes](#one-device-up-to-three-routes)) and publishes the
 device with `lan_peer_discovered`, so a device that can reach us can be answered.
 
-### Legacy shapes still accepted
+### Legacy frame shapes inside TLS
 
 - A single `file` frame outside a batch, followed by `done`.
 - A `text` frame followed by a clean close with no `done`, as LanDrop 1.6.12 and
   older sent it.
 
-The current sender produces neither.
+The current sender produces neither. These rules never admit a plaintext session.
 
 ## Receiving files
 
@@ -355,8 +369,7 @@ message it sends.
 
 ### Listener
 
-- The listener sends `ack` only for units that carried an `id`, so a 1.8.x sender
-  never receives a frame it does not know.
+- The listener sends `ack` only for units that carried an `id`.
 - An `ack {ok:true}` means the unit was committed and its event reached the
   interface: a text or chat event once it was handed to the interface, a batch once
   every file was renamed into place, `done` was read and the event was handed over.
@@ -369,21 +382,17 @@ message it sends.
 
 ### Sender
 
-After writing `done`, a sender whose unit had an `id` waits for the matching `ack`:
-5 seconds, or 30 seconds for a file batch to a device that advertises `ack` (it
-acknowledges only after the last file is on disk, which can take a while on slow
-storage).
+After writing `done`, a sender waits five seconds for an authenticated receipt,
+or 30 seconds for a file batch so the receiver can flush the last file.
 
-| What arrives | Device advertises `ack` | Device does not, or is not known to |
-| --- | --- | --- |
-| `ack` with the same `id` and `ok:true` | `delivered` | `delivered` |
-| `ack` with the same `id` and `ok:false` | fails with code `rejected` and the listener's text | same |
-| close, timeout, or anything else | fails with code `delivery_unconfirmed` ("Delivery was not confirmed") | `sent`: written in full, receipt unconfirmed |
+| What arrives | Result |
+| --- | --- |
+| Matching `id`, `ok:true` | `delivered` |
+| Matching `id`, `ok:false` | `rejected` with the listener's reason |
+| Close, timeout or anything else | `delivery_unconfirmed` |
 
-A device that advertises `ack` always answers, so silence from it is not success: the
-unit may or may not have arrived. Retrying is safe, because a receiver merges a retry
-by its `id`. A unit without an `id` is `sent` as soon as `done` is written. A 1.8.x
-listener closes after `done`, so sends to it finish as `sent` without waiting.
+The receiver merges retries by ID. A unit without an ID is `sent` as soon as
+`done` is written.
 
 The interface shows a clock while sending, one check for `sent` and two for
 `delivered`. A failed message stays in the conversation with **Retry**; one that
@@ -411,7 +420,7 @@ The backend moves frames; the interface owns history and applies these rules.
 - **Voice notes** are a `batch` of one audio file with `voice` metadata; the interface
   shows them with a player and a waveform, and previews and notifications read
   "Voice message (0:23)".
-- **Older peers.** For a device without `chat2` nothing is sent; an edit or deletion
+- **Missing capability.** For a device without `chat2` nothing is sent. An edit or deletion
   is applied locally and the user is told it happened on this device only. Reactions
   are skipped quietly.
 
@@ -431,8 +440,9 @@ refusal from this side.
 Route selection happens before any payload and is bounded at 20 seconds. Known
 addresses are tried best first: an address hint from the interface (only if it is on
 the current LAN; a hint can never introduce a Tailscale route), the LAN route, the
-Tailscale route, and last the unverified inbound fallback. An address that fails is
-forgotten. If every known address fails, the local `/24` is swept for the UUID (on
+Tailscale route, and last the unverified inbound fallback. A failed network route is forgotten.
+A security failure may try another encrypted route to the same pinned key. If none
+succeeds, the security error is preserved. For network failures only, the local `/24` is swept for the UUID (on
 private or link-local networks only) and the send proceeds on the recovered address.
 A device that a sweep did not find is not swept for again for 30 seconds. If nothing
 answers, the send fails with code `peer_unreachable` ("… is offline or unreachable on
@@ -473,7 +483,8 @@ plugin's plain-string refusal, an IPC failure) gets the code `unknown`.
 | --- | --- |
 | `cancelled` | The user stopped the operation, or the app is quitting |
 | `peer_unreachable` | No route to the device answered in time |
-| `delivery_unconfirmed` | A device that advertises `ack` neither acknowledged nor refused the unit |
+| `security` | Unavailable key storage, incompatible transport, changed key or blocked private key send |
+| `delivery_unconfirmed` | The receiver neither acknowledged nor refused the unit |
 | `text_too_long` | The text cannot fit one control frame; refused before connecting |
 | `rejected` | The receiver refused the unit; the message is its reason |
 | `invalid_input` | The caller passed something that can never work (a malformed ID, a missing path, a link that may not be opened) |
@@ -502,6 +513,7 @@ plugin's plain-string refusal, an IPC failure) gets the code `unknown`.
 | `lan_cancel_transfer` | `messageId` | `true` if a running or queued send with that ID was cancelled |
 | `get_device_identity` | none | `{ id, alias, device_type }` |
 | `set_device_alias` | `alias` | The alias actually applied after sanitising |
+| `forget_peer_key` | `peerId` | none, revokes the saved key for the forgotten device |
 | `get_receive_folder_settings` | none | `{ default_out_folder, peer_folders, sort_by_date }` |
 | `set_default_out_folder` | `folder` | none |
 | `set_peer_out_folder` | `peerId`, `folder` (empty clears it) | none |
@@ -601,20 +613,13 @@ mid-transfer.
 
 ## Compatibility with older versions
 
-- Every frame 1.8.x and 2.0.x send still parses, and the optional fields default to
-  unset.
-- Older versions ignore fields they do not know: 1.8.x accepts `text` and `batch`
-  frames that carry `id`, `reply_to`, `reply_preview` or `sent_at`, and 1.8.x and
-  2.0.x accept a `batch` with `voice` and save the voice note as an ordinary audio file
-  in their receive folder.
-- 1.8.x does not know the `ack` and `chat` frame types. It never receives an `ack`
-  because it never sends an `id`, and never receives `chat` because it does not
-  advertise `chat2`.
-- With a 1.8.x peer, messages end as `sent` rather than `delivered`; edits, deletions
-  and reactions stay local; a caption and its files arrive as two separate messages.
-- Older senders do not queue. One that starts more than eight transfers to this device
-  at the same moment has the extra ones refused; they fail on the sender, where they
-  can be retried.
+Versions through 2.2.0 can answer discovery probes. Seeing a device in the
+list only confirms reachability. Both ends need the encrypted transport before
+any content can be exchanged. Update both devices to restore transfers.
+
+Older JSON frame shapes remain valid inside TLS. A v3 listener closes an old
+sender's UUID handshake without replying. A v3 sender stops when an old
+listener fails the TLS handshake. Neither side retries in plaintext.
 
 ## Ports and firewall
 
@@ -637,17 +642,15 @@ running listener rebinds.
 
 ## What the protocol does not provide
 
-- **Encryption.** Text and files cross the LAN in the clear. Tailscale encrypts its
-  own tunnel, not the LAN route.
-- **Authentication or pairing.** Any host that can connect and present a UUID is
-  accepted as that device. The same-`/24` and Tailscale source checks reduce
-  accidental exposure; they do not establish trust, and the admission limits bound
-  what one address can hold, not who it claims to be.
-- **Receiver approval.** Incoming text is shown and incoming files are written
-  without asking.
-- **Integrity.** There is no checksum or digest beyond TCP's. A received file is
-  trusted to be complete when its byte count matches the declared size.
-- **Resume or replay.** An interrupted transfer starts again from the beginning, by
+- **Independent identity verification on first contact.** An active impersonator
+  present before the first key binding can win first use. Aliases and discovery
+  records are public and unauthenticated.
+- **Receiver approval.** A reachable new device can send without a prompt.
+- **Local storage encryption.** Local history and downloaded files remain readable
+  to anyone with sufficient access to the device. TLS protects the transfer.
+- **File verification after delivery.** TLS authenticates every record in flight.
+  No separate persistent file digest is retained.
+- **Resume.** An interrupted transfer starts again from the beginning, by
   hand.
 - **Offline delivery.** Both devices must be running and reachable at the same time.
   The sender queue only orders sends to a device that is reachable now.

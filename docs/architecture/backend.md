@@ -15,7 +15,7 @@ Tokio. What crosses to the interface is in
 | `commands/` | The `#[tauri::command]` functions, thin wrappers grouped by area: `lan`, `files`, `media`, `history`, `system`, `notifications`; `ipc_body.rs` reads raw request bodies |
 | `service.rs` | `LanService`: starts and stops discovery runs, the send entry points, cancellation by message ID, the sender queue, Android staging, receive settings, the alias |
 | `discovery/` | Finding peers and routes: `registry` (the one owner of the peer map, which emits the peer events), `mdns`, `lan_scan`, `route_monitor`, `sweep`, `netif`, `resolve` (a route for a send) and `tailnet/` (Tailscale) |
-| `wire/` | The protocol itself: `frame` (frames, limits, capabilities, validation), `conn` (a connection, the UUID handshake, timeouts), `probe` |
+| `wire/` | `secure` handles TLS 1.3, device keys and first-use bindings. `conn` handles encrypted I/O and timeouts, `frame` handles encoding and validation, and `probe` handles discovery. |
 | `session/` | Sessions: `inbound` (listener and dispatch), `admission` (session pools), `unit` (the one unit of a session), `ack`, `outbound` (sending a unit), `queue` (sender queue), `progress` |
 | `receive/` | File bodies (`files`, with the stall rule), `part_file` (guard, final rename, startup sweep), `routing` (destination folder, escape checks, free space) |
 | `media/` | `scope` (asset-protocol allowlist), `thumbnails`, `preview`, `store` (staging, history copies, pasted media), `voice`, `content_uri` |
@@ -78,8 +78,9 @@ the peer's `chat2` capability.
 
 ```text
 accept ─▶ session::admission: pending slot (64 total, 8 per address)
-   ─▶ address check (current LAN or accepted tailnet) ─▶ UUID handshake
-   ─▶ first frame: a probe is answered and ends here
+   ─▶ address check (current LAN or accepted tailnet)
+   ─▶ discovery preface (answer and close) or encrypted transfer
+   ─▶ TLS 1.3, UUID and key checks, first encrypted frame
    ─▶ transfer slot (32 total, 8 per address) ─▶ registry: fallback route for the sender
    ─▶ session::unit: text | chat | batch
         batch ─▶ receive::files: part file, stall rule, rename ─▶ lan_transfer_progress

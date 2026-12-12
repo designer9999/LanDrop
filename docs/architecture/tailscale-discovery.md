@@ -23,9 +23,9 @@ and frames used by the probes see [`protocol.md`](protocol.md).
   `unavailable` or `stopped` and a readable `message`, shown under
   **Settings → Tailscale**.
 
-Confirming a device this way is not authentication. Tailscale decides which nodes can
-reach the port; LanDrop's own protocol stays unpaired and, on the LAN route,
-unencrypted.
+Discovery is a routing hint. Tailscale controls who reaches the tunnel.
+LanDrop applies the same [TLS 1.3 handshake and device key checks](protocol.md#handshake)
+on LAN and Tailscale. A fallback never bypasses those checks.
 
 ## Inventory by platform
 

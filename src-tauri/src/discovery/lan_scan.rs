@@ -88,12 +88,9 @@ fn same_lan_probe_ips(local_ip: Ipv4Addr) -> Vec<Ipv4Addr> {
 
 /// One probe of a /24 sweep: the UUID handshake. The answer is the id the
 /// peer gave and the address it answered at; `None` when nothing answered.
-async fn handshake(ip: Ipv4Addr, my_uuid: [u8; 16]) -> Option<(String, String)> {
+async fn handshake(ip: Ipv4Addr) -> Option<(String, String)> {
     let ip = ip.to_string();
-    probe_peer_id(&ip, &my_uuid)
-        .await
-        .ok()
-        .map(|peer_id| (peer_id, ip))
+    probe_peer_id(&ip).await.ok().map(|peer_id| (peer_id, ip))
 }
 
 /// The periodic scan: every 30 s, and at once when the local address changed.
@@ -102,7 +99,6 @@ pub(super) async fn run_lan_scan(
     cancel: CancellationToken,
     registry: PeerRegistry,
     my_id: String,
-    my_uuid: [u8; 16],
     rescan: Arc<Notify>,
 ) {
     let mut interval = time::interval(Duration::from_secs(30));
@@ -119,9 +115,7 @@ pub(super) async fn run_lan_scan(
             continue;
         };
 
-        let mut sweep = Sweep::new(same_lan_probe_ips(local_ip), SWEEP_WIDTH, |ip| {
-            handshake(ip, my_uuid)
-        });
+        let mut sweep = Sweep::new(same_lan_probe_ips(local_ip), SWEEP_WIDTH, handshake);
         loop {
             let answer = tokio::select! {
                 _ = cancel.cancelled() => return,
@@ -139,20 +133,14 @@ pub(super) async fn run_lan_scan(
             if peer_id == my_id {
                 continue;
             }
-            record_scan_hit(&handle, &registry, &my_uuid, &peer_id, &ip).await;
+            record_scan_hit(&handle, &registry, &peer_id, &ip).await;
         }
     }
 }
 
 /// A UUID handshake answered at `ip`: record the route and, when that is
 /// news, tell the frontend.
-async fn record_scan_hit(
-    handle: &AppHandle,
-    registry: &PeerRegistry,
-    my_uuid: &[u8; 16],
-    peer_id: &str,
-    ip: &str,
-) {
+async fn record_scan_hit(handle: &AppHandle, registry: &PeerRegistry, peer_id: &str, ip: &str) {
     let (mut peer, changed) = registry.observe_handshake(peer_id, ip).await;
 
     // A UUID handshake carries no name. When mDNS hasn't named this
@@ -161,7 +149,7 @@ async fn record_scan_hit(
     // so the user sees its real name and chat capabilities are known.
     let mut learned = false;
     if peer.known_caps().is_none()
-        && let Ok(info) = probe::probe_peer_info(ip, my_uuid).await
+        && let Ok(info) = probe::probe_peer_info(ip).await
         && info.id == peer_id
         && let Some(named) = registry.learn_identity(info).await
     {
@@ -187,7 +175,6 @@ pub(super) async fn find_peer_on_lan(
     handle: &AppHandle,
     registry: &PeerRegistry,
     sweeps: &SweepMemory,
-    my_uuid: [u8; 16],
     peer_id: &str,
 ) -> Option<String> {
     let target_id = normalize_uuid(peer_id).unwrap_or_else(|| peer_id.trim().to_string());
@@ -217,7 +204,7 @@ pub(super) async fn find_peer_on_lan(
         ),
     );
 
-    let mut sweep = Sweep::new(candidates, SWEEP_WIDTH, |ip| handshake(ip, my_uuid));
+    let mut sweep = Sweep::new(candidates, SWEEP_WIDTH, handshake);
     while let Some(answer) = sweep.next().await {
         let Some((found_id, ip)) = answer else {
             continue;

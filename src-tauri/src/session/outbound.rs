@@ -22,10 +22,7 @@ use crate::wire::frame::{
 pub(crate) enum SendStatus {
     /// The receiver acknowledged committing the unit.
     Delivered,
-    /// Written and terminated with `done`, and the peer is not known to
-    /// acknowledge (1.8.x peer, capabilities unknown, or no message id). For
-    /// a peer that advertises `ack`, a missing acknowledgement is an error
-    /// (`AppError::DeliveryUnconfirmed`) instead.
+    /// Unit without an id, written in full without requesting a receipt.
     Sent,
     /// The peer does not support this operation (chat frame to a non-`chat2` peer).
     Unsupported,
@@ -127,6 +124,16 @@ pub(crate) async fn send_chat_on_connection(
     await_ack(conn, &id, ACK_TIMEOUT).await
 }
 
+fn private_identity_path(path: &Path) -> bool {
+    use crate::wire::secure::{KEY_FILE, PRIVATE_DIR};
+    path.file_name().is_some_and(|name| {
+        name.eq_ignore_ascii_case(KEY_FILE) || name.eq_ignore_ascii_case(PRIVATE_DIR)
+    }) || path
+        .parent()
+        .and_then(Path::file_name)
+        .is_some_and(|name| name.eq_ignore_ascii_case(PRIVATE_DIR))
+}
+
 /// Resolve the files to send (folders walked, symlinks skipped) and their
 /// combined size. Synchronous filesystem work: run on the blocking pool.
 fn collect_send_entries(paths: &[String]) -> Result<(Vec<(String, PathBuf)>, u64), AppError> {
@@ -134,6 +141,9 @@ fn collect_send_entries(paths: &[String]) -> Result<(Vec<(String, PathBuf)>, u64
 
     for path_str in paths {
         let path = Path::new(path_str);
+        if private_identity_path(path) {
+            return Err(AppError::Security("LanDrop's private key cannot be sent."));
+        }
 
         if path
             .symlink_metadata()
@@ -152,6 +162,7 @@ fn collect_send_entries(paths: &[String]) -> Result<(Vec<(String, PathBuf)>, u64
             for entry in WalkDir::new(path)
                 .follow_links(false)
                 .into_iter()
+                .filter_entry(|entry| !private_identity_path(entry.path()))
                 .filter_map(|e| e.ok())
             {
                 if entry.file_type().is_file() {
@@ -347,14 +358,7 @@ where
     .await?;
 
     match &meta.id {
-        Some(id) => {
-            let wait = if conn.is_ack_capable() {
-                BATCH_ACK_TIMEOUT
-            } else {
-                ACK_TIMEOUT
-            };
-            await_ack(&mut conn, id, wait).await
-        }
+        Some(id) => await_ack(&mut conn, id, BATCH_ACK_TIMEOUT).await,
         None => Ok(SendStatus::Sent),
     }
 }
@@ -365,19 +369,35 @@ mod tests {
     use crate::receive::files::receive_batch;
     use crate::session::ack::send_ack;
     use crate::session::progress::{ProgressSink, SendProgress};
+    use crate::test_support::TestDevice;
     use crate::test_support::{assert_no_partial_files, test_directory, text_frame, v2_meta};
-    use crate::wire::conn::{Connection, connect_at};
     use crate::wire::frame::{MAX_CONTROL_FRAME_BYTES, encode_frame};
     use std::net::Ipv4Addr;
     use tokio::net::TcpListener;
+
+    #[test]
+    fn private_identity_is_excluded_from_explicit_and_recursive_sends() {
+        let device = TestDevice::new(uuid::Uuid::new_v4());
+        let path = device
+            .dir
+            .join(crate::wire::secure::PRIVATE_DIR)
+            .join(crate::wire::secure::KEY_FILE);
+        assert!(super::collect_send_entries(&[path.to_string_lossy().into_owned()]).is_err());
+        std::fs::write(device.dir.join("public.txt"), b"example").unwrap();
+        let (files, _) =
+            super::collect_send_entries(&[device.dir.to_string_lossy().into_owned()]).unwrap();
+        assert_eq!(files.len(), 1);
+        assert!(files[0].1.ends_with("public.txt"));
+    }
 
     #[tokio::test(flavor = "current_thread")]
     async fn verified_connection_is_reused_for_text_payload() {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
         let address = listener.local_addr().unwrap();
+        let (alice, bob) = TestDevice::pair();
         let server = async {
             let (stream, _) = listener.accept().await.unwrap();
-            let (mut connection, _) = Connection::from_incoming(stream, &[2; 16]).await.unwrap();
+            let mut connection = bob.receive(stream).await;
             assert!(
                 matches!(connection.recv_message().await.unwrap(), Some(Message::Text { text, id: None, .. }) if text == "hello over the selected route")
             );
@@ -387,7 +407,7 @@ mod tests {
             ));
         };
         let client = async {
-            let mut connection = connect_at(address, &[1; 16], &[2; 16]).await.unwrap();
+            let mut connection = alice.security.connect(address, bob.id).await.unwrap();
             let status = super::send_text_on_connection(
                 &mut connection,
                 "hello over the selected route",
@@ -410,9 +430,10 @@ mod tests {
         std::fs::write(&source_file, b"file payload over selected route").unwrap();
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
         let address = listener.local_addr().unwrap();
+        let (alice, bob) = TestDevice::pair();
         let server = async {
             let (stream, _) = listener.accept().await.unwrap();
-            let (mut connection, _) = Connection::from_incoming(stream, &[2; 16]).await.unwrap();
+            let mut connection = bob.receive(stream).await;
             let Some(Message::Batch { count, .. }) = connection.recv_message().await.unwrap()
             else {
                 panic!("expected file batch");
@@ -431,7 +452,7 @@ mod tests {
                 &[source_file.to_string_lossy().into_owned()],
                 &super::UnitMeta::default(),
                 &mut SendProgress::new(ProgressSink::default()),
-                connect_at(address, &[1; 16], &[2; 16]),
+                alice.security.connect(address, bob.id),
             )
             .await
             .unwrap();
@@ -445,9 +466,10 @@ mod tests {
     async fn v2_text_is_acknowledged_as_delivered() {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
         let address = listener.local_addr().unwrap();
+        let (alice, bob) = TestDevice::pair();
         let server = async {
             let (stream, _) = listener.accept().await.unwrap();
-            let (mut connection, _) = Connection::from_incoming(stream, &[2; 16]).await.unwrap();
+            let mut connection = bob.receive(stream).await;
             let Some(Message::Text {
                 text,
                 id: Some(id),
@@ -469,7 +491,7 @@ mod tests {
             ));
         };
         let client = async {
-            let mut connection = connect_at(address, &[1; 16], &[2; 16]).await.unwrap();
+            let mut connection = alice.security.connect(address, bob.id).await.unwrap();
             super::send_text_on_connection(&mut connection, "hello", &v2_meta("m-1")).await
         };
         let ((), status) = tokio::join!(server, client);
@@ -477,13 +499,14 @@ mod tests {
     }
 
     #[tokio::test(flavor = "current_thread")]
-    async fn legacy_receiver_closing_after_done_returns_sent_without_waiting() {
+    async fn encrypted_receiver_closing_after_done_never_fakes_delivery() {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
         let address = listener.local_addr().unwrap();
-        // Behaves like a 1.8.x receiver: reads the unit, never acks, closes.
+        let (alice, bob) = TestDevice::pair();
+        // Reads the unit, never acknowledges, closes.
         let server = async {
             let (stream, _) = listener.accept().await.unwrap();
-            let (mut connection, _) = Connection::from_incoming(stream, &[2; 16]).await.unwrap();
+            let mut connection = bob.receive(stream).await;
             assert!(matches!(
                 connection.recv_message().await.unwrap(),
                 Some(Message::Text { .. })
@@ -494,14 +517,14 @@ mod tests {
             ));
         };
         let client = async {
-            let mut connection = connect_at(address, &[1; 16], &[2; 16]).await.unwrap();
+            let mut connection = alice.security.connect(address, bob.id).await.unwrap();
             let started = std::time::Instant::now();
             let status =
                 super::send_text_on_connection(&mut connection, "hello", &v2_meta("m-2")).await;
             (status, started.elapsed())
         };
         let ((), (status, elapsed)) = tokio::join!(server, client);
-        assert_eq!(status.unwrap(), super::SendStatus::Sent);
+        assert!(matches!(status, Err(AppError::DeliveryUnconfirmed)));
         assert!(
             elapsed < std::time::Duration::from_secs(2),
             "EOF must not wait for the ack timeout: {elapsed:?}"
@@ -512,9 +535,10 @@ mod tests {
     async fn negative_ack_rejects_the_send_with_the_receiver_error() {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
         let address = listener.local_addr().unwrap();
+        let (alice, bob) = TestDevice::pair();
         let server = async {
             let (stream, _) = listener.accept().await.unwrap();
-            let (mut connection, _) = Connection::from_incoming(stream, &[2; 16]).await.unwrap();
+            let mut connection = bob.receive(stream).await;
             let _ = connection.recv_message().await.unwrap();
             send_ack(&mut connection, "m-3", Err("Not enough disk space"))
                 .await
@@ -522,7 +546,7 @@ mod tests {
             let _ = connection.recv_message().await;
         };
         let client = async {
-            let mut connection = connect_at(address, &[1; 16], &[2; 16]).await.unwrap();
+            let mut connection = alice.security.connect(address, bob.id).await.unwrap();
             super::send_text_on_connection(&mut connection, "hello", &v2_meta("m-3")).await
         };
         let ((), status) = tokio::join!(server, client);
@@ -541,9 +565,10 @@ mod tests {
         std::fs::write(&source_file, b"not really a jpeg").unwrap();
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
         let address = listener.local_addr().unwrap();
+        let (alice, bob) = TestDevice::pair();
         let server = async {
             let (stream, _) = listener.accept().await.unwrap();
-            let (mut connection, _) = Connection::from_incoming(stream, &[2; 16]).await.unwrap();
+            let mut connection = bob.receive(stream).await;
             let Some(Message::Batch {
                 count,
                 id: Some(id),
@@ -570,7 +595,7 @@ mod tests {
             &paths,
             &meta,
             &mut progress,
-            connect_at(address, &[1; 16], &[2; 16]),
+            alice.security.connect(address, bob.id),
         );
         let ((), status) = tokio::join!(server, client);
         assert_eq!(status.unwrap(), super::SendStatus::Delivered);
@@ -591,10 +616,11 @@ mod tests {
         };
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
         let address = listener.local_addr().unwrap();
+        let (alice, bob) = TestDevice::pair();
         let expected = voice.clone();
-        let server = async move {
+        let server = async {
             let (stream, _) = listener.accept().await.unwrap();
-            let (mut connection, _) = Connection::from_incoming(stream, &[2; 16]).await.unwrap();
+            let mut connection = bob.receive(stream).await;
             let Some(Message::Batch {
                 count: 1,
                 id: Some(id),
@@ -622,7 +648,7 @@ mod tests {
             &paths,
             &meta,
             &mut progress,
-            connect_at(address, &[1; 16], &[2; 16]),
+            alice.security.connect(address, bob.id),
         );
         let ((), status) = tokio::join!(server, client);
         assert_eq!(status.unwrap(), super::SendStatus::Delivered);
@@ -635,9 +661,10 @@ mod tests {
 
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
         let address = listener.local_addr().unwrap();
+        let (alice, bob) = TestDevice::pair();
         let server = async {
             let (stream, _) = listener.accept().await.unwrap();
-            let (mut connection, _) = Connection::from_incoming(stream, &[2; 16]).await.unwrap();
+            let mut connection = bob.receive(stream).await;
             let Some(Message::Chat {
                 kind,
                 id,
@@ -656,7 +683,7 @@ mod tests {
             event
         };
         let client = async {
-            let mut connection = connect_at(address, &[1; 16], &[2; 16]).await.unwrap();
+            let mut connection = alice.security.connect(address, bob.id).await.unwrap();
             super::send_chat_on_connection(
                 &mut connection,
                 ChatEvent::Edit {
@@ -692,11 +719,12 @@ mod tests {
             .unwrap();
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
         let address = listener.local_addr().unwrap();
+        let (alice, bob) = TestDevice::pair();
         let cancel = tokio_util::sync::CancellationToken::new();
 
         let server = async {
             let (stream, _) = listener.accept().await.unwrap();
-            let (mut connection, _) = Connection::from_incoming(stream, &[2; 16]).await.unwrap();
+            let mut connection = bob.receive(stream).await;
             let Some(Message::Batch { count, .. }) = connection.recv_message().await.unwrap()
             else {
                 panic!("expected batch");
@@ -712,7 +740,7 @@ mod tests {
                 &paths,
                 &meta,
                 &mut progress,
-                connect_at(address, &[1; 16], &[2; 16]),
+                alice.security.connect(address, bob.id),
             ),
         );
         // Cancel once the receiver has started writing the file.

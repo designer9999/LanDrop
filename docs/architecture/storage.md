@@ -26,6 +26,8 @@ Linux); it is skipped on Wayland.
 | File or folder | Contents | Written by |
 | --- | --- | --- |
 | `device_id.txt` | This device's UUID | Backend, once |
+| `landrop-private-identity-v1/landrop-device-key-v1.pk8` | Ed25519 signing key, protected with DPAPI on Windows | Backend, once |
+| `landrop-private-identity-v1/peers-v1.json` | This installation's UUID and public key, plus device ID to public key bindings | Backend, atomically |
 | `device_alias.txt` | The device name; the host name until the user changes it | Backend, atomically |
 | `receive_folders.json` | Default receive folder, per-device folders, sort by date | Backend, atomically |
 | `app-state.json` | The settings snapshot (below) | Frontend, through the store plugin |
@@ -41,6 +43,16 @@ Only a missing `device_id.txt` creates a new UUID. A file that cannot be read is
 retried; if it still cannot be read, the session runs with a temporary UUID that is
 not saved, so the stored identity survives. A file that holds something other than a
 UUID is overwritten with a new UUID.
+
+Transfers require a persistent UUID and a matching private identity. A temporary
+UUID can still open the app but cannot start the listener. On Unix the private
+directory is mode 0700 and the secret file is mode 0600. Discovery never inserts
+peer keys. The first encrypted transfer handshake saves the peer binding under
+a lock before releasing the session. Forgetting a device invalidates its active
+sessions and removes its binding. Deleting messages preserves it.
+
+The database, previews, media, voice notes and received files retain their
+existing formats. Transfer encryption does not encrypt these stored copies.
 
 ### Settings snapshot
 

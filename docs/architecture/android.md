@@ -271,9 +271,9 @@ it starts without it.
 Camera and microphone hardware are optional. The **+** picker requires neither
 camera nor library access. Shared exports use MediaStore or the document picker.
 
-Release builds do not allow cleartext HTTP in the WebView; this manifest flag governs
-the WebView's own traffic and is unrelated to the LanDrop TCP protocol, which is
-plaintext on every platform.
+The release WebView blocks cleartext HTTP. Separately, the native app encrypts
+all transfers over [TLS 1.3](protocol.md#handshake). Signing keys and peer
+bindings remain in the private data directory outside the FileProvider roots.
 
 ## Backup and device transfer
 

@@ -332,7 +332,7 @@ pub(super) struct MdnsContext {
     pub(super) cancel: CancellationToken,
     pub(super) registry: PeerRegistry,
     pub(super) my_id: String,
-    pub(super) my_uuid: [u8; 16],
+
     pub(super) device_type: String,
     pub(super) alias_rx: tokio::sync::watch::Receiver<String>,
     /// Wakes the LAN scan when the local address changed.
@@ -354,7 +354,6 @@ pub(super) async fn run_mdns(
         cancel,
         registry,
         my_id,
-        my_uuid,
         device_type,
         mut alias_rx,
         rescan,
@@ -384,7 +383,7 @@ pub(super) async fn run_mdns(
             && let Some(candidate) = candidates.pop()
         {
             verifying.spawn(async move {
-                let verified = probe_peer_id(&candidate.ip, &my_uuid)
+                let verified = probe_peer_id(&candidate.ip)
                     .await
                     .is_ok_and(|found| found == candidate.id);
                 verified.then_some(candidate)

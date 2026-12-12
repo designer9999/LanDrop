@@ -61,7 +61,6 @@ pub(crate) async fn run_discovery(
             cancel: cancel.clone(),
             registry: registry.clone(),
             my_id: my_id.clone(),
-            my_uuid: identity.id_bytes(),
             device_type: identity.device_type.clone(),
             alias_rx: alias_rx.clone(),
             rescan: rescan.clone(),
@@ -70,9 +69,11 @@ pub(crate) async fn run_discovery(
     ));
 
     // ── Task 2: TCP listener — accepts incoming transfers ──
+    let security = inbound.security.clone();
     let tcp_acceptor = tokio::spawn(accept_sessions(
         inbound,
         SessionContext {
+            security,
             handle: handle.clone(),
             settings,
             registry: registry.clone(),
@@ -81,7 +82,6 @@ pub(crate) async fn run_discovery(
             tailnet_hints,
             alias_rx: alias_rx.clone(),
             device_type: identity.device_type.clone(),
-            my_uuid: identity.id_bytes(),
             cancel: cancel.clone(),
         },
     ));
@@ -92,24 +92,18 @@ pub(crate) async fn run_discovery(
         cancel.clone(),
         registry.clone(),
         my_id.clone(),
-        identity.id_bytes(),
         rescan,
     ));
 
     let tailnet_scanner = tokio::spawn(run_tailnet_discovery(
         handle.clone(),
         cancel.clone(),
-        identity.id_bytes(),
         my_id.clone(),
         registry.tailnet_loop_map(),
         tailnet_ips,
         tailnet_hint_rx,
     ));
-    let route_monitor = tokio::spawn(monitor_routes(
-        cancel.clone(),
-        identity.id_bytes(),
-        registry,
-    ));
+    let route_monitor = tokio::spawn(monitor_routes(cancel.clone(), registry));
     let (mdns, ..) = tokio::join!(
         mdns_processor,
         tcp_acceptor,

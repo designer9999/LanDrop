@@ -5,9 +5,9 @@ between devices on the same local network, or between devices on the same Tailsc
 network, with no account, no cloud storage and no LanDrop server in between.
 
 > [!IMPORTANT]
-> LanDrop's transfer protocol is plaintext and does not cryptographically authenticate
-> devices. Use it only on networks and with devices you trust. See
-> [Trust and security](#trust-and-security).
+> Install LanDrop 3.0 or later on both devices for encrypted transfers. Versions
+> through 2.2.0 use plaintext on LAN. See [Trust and security](#trust-and-security)
+> before exchanging sensitive files.
 
 ## What it does
 
@@ -30,9 +30,10 @@ network, with no account, no cloud storage and no LanDrop server in between.
 - A receive folder per device, a tray icon and a global shortcut on desktop
 - No telemetry, account, cloud storage or application relay
 
-Messenger features such as edit, delete and reactions need LanDrop 2.0 or later on
-both devices. Devices running 1.8.x can still exchange text and files with 2.x. A
-device on an earlier version receives a voice note as an ordinary audio file.
+Device keys are exchanged automatically on the first transfer and checked on
+every later connection. Both devices must support the encrypted protocol. Older
+devices may still appear in discovery but cannot exchange files or messages
+with this build.
 
 ## Download
 
@@ -84,7 +85,8 @@ LanDrop unless you save them. The **+** button still opens the system file picke
 
 Use the **smiley** to insert an emoji. Send one on its own to animate it, then
 tap it to replay. Right-click or long-press a message for quick reactions.
-The arrow beside them opens the full set.
+The arrow beside them opens the full set. Reactions animate when added.
+Hover or focus a reaction to replay it. Tap your own reaction to remove it.
 
 LanDrop listens on TCP port **29171**. On Windows, **Settings → Tailscale → Allow** adds
 two firewall rules (TCP 29171 and UDP 5353 for discovery) after asking for permission once; on other systems allow that
@@ -106,10 +108,13 @@ troubleshooting.
 
 ## Trust and security
 
-- **The protocol is plaintext and unauthenticated.** Anyone on the same network can
-  read a transfer or pretend to be a device, and a receiver does not ask before
-  accepting a transfer. Tailscale encrypts its own tunnel; the local-network route is
-  not encrypted. Do not expose port 29171 to the internet.
+- **New transfers use end-to-end encryption** over both LAN and Tailscale.
+  Both apps remember the other device's key on first use. A changed key blocks
+  transfers. An active impersonator at first contact could be remembered, so
+  start on a trusted network. Incoming files are still saved automatically.
+  Keep TCP 29171 off the public internet.
+- Discovery names and device IDs remain public. Protect local messages,
+  notification previews and downloaded files with your device's security.
 - **Desktop builds are not signed by the operating-system vendors.** Windows
   Authenticode and Apple notarisation are not configured, so Windows and macOS may
   warn when you install. Updates are verified against LanDrop's own updater key, which
@@ -120,7 +125,7 @@ troubleshooting.
   and does not import its history. Android testing has been done on emulators only.
 
 Details, the reporting process and the signing-incident record are in
-[SECURITY.md](SECURITY.md). Open work, including encryption and pairing, is tracked in
+[SECURITY.md](SECURITY.md). Open work is tracked in
 the [backlog](docs/backlog.md).
 
 ## Documentation

@@ -20,7 +20,9 @@ use crate::error::AppError;
 use crate::events::{self, LogLevel};
 use crate::settings::ReceiveSettingsStore;
 use crate::wire::conn::Connection;
-use crate::wire::frame::{Message, TCP_PORT, local_caps};
+use crate::wire::frame::{Message, TCP_PORT, encode_frame, local_caps};
+use crate::wire::secure::{Incoming, Security};
+use tokio::io::AsyncWriteExt;
 
 /// Binding the listener: a previous instance (update restart) may hold the
 /// port for a few seconds.
@@ -71,6 +73,7 @@ pub(crate) async fn bind_listener(
 
 /// What `LanService::start` hands a discovery run for accepting sessions.
 pub(crate) struct InboundGate {
+    pub(crate) security: Arc<Security>,
     /// Already bound: `start` reports a bind failure to its caller.
     pub(crate) listener: TcpListener,
     pub(crate) sessions: Arc<SessionLimiter>,
@@ -94,7 +97,7 @@ pub(crate) struct SessionContext {
     pub(crate) tailnet_hints: tokio::sync::mpsc::Sender<Ipv4Addr>,
     pub(crate) alias_rx: tokio::sync::watch::Receiver<String>,
     pub(crate) device_type: String,
-    pub(crate) my_uuid: [u8; 16],
+    pub(crate) security: Arc<Security>,
     /// Cancelled when this discovery run stops.
     pub(crate) cancel: CancellationToken,
 }
@@ -103,6 +106,7 @@ pub(crate) struct SessionContext {
 /// connection becomes a task of its own.
 pub(crate) async fn accept_sessions(gate: InboundGate, context: SessionContext) {
     let InboundGate {
+        security: _,
         listener,
         sessions,
         shutdown,
@@ -279,7 +283,7 @@ async fn handle_incoming_session(
         )));
     }
 
-    let (mut conn, sender_id) = Connection::from_incoming(stream, &context.my_uuid).await?;
+    let incoming = context.security.accept(stream).await?;
     #[cfg(target_os = "windows")]
     let check_tailnet_binding = || -> Result<(), AppError> {
         if allowed_tailnet {
@@ -297,14 +301,17 @@ async fn handle_incoming_session(
     };
     #[cfg(target_os = "windows")]
     check_tailnet_binding()?;
-    // Probes must never manufacture a visible sender: a UUID handshake does
-    // not prove that the initiating device has a running listener.
+    let (mut conn, sender_id) = match incoming {
+        Incoming::Closed => return Ok(()),
+        Incoming::Discovery(stream) => {
+            return answer_discover(stream, context, allowed_tailnet, sender_addr.ip()).await;
+        }
+        Incoming::Transfer(conn, sender_id) => (conn, sender_id),
+    };
     let first_message = match conn.recv_message().await? {
         None => return Ok(()),
         Some(Message::Discover) => {
-            #[cfg(target_os = "windows")]
-            check_tailnet_binding()?;
-            return answer_discover(&mut conn, context, allowed_tailnet, sender_addr.ip()).await;
+            return Err(AppError::protocol("Discovery is separate from transfers"));
         }
         Some(Message::Identity { .. }) => {
             return Err(AppError::protocol("Unexpected identity response"));
@@ -333,8 +340,8 @@ async fn handle_incoming_session(
     let destination = context.settings.destination_for(&sender_id).await;
 
     // Register the sender in the peer registry so that a reply can reach it.
-    // Its address is only a fallback route: the UUID it claims is not
-    // authenticated, so it never replaces a route learned from discovery.
+    // The session authenticated the key, not a listening socket at this
+    // address. Inbound addresses remain fallback routes.
     let sender = context
         .registry
         .record_inbound(&sender_id, &sender_ip, || {
@@ -366,19 +373,21 @@ async fn handle_incoming_session(
 
 /// Answer a discovery probe with this device's identity.
 async fn answer_discover(
-    conn: &mut Connection,
+    mut stream: TcpStream,
     context: &SessionContext,
     allowed_tailnet: bool,
     sender: IpAddr,
 ) -> Result<(), AppError> {
     let alias = context.alias_rx.borrow().clone();
-    conn.send_message(&Message::Identity {
+    let frame = encode_frame(&Message::Identity {
         app: "LanDrop".into(),
         alias,
         device_type: context.device_type.to_string(),
         caps: local_caps(),
-    })
-    .await?;
+    })?;
+    time::timeout(Duration::from_secs(3), stream.write_all(&frame))
+        .await
+        .map_err(|_| AppError::timeout("Discovery response timed out"))??;
     // A bounded reciprocal hint makes app startup visible even when
     // the friend's Tailscale route existed throughout our backoff.
     // Only a successful reverse listener probe can publish the peer.

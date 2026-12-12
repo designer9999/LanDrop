@@ -34,6 +34,11 @@ mod wire;
     reason = "the app cannot run without its event loop"
 )]
 pub fn run() {
+    // Updater dependencies can also enable rustls' ring backend. Choose a
+    // process default before any plugin starts. Peer sessions have their own
+    // stricter TLS 1.3 configuration, independent of this default.
+    let _already_installed =
+        tokio_rustls::rustls::crypto::aws_lc_rs::default_provider().install_default();
     app::prepare_environment();
     logging::init();
 
@@ -99,6 +104,7 @@ pub fn run() {
             commands::get_status,
             commands::start_lan_service,
             commands::refresh_lan_discovery,
+            commands::forget_peer_key,
             commands::lan_send_text,
             commands::lan_send_files,
             commands::lan_send_chat_event,

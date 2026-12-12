@@ -30,7 +30,6 @@ fn inventory_preserves_sweep(
 pub(crate) async fn run_tailnet_discovery(
     handle: AppHandle,
     cancel: CancellationToken,
-    my_uuid: [u8; 16],
     my_id: String,
     peers: Arc<Mutex<HashMap<String, DiscoveredPeer>>>,
     tailnet_ips: Arc<Mutex<HashSet<Ipv4Addr>>>,
@@ -116,7 +115,7 @@ pub(crate) async fn run_tailnet_discovery(
                 #[cfg(target_os = "windows")]
                 let binding = super::windows::binding_for(ip);
                 probes.spawn(async move {
-                    let result = probe::probe_peer_info(&ip.to_string(), &my_uuid).await;
+                    let result = probe::probe_peer_info(&ip.to_string()).await;
                     #[cfg(target_os = "windows")]
                     let result = if binding.is_some() && binding == super::windows::binding_for(ip)
                     {

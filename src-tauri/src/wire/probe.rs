@@ -4,12 +4,25 @@ use std::net::SocketAddr;
 use std::time::Duration;
 use tokio::time;
 
-use super::conn::{Connection, HandshakeSide, connect_stream, exchange_uuids, peer_address};
-use super::frame::{Message, parse_caps};
+use super::conn::{connect_stream, peer_address, read_frame};
+use super::frame::{Message, encode_frame, parse_caps};
 use crate::error::AppError;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpStream;
+
+/// No client identity is needed for a discovery request. Old listeners
+/// still return a UUID to this probe, so we can give an upgrade message.
+pub(super) const PROBE: &[u8; 16] = b"LanDrop probe v3";
+
+async fn query_id(stream: &mut TcpStream) -> Result<[u8; 16], AppError> {
+    stream.write_all(PROBE).await?;
+    let mut id = [0; 16];
+    stream.read_exact(&mut id).await?;
+    Ok(id)
+}
 
 /// Open the LanDrop TCP handshake only and return the peer UUID.
-pub(crate) async fn probe_peer_id(peer_ip: &str, my_uuid: &[u8; 16]) -> Result<String, AppError> {
+pub(crate) async fn probe_peer_id(peer_ip: &str) -> Result<String, AppError> {
     let addr = peer_address(peer_ip)?;
 
     time::timeout(Duration::from_millis(700), async {
@@ -17,7 +30,7 @@ pub(crate) async fn probe_peer_id(peer_ip: &str, my_uuid: &[u8; 16]) -> Result<S
             .await
             .map_err(|e| AppError::connection(format!("Cannot connect to {addr}: {e}")))?;
         stream.set_nodelay(true)?;
-        let peer_uuid = exchange_uuids(&mut stream, my_uuid, HandshakeSide::Initiator).await?;
+        let peer_uuid = query_id(&mut stream).await?;
         Ok(uuid::Uuid::from_bytes(peer_uuid).to_string())
     })
     .await
@@ -35,20 +48,16 @@ pub(crate) struct PeerInfo {
 
 /// Confirm that a tailnet node actually runs LanDrop, including its application
 /// response rather than treating arbitrary UUID-shaped bytes as discovery.
-pub(crate) async fn probe_peer_info(
-    peer_ip: &str,
-    my_uuid: &[u8; 16],
-) -> Result<PeerInfo, AppError> {
-    probe_peer_info_at(peer_address(peer_ip)?, my_uuid).await
+pub(crate) async fn probe_peer_info(peer_ip: &str) -> Result<PeerInfo, AppError> {
+    probe_peer_info_at(peer_address(peer_ip)?).await
 }
 
-async fn probe_peer_info_at(addr: SocketAddr, my_uuid: &[u8; 16]) -> Result<PeerInfo, AppError> {
+async fn probe_peer_info_at(addr: SocketAddr) -> Result<PeerInfo, AppError> {
     time::timeout(Duration::from_secs(3), async {
         let mut stream = connect_stream(addr).await?;
-        let remote = exchange_uuids(&mut stream, my_uuid, HandshakeSide::Initiator).await?;
-        let mut conn = Connection::from_stream(stream);
-        conn.send_message(&Message::Discover).await?;
-        match conn.recv_message().await? {
+        let remote = query_id(&mut stream).await?;
+        stream.write_all(&encode_frame(&Message::Discover)?).await?;
+        match read_frame(&mut stream).await? {
             Some(Message::Identity {
                 app,
                 alias,
@@ -69,7 +78,9 @@ async fn probe_peer_info_at(addr: SocketAddr, my_uuid: &[u8; 16]) -> Result<Peer
 
 #[cfg(test)]
 mod tests {
-    use super::{Connection, Message};
+    use super::Message;
+    use crate::test_support::TestDevice;
+    use crate::wire::secure::Incoming;
     use std::net::Ipv4Addr;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
@@ -82,24 +93,25 @@ mod tests {
             let remote_uuid = [2; 16];
             let server = async {
                 let (stream, _) = listener.accept().await.unwrap();
-                let (mut connection, _) = Connection::from_incoming(stream, &remote_uuid)
-                    .await
-                    .unwrap();
-                assert!(matches!(
-                    connection.recv_message().await.unwrap(),
-                    Some(Message::Discover)
-                ));
-                connection
-                    .send_message(&Message::Identity {
-                        app: app.into(),
-                        alias: "Colleague".into(),
-                        device_type: "desktop".into(),
-                        caps: vec!["ack".into(), "chat2".into()],
-                    })
+                let remote = TestDevice::new(uuid::Uuid::from_bytes(remote_uuid));
+                let Incoming::Discovery(mut stream) = remote.security.accept(stream).await.unwrap()
+                else {
+                    panic!("expected discovery")
+                };
+                stream
+                    .write_all(
+                        &super::encode_frame(&Message::Identity {
+                            app: app.into(),
+                            alias: "Colleague".into(),
+                            device_type: "desktop".into(),
+                            caps: vec!["ack".into(), "chat2".into()],
+                        })
+                        .unwrap(),
+                    )
                     .await
                     .unwrap();
             };
-            let (result, ()) = tokio::join!(super::probe_peer_info_at(address, &[1; 16]), server);
+            let (result, ()) = tokio::join!(super::probe_peer_info_at(address), server);
             if app == "LanDrop" {
                 let info = result.unwrap();
                 assert_eq!(info.id, uuid::Uuid::from_bytes(remote_uuid).to_string());
@@ -122,7 +134,7 @@ mod tests {
             stream.read_exact(&mut sender).await.unwrap();
             stream.write_all(&[2; 16]).await.unwrap();
         };
-        let (result, ()) = tokio::join!(super::probe_peer_info_at(address, &[1; 16]), server);
+        let (result, ()) = tokio::join!(super::probe_peer_info_at(address), server);
         assert!(result.is_err());
     }
 }

@@ -15,6 +15,7 @@ import { errorText } from "$lib/utils/errors";
 export type BridgeErrorCode =
   | "cancelled"
   | "peer_unreachable"
+  | "security"
   | "delivery_unconfirmed"
   | "text_too_long"
   | "rejected"

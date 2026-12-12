@@ -11,14 +11,11 @@ use crate::wire::frame::{MAX_ACK_ERROR_BYTES, Message};
 
 /// How long a sender waits after `done` for the receiver's `ack`.
 pub(crate) const ACK_TIMEOUT: Duration = Duration::from_secs(5);
-/// The same wait after a file batch sent to a peer that advertises `ack`. Such
-/// a peer acknowledges only after its last file is on disk, and it may still
-/// be flushing megabytes of buffered data to slow storage when the sender has
-/// finished writing; a timeout here is reported as a failure, so it gets the
-/// receiver's full control-frame budget.
+/// The receiver acknowledges a batch after flushing the last file to disk.
+/// Allow its full control-frame budget for slower storage.
 pub(crate) const BATCH_ACK_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// Short reason sent to the (unauthenticated) peer in a negative
+/// Short reason sent to the sending peer in a negative
 /// acknowledgement. A storage error's text holds absolute paths, free-space
 /// figures and OS detail that the sender has no business seeing: the peer
 /// gets the category, and the full error stays in the local log.
@@ -41,7 +38,6 @@ fn truncate_utf8(text: &str, max_bytes: usize) -> String {
 }
 
 /// After `done`, wait for the receiver's acknowledgement of `id`.
-/// LanDrop 1.8.x receivers close right after `done`, so EOF returns at once.
 pub(crate) async fn await_ack(
     conn: &mut Connection,
     id: &str,
@@ -63,13 +59,9 @@ pub(crate) async fn await_ack(
                 ))
             }
         }
-        // EOF, timeout, a reset after `done`, or an unrelated frame: the unit
-        // was written in full but its commit cannot be confirmed. A peer that
-        // advertises `ack` always answers, so for it this is a failure the
-        // user can retry (receivers merge a retry by its id). A 1.8.x peer
-        // never answers; for it "sent" is all that can be said.
-        _ if conn.is_ack_capable() => Err(AppError::DeliveryUnconfirmed),
-        _ => Ok(SendStatus::Sent),
+        // An authenticated receipt is required even if discovery omitted
+        // the ack capability. A lost receipt never counts as delivery.
+        _ => Err(AppError::DeliveryUnconfirmed),
     }
 }
 
@@ -92,7 +84,7 @@ pub(crate) async fn send_ack(
 }
 
 /// Acknowledge a unit only when it was committed and its event reached the
-/// app; refuse it otherwise. Units without an id (1.8.x senders) get no
+/// app; refuse it otherwise. Units without an id get no
 /// frame. Returns the local error to log, if any.
 pub(crate) async fn ack_committed_unit<E: std::fmt::Display>(
     conn: &mut Connection,
@@ -118,7 +110,7 @@ pub(crate) async fn ack_committed_unit<E: std::fmt::Display>(
 
 #[cfg(test)]
 mod tests {
-    use super::{AppError, Connection, Message, SendStatus};
+    use super::{AppError, Connection, Message};
     use crate::session::outbound::{send_chat_on_connection, send_text_on_connection};
     use crate::test_support::{assert_within_a_tick, tcp_pair, v2_meta};
     use tokio::io::AsyncReadExt;
@@ -128,7 +120,6 @@ mod tests {
         // The peer reads nothing and never answers, but keeps the socket open.
         let (client, _server) = tcp_pair().await;
         let mut connection = Connection::from_stream(client);
-        connection.mark_ack_capable();
         tokio::time::pause();
         let started = tokio::time::Instant::now();
         let result = send_text_on_connection(&mut connection, "hello", &v2_meta("m-7")).await;
@@ -139,14 +130,20 @@ mod tests {
     }
 
     #[tokio::test(flavor = "current_thread")]
-    async fn legacy_peer_that_never_acknowledges_still_reports_sent_at_the_timeout() {
-        let (client, _server) = tcp_pair().await;
-        let mut connection = Connection::from_stream(client);
-        tokio::time::pause();
-        let started = tokio::time::Instant::now();
-        let result = send_text_on_connection(&mut connection, "hello", &v2_meta("m-8")).await;
-        assert_eq!(result.unwrap(), SendStatus::Sent);
-        assert_within_a_tick(started.elapsed(), super::ACK_TIMEOUT);
+    async fn unrelated_acknowledgement_does_not_confirm_the_send() {
+        let (mut client, server) = tcp_pair().await;
+        let mut conn = Connection::from_stream(server);
+        crate::test_support::write_frame(
+            &mut client,
+            &Message::Ack {
+                id: "previous".into(),
+                ok: true,
+                error: None,
+            },
+        )
+        .await;
+        let result = super::await_ack(&mut conn, "current", super::ACK_TIMEOUT).await;
+        assert!(matches!(result, Err(AppError::DeliveryUnconfirmed)));
     }
 
     #[tokio::test(flavor = "current_thread")]
@@ -155,7 +152,6 @@ mod tests {
         for kind in ["text", "chat"] {
             let (client, mut server) = tcp_pair().await;
             let mut connection = Connection::from_stream(client);
-            connection.mark_ack_capable();
             // Reads the unit, then closes without acknowledging it.
             let peer = async {
                 let mut sink = Vec::new();
@@ -204,7 +200,7 @@ mod tests {
                 assert!(outcome.unwrap_err().to_string().contains("webview is gone"));
             }
         }
-        // A unit without an id (1.8.x sender) gets no frame at all.
+        // A unit without an id gets no frame at all.
         let (mut client, server) = tcp_pair().await;
         let mut connection = Connection::from_stream(server);
         assert!(

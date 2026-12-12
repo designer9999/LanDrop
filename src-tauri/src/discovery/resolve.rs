@@ -11,8 +11,9 @@ use super::{netif, tailnet};
 use crate::error::AppError;
 use crate::identity::normalize_uuid;
 use crate::wire::conn::{self, Connection};
-use crate::wire::frame::CAP_ACK;
 use crate::wire::probe;
+use crate::wire::secure::Security;
+use std::sync::Arc;
 
 /// Upper bound for finding a route before a send. Two dead routes (3 s each)
 /// and a full sweep (about 11 s) fit; with more dead routes the sweep is cut
@@ -75,19 +76,27 @@ fn invalid_peer_uuid() -> AppError {
 pub(crate) struct RouteResolver {
     handle: AppHandle,
     registry: PeerRegistry,
-    my_uuid: [u8; 16],
+    security: Option<Arc<Security>>,
     /// Peers a recent /24 sweep did not find
     sweeps: SweepMemory,
 }
 
 impl RouteResolver {
-    pub(crate) fn new(handle: AppHandle, registry: PeerRegistry, my_uuid: [u8; 16]) -> Self {
+    pub(crate) fn new(
+        handle: AppHandle,
+        registry: PeerRegistry,
+        security: Option<Arc<Security>>,
+    ) -> Self {
         Self {
             handle,
             registry,
-            my_uuid,
+            security,
             sweeps: SweepMemory::default(),
         }
+    }
+
+    pub(crate) fn security(&self) -> Result<&Arc<Security>, AppError> {
+        self.security.as_ref().ok_or(AppError::Security("Couldn't load LanDrop's encryption keys. Check app storage and restart. Transfers are blocked."))
     }
 
     /// Known capabilities, or one identity probe (cached) for peers found only
@@ -106,7 +115,7 @@ impl RouteResolver {
             ips.extend(self.find_peer_on_lan(&expected).await);
         }
         for ip in ips {
-            let Ok(info) = probe::probe_peer_info(&ip, &self.my_uuid).await else {
+            let Ok(info) = probe::probe_peer_info(&ip).await else {
                 continue;
             };
             if normalize_uuid(&info.id).as_deref() != Some(expected.as_str()) {
@@ -132,18 +141,7 @@ impl RouteResolver {
             self.sweeps.record_failure(&expected, Instant::now());
             return Err(AppError::peer_unreachable(peer_id));
         };
-        let mut connection = connection?;
-        // A peer that advertises `ack` always answers; for it a missing
-        // acknowledgement is a failed send (see `session::ack::await_ack`).
-        if self
-            .registry
-            .known_caps(&expected)
-            .await
-            .is_some_and(|caps| caps.iter().any(|cap| cap == CAP_ACK))
-        {
-            connection.mark_ack_capable();
-        }
-        Ok(connection)
+        connection
     }
 
     async fn connect_to_available_peer(
@@ -152,23 +150,31 @@ impl RouteResolver {
         expected: &str,
         hint: Option<&str>,
     ) -> Result<Connection, AppError> {
-        let expected = expected.to_string();
-        let expected_uuid = peer_uuid_bytes(&expected)?;
-        let ips = self.resolve_peer_ips(&expected, hint).await;
+        let security = self.security()?;
+        let id = uuid::Uuid::parse_str(expected).map_err(|_| invalid_peer_uuid())?;
+        let ips = self.resolve_peer_ips(expected, hint).await;
+        let mut security_error = None;
         for ip in ips {
             let checked_at = std::time::Instant::now();
-            if let Ok(connection) = conn::connect_to_peer(&ip, &self.my_uuid, &expected_uuid).await
-            {
-                self.registry.confirm_route(&expected, &ip).await;
-                return Ok(connection);
+            match security.connect(conn::peer_address(&ip)?, id).await {
+                Ok(connection) => {
+                    self.registry.confirm_route(expected, &ip).await;
+                    return Ok(connection);
+                }
+                // Another route may still reach the right pinned key. Never
+                // retry as plaintext or hide a mismatch behind "offline".
+                Err(error @ AppError::Security(_)) => security_error = Some(error),
+                Err(_) => self.registry.forget_route(expected, &ip, checked_at).await,
             }
-            self.registry.forget_route(&expected, &ip, checked_at).await;
+        }
+        if let Some(error) = security_error {
+            return Err(error);
         }
         let ip = self
-            .find_peer_on_lan(&expected)
+            .find_peer_on_lan(expected)
             .await
             .ok_or_else(|| AppError::peer_unreachable(peer_id))?;
-        conn::connect_to_peer(&ip, &self.my_uuid, &expected_uuid).await
+        security.connect(conn::peer_address(&ip)?, id).await
     }
 
     async fn resolve_peer_ips(&self, peer_id: &str, peer_ip_hint: Option<&str>) -> Vec<String> {
@@ -191,14 +197,7 @@ impl RouteResolver {
     }
 
     async fn find_peer_on_lan(&self, peer_id: &str) -> Option<String> {
-        find_peer_on_lan(
-            &self.handle,
-            &self.registry,
-            &self.sweeps,
-            self.my_uuid,
-            peer_id,
-        )
-        .await
+        find_peer_on_lan(&self.handle, &self.registry, &self.sweeps, peer_id).await
     }
 }
 

@@ -18,6 +18,10 @@ pub(crate) enum AppError {
     #[error("Peer {peer_id} is offline or unreachable on LAN and Tailscale")]
     PeerUnreachable { peer_id: String },
 
+    /// A local key, encrypted handshake or verification requirement failed.
+    #[error("{0}")]
+    Security(&'static str),
+
     /// A peer that advertises `ack` neither acknowledged nor refused the unit.
     /// It may or may not have arrived; a retry is merged by its id.
     #[error("Delivery was not confirmed")]
@@ -154,6 +158,7 @@ impl AppError {
     /// | --- | --- |
     /// | `Cancelled` | `cancelled` |
     /// | `PeerUnreachable` | `peer_unreachable` |
+    /// | `Security` | `security` |
     /// | `DeliveryUnconfirmed` | `delivery_unconfirmed` |
     /// | `TextTooLong` | `text_too_long` |
     /// | `Rejected` | `rejected` |
@@ -174,6 +179,7 @@ impl AppError {
         match self {
             Self::Cancelled => "cancelled",
             Self::PeerUnreachable { .. } => "peer_unreachable",
+            Self::Security(_) => "security",
             Self::DeliveryUnconfirmed => "delivery_unconfirmed",
             Self::TextTooLong => "text_too_long",
             Self::Rejected(_) => "rejected",
@@ -251,6 +257,11 @@ mod tests {
 
         for (error, code, message) in [
             (AppError::Cancelled, "cancelled", "cancelled".to_string()),
+            (
+                AppError::Security("Transfer blocked"),
+                "security",
+                "Transfer blocked".to_string(),
+            ),
             (
                 AppError::peer_unreachable("550e8400"),
                 "peer_unreachable",

@@ -15,7 +15,7 @@ use tokio_util::sync::CancellationToken;
 use crate::discovery::registry::PeerRegistry;
 use crate::discovery::resolve::{RouteResolver, peer_uuid_bytes};
 use crate::error::AppError;
-use crate::events::{self, LogLevel};
+use crate::events;
 use crate::identity::{self, DeviceIdentity};
 use crate::media::store::StagedSends;
 use crate::receive::part_file::sweep_stale_part_files;
@@ -143,8 +143,6 @@ pub(crate) struct LanService {
     shutdown: CancellationToken,
     /// True while the TCP listener is bound
     listening: Arc<AtomicBool>,
-    /// The session-only identity warning was logged
-    identity_warned: AtomicBool,
 }
 
 impl LanService {
@@ -165,7 +163,18 @@ impl LanService {
         });
         let settings = ReceiveSettingsStore::new(&data_dir, folder_settings);
         let registry = PeerRegistry::new(handle.clone());
-        let routes = RouteResolver::new(handle.clone(), registry.clone(), identity.id_bytes());
+        let security = if identity.persisted {
+            match crate::wire::secure::Security::open(&data_dir, identity.id) {
+                Ok(security) => Some(security),
+                Err(error) => {
+                    tracing::error!(%error,"encryption unavailable");
+                    None
+                }
+            }
+        } else {
+            None
+        };
+        let routes = RouteResolver::new(handle.clone(), registry.clone(), security);
         Self {
             handle,
             run: Mutex::new(None),
@@ -181,7 +190,6 @@ impl LanService {
             sessions: Arc::new(SessionLimiter::default()),
             shutdown: CancellationToken::new(),
             listening: Arc::new(AtomicBool::new(false)),
-            identity_warned: AtomicBool::new(false),
         }
     }
 
@@ -230,14 +238,7 @@ impl LanService {
             crate::logging::warn_on_err(previous.join.await, "wait for the previous discovery run");
         }
 
-        if !self.identity.persisted && !self.identity_warned.swap(true, Ordering::Relaxed) {
-            events::lan_log(
-                &self.handle,
-                LogLevel::Warn,
-                "The device identity file could not be read or saved; this session uses a \
-                 temporary device id",
-            );
-        }
+        let security = self.routes.security()?.clone();
 
         // Bind before reporting success. A service that cannot listen is not
         // running, and the caller has to learn that from this call.
@@ -251,6 +252,7 @@ impl LanService {
         .await?;
         self.listening.store(true, Ordering::Relaxed);
         let inbound = inbound::InboundGate {
+            security,
             listener,
             sessions: self.sessions.clone(),
             shutdown: self.shutdown.clone(),
@@ -289,6 +291,10 @@ impl LanService {
             crate::logging::warn_on_err(active.join.await, "wait for the discovery run to stop");
         }
         self.registry.clear().await;
+    }
+
+    pub(crate) async fn forget_peer_key(&self, id: uuid::Uuid) -> Result<(), AppError> {
+        self.routes.security()?.forget(id).await
     }
 
     pub(crate) async fn send_text(
@@ -495,8 +501,8 @@ mod tests {
     use crate::session::outbound::SendStatus;
     use crate::session::queue::{MAX_BATCHES_PER_PEER, SendQueue};
     use crate::settings::ReceiveSettings;
+    use crate::test_support::TestDevice;
     use crate::test_support::{RecordedProgress, test_directory, v2_meta};
-    use crate::wire::conn::{Connection, connect_at};
     use crate::wire::frame::Message;
     use std::collections::HashMap;
     use std::net::Ipv4Addr;
@@ -531,6 +537,7 @@ mod tests {
         std::fs::create_dir_all(&destination).unwrap();
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
         let address = listener.local_addr().unwrap();
+        let (alice, bob) = TestDevice::pair();
         let transfers = TransferRegistry::default();
         let recorded = RecordedProgress::default();
         let meta = v2_meta("m-queued");
@@ -543,7 +550,7 @@ mod tests {
             PEER,
             &paths,
             &meta,
-            connect_at(address, &[1; 16], &[2; 16]),
+            alice.security.connect(address, bob.id),
         );
         tokio::pin!(send);
 
@@ -561,7 +568,7 @@ mod tests {
         drop(running.pop());
         let receiver = async {
             let (stream, _) = listener.accept().await.unwrap();
-            let (mut connection, _) = Connection::from_incoming(stream, &[2; 16]).await.unwrap();
+            let mut connection = bob.receive(stream).await;
             let Some(Message::Batch { count, .. }) = connection.recv_message().await.unwrap()
             else {
                 panic!("expected a batch");
@@ -589,6 +596,7 @@ mod tests {
         }
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
         let address = listener.local_addr().unwrap();
+        let (alice, bob) = TestDevice::pair();
         let transfers = TransferRegistry::default();
         let recorded = RecordedProgress::default();
         let meta = v2_meta("m-queued");
@@ -601,7 +609,7 @@ mod tests {
             PEER,
             &paths,
             &meta,
-            connect_at(address, &[1; 16], &[2; 16]),
+            alice.security.connect(address, bob.id),
         );
         tokio::pin!(send);
         assert!(

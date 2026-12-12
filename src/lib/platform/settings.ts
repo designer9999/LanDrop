@@ -14,6 +14,11 @@ export async function setPeerOutFolder(peerId: string, folder: string): Promise<
   return invokeCommand("set_peer_out_folder", { peerId, folder });
 }
 
+/** Called only by the existing Forget device action. */
+export async function forgetPeerKey(peerId: string): Promise<void> {
+  return invokeCommand("forget_peer_key", { peerId });
+}
+
 export async function setReceiveSortByDate(enabled: boolean): Promise<void> {
   return invokeCommand("set_receive_sort_by_date", { enabled });
 }
