@@ -34,7 +34,7 @@ runs:
     # The action has no tagged releases; its documentation asks for a commit
     # from the master branch together with an explicit toolchain input.
     - name: Install Rust ${{ steps.pin.outputs.channel }}
-      uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master, 2026-12-08
+      uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-12-08
       with:
         toolchain: ${{ steps.pin.outputs.channel }}
         components: ${{ inputs.components }}
