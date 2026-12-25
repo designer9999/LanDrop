@@ -1,7 +1,7 @@
 //! Thumbnails: a cache keyed by content, decodes bounded in size and in the
 //! memory they hold at once, and pruning of the caches nothing else empties.
 
-use image::ImageEncoder;
+use image::{ImageDecoder, ImageEncoder};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
@@ -44,6 +44,9 @@ const THUMBNAIL_DEFAULT_PX: u32 = 320;
 const THUMBNAIL_MIN_PX: u32 = 64;
 const THUMBNAIL_MAX_PX: u32 = 1024;
 const THUMBNAIL_JPEG_QUALITY: u8 = 82;
+/// Part of the cache key. Raise it when thumbnails come out differently, so
+/// that the ones made before are not served any more. 2: turned upright.
+const THUMBNAIL_VERSION: u8 = 2;
 
 /// Formats the bundled `image` features can decode for thumbnails.
 const THUMBNAIL_EXTS: &[&str] = &[
@@ -108,12 +111,13 @@ fn fnv1a64(bytes: &[u8]) -> u64 {
 /// so that no two different inputs produce the same byte sequence.
 fn thumbnail_cache_stem(canonical: &Path, len: u64, modified_nanos: u128, max_px: u32) -> String {
     let path = canonical.to_string_lossy();
-    let mut key = Vec::with_capacity(path.len() + 60);
+    let mut key = Vec::with_capacity(path.len() + 70);
     for field in [
         path.as_bytes(),
         &len.to_le_bytes(),
         &modified_nanos.to_le_bytes(),
         &max_px.to_le_bytes(),
+        &[THUMBNAIL_VERSION],
     ] {
         key.extend_from_slice(&(field.len() as u64).to_le_bytes());
         key.extend_from_slice(field);
@@ -227,7 +231,21 @@ fn generate_thumbnail(cache_dir: &Path, job: &ThumbnailJob, max_px: u32) -> Opti
     limits.max_image_height = Some(THUMBNAIL_MAX_DIMENSION_PX);
     limits.max_alloc = Some(THUMBNAIL_MAX_ALLOC_BYTES);
     reader.limits(limits);
-    let thumb = reader.decode().ok()?.thumbnail(max_px, max_px).to_rgba8();
+    let mut decoder = reader.into_decoder().ok()?;
+    // `ImageReader::decode` checks this itself; a decoder taken out of it does not.
+    if decoder.total_bytes() > THUMBNAIL_MAX_ALLOC_BYTES {
+        return None;
+    }
+    // A camera stores a photo as its sensor saw it, with a note on how to turn
+    // it. The webview turns the photo, so the thumbnail has to be turned too.
+    let orientation = decoder
+        .orientation()
+        .unwrap_or(image::metadata::Orientation::NoTransforms);
+    let mut thumb = image::DynamicImage::from_decoder(decoder)
+        .ok()?
+        .thumbnail(max_px, max_px);
+    thumb.apply_orientation(orientation);
+    let thumb = thumb.to_rgba8();
 
     let transparent = thumb.pixels().any(|pixel| pixel.0[3] < 255);
     let output = cache_dir.join(format!(
@@ -372,6 +390,7 @@ mod tests {
         thumbnail_cache_stem, thumbnail_decode_permits,
     };
     use crate::test_support::created_test_directory as test_directory;
+    use image::ImageEncoder as _;
     use std::path::Path;
     use std::time::{Duration, SystemTime};
 
@@ -457,7 +476,7 @@ mod tests {
             1_700_000_000_123_456_789,
             320,
         );
-        assert_eq!(stem, "9fc4246321b77414-320");
+        assert_eq!(stem, "d28873dac2cbcef5-320");
         // Every input contributes.
         for other in [
             thumbnail_cache_stem(
@@ -563,6 +582,40 @@ mod tests {
         assert!(cached_thumbnail(&cache, &fake, 128).is_none());
         assert!(cached_thumbnail(&cache, &directory.join("missing.png"), 128).is_none());
 
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn a_photo_stored_on_its_side_gets_an_upright_thumbnail() {
+        let directory = test_directory("thumb-turned");
+        let source = directory.join("portrait.jpg");
+        // The way a phone held upright stores it: lying down, and orientation 6,
+        // "turn it a quarter clockwise", which puts the red left half on top.
+        let stored = image::RgbImage::from_fn(400, 300, |x, _| {
+            image::Rgb(if x < 200 { [220, 0, 0] } else { [0, 0, 220] })
+        });
+        let exif = [
+            &b"II*\0\x08\0\0\0"[..], // little-endian TIFF header, first directory at 8
+            b"\x01\0",               // one entry
+            b"\x12\x01\x03\0\x01\0\0\0\x06\0\0\0", // Orientation, one SHORT: 6
+            b"\0\0\0\0",             // no further directory
+        ]
+        .concat();
+        let mut file = std::fs::File::create(&source).unwrap();
+        let mut encoder = image::codecs::jpeg::JpegEncoder::new(&mut file);
+        encoder.set_exif_metadata(exif).unwrap();
+        encoder.encode_image(&stored).unwrap();
+        drop(file);
+
+        let thumb = cached_thumbnail(&directory.join("cache"), &source, 128).expect("thumbnail");
+        let thumb = image::open(thumb).unwrap().to_rgb8();
+        assert_eq!((thumb.width(), thumb.height()), (96, 128));
+        let [top, bottom] = [10, 118].map(|y| thumb.get_pixel(48, y).0);
+        assert!(top[0] > 150 && top[2] < 100, "red on top, not {top:?}");
+        assert!(
+            bottom[2] > 150 && bottom[0] < 100,
+            "blue below, not {bottom:?}"
+        );
         std::fs::remove_dir_all(directory).unwrap();
     }
 

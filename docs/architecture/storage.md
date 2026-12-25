@@ -129,7 +129,7 @@ written before the app started.
 | Cache `camera-takes/` | New photos and videos while the Android camera is open | When the camera closes, or when next opened after interruption |
 | Data `voice/` | Voice notes, recorded (`save_voice_note`) or received; at most 32 MiB each | When no message shows the file any more; a recording discarded from a draft at once. At startup, voice notes from earlier runs that no stored message names (a draft left when the app quit) are deleted, unless the history failed to open |
 | Cache `send_cache/` | Android staging copies, one directory per picked file | After the send that used them, and all of them at startup |
-| Cache `thumbnails/` | Generated thumbnails, keyed by the source's path, file size and modification time and the requested size | At startup: older than 30 days, then the oldest until the folder is at most 256 MiB |
+| Cache `thumbnails/` | Generated thumbnails, turned upright, keyed by the source's path, file size and modification time and the requested size | At startup: older than 30 days, then the oldest until the folder is at most 256 MiB |
 | Cache `paste/` | Pasted images, videos and audio, under unpredictable names | At startup: older than 90 days, then the oldest until the folder is at most 1 GiB |
 | Cache `notification-icon.png` | Windows: the bundled icon for toasts | Rewritten when it differs |
 
