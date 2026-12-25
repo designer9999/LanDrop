@@ -14,6 +14,7 @@
   import { menu } from "$lib/ui/menu-state.svelte";
   import DropOverlay from "./features/transfer/DropOverlay.svelte";
   import IconButton from "$lib/ui/IconButton.svelte";
+  import LoadingIndicator from "$lib/ui/LoadingIndicator.svelte";
   import Icon from "$lib/ui/Icon.svelte";
   import ProgressIndicator from "$lib/ui/ProgressIndicator.svelte";
   import { IS_ANDROID, IS_MOBILE } from "$lib/platform/platform";
@@ -47,7 +48,7 @@
   const twoPane = $derived(windowWidth >= windowSizeClass.expanded);
   const inSettings = $derived(app.activeView === "settings");
   /** First run: nothing to show but the welcome card, which also says how discovery is doing. */
-  const welcome = $derived(!app.activeDevice && app.conversations.length === 0);
+  const welcome = $derived(app.restored && !app.activeDevice && app.conversations.length === 0);
   let drawerOpen = $state(false);
   let searchDrawer = $state(false);
   let deviceList: ConversationList | undefined = $state();
@@ -225,6 +226,12 @@
   <main class="content">
     {#if inSettings}
       <SettingsPage bind:this={settingsPage} expanded={twoPane} />
+    {:else if !app.restored}
+      <!-- Usually gone before the first frame. Showing the welcome card here,
+           or an empty list, would greet every start as if it were the first. -->
+      <div class="grid flex-1 place-items-center">
+        <span class="late"><LoadingIndicator aria-label="Loading your conversations" /></span>
+      </div>
     {:else if welcome}
       <Welcome
         ondevice={() => {
@@ -335,6 +342,12 @@
     flex: 1;
     display: flex;
     min-block-size: 0;
+  }
+
+  /* Only a wait long enough to wonder about gets an indicator. */
+  .late {
+    animation: app-enter-fade var(--app-motion-spring-fast-effects)
+      var(--md-sys-motion-duration-long1) both;
   }
 
   .detail-pane {

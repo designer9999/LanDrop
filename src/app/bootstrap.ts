@@ -168,6 +168,7 @@ export function startApp(
       alive,
     });
     alive();
+    app.restored = true;
     stopUpdates = hooks.onRestored?.();
     await listenForNotificationClicks();
     await readStatus();
@@ -188,6 +189,7 @@ export function startApp(
     if (disposed || error instanceof Disposed) return;
     stopListening();
     app.logs.add("error", `Application startup failed: ${errorText(error)}`);
+    app.restored = true;
     // Shown where the devices would be; a snackbar would only say it again.
     app.devices.discoveryError = "LanDrop could not start. Check the debug log in Settings.";
   });

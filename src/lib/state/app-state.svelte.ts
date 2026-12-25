@@ -23,6 +23,12 @@ export class AppState {
   readonly settings = new SettingsState();
   readonly logs = new LogsState();
 
+  /**
+   * What was saved has been read, or cannot be. Until then an app without
+   * conversations is one that does not know them yet, not a new one.
+   */
+  restored = $state(false);
+
   // ── What is on screen ──
   activeView = $state<"transfer" | "settings">("transfer");
   /** The open conversation's device; null while none is open. */

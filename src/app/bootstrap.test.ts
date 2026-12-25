@@ -201,6 +201,25 @@ describe("the startup sequence", () => {
     expect(stopUpdates).toHaveBeenCalledOnce();
   });
 
+  it("does not call the app restored, and so new, before the saved state has been read", async () => {
+    let answer!: (state: PersistedAppState) => void;
+    backend.load.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+    const { app, started } = setup();
+    await nextTask();
+    expect(app.restored).toBe(false);
+    answer(saved());
+    await started();
+    expect(app.restored).toBe(true);
+  });
+
+  it("calls the app restored when nothing could be read, so that it says so", async () => {
+    backend.load.mockRejectedValue(new Error("locked"));
+    backend.historyLoad.mockRejectedValue(new Error("locked"));
+    const { app, started } = setup();
+    await started();
+    expect(app.restored).toBe(true);
+  });
+
   it("subscribes to every backend event before it starts discovery", async () => {
     const { started } = setup();
     await started();
