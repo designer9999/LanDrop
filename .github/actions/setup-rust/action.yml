@@ -2,6 +2,10 @@ name: Set up Rust
 description: >-
   Install the Rust release pinned in rust-toolchain.toml and optionally restore
   the Cargo cache. The toolchain version lives only in rust-toolchain.toml.
+  Caches are saved on main only. Every branch and tag can restore those, while
+  nothing else can restore what a pull request or a tag saves; such caches once
+  filled the repository's 10 GB, pushed main's out and left every run to
+  compile everything.
 
 inputs:
   components:
@@ -16,6 +20,19 @@ inputs:
     description: Shared key for the Cargo build cache; leave empty to skip caching
     required: false
     default: ""
+  save-cache:
+    description: >-
+      "false" for a job that may stop before it has compiled its dependencies:
+      what it saved would pass for a complete cache
+    required: false
+    default: "true"
+
+outputs:
+  cache-hit:
+    description: >-
+      "true" when the cache is of exactly these dependencies, compiler and
+      settings, so that only the app itself is left to compile
+    value: ${{ steps.cache.outputs.cache-hit }}
 
 runs:
   using: composite
@@ -40,10 +57,20 @@ runs:
         components: ${{ inputs.components }}
         targets: ${{ inputs.targets }}
 
+    # Whether to save is asked again after the job. If another action called this
+    # one, GitHub then looks up `inputs` in that action (actions/runner#2030), and
+    # the cache would silently never be saved. The environment stays the same.
+    - name: Remember whether to save the cache
+      shell: bash
+      env:
+        SAVE: ${{ inputs.save-cache }}
+      run: echo "SAVE_RUST_CACHE=$SAVE" >> "$GITHUB_ENV"
+
     - name: Cache Rust build
+      id: cache
       if: inputs.cache-key != ''
       uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       with:
         workspaces: "./src-tauri -> target"
-        cache-on-failure: true
+        save-if: ${{ env.SAVE_RUST_CACHE == 'true' && github.ref == 'refs/heads/main' }}
         shared-key: ${{ inputs.cache-key }}

@@ -1,0 +1,106 @@
+name: Install Linux system packages
+description: >-
+  Install Ubuntu packages, by default the WebKitGTK, tray and SVG libraries
+  Tauri builds against. They are kept in the Actions cache for as long as the
+  runner image stays the same, so a run does not normally depend on an Ubuntu
+  mirror: one that answered slowly once held a job here for half an hour.
+
+inputs:
+  packages:
+    description: The packages, in place of what Tauri builds against
+    required: false
+    default: libayatana-appindicator3-dev librsvg2-dev libwebkit2gtk-4.1-dev
+  extra:
+    description: Packages to install besides those
+    required: false
+    default: ""
+  recommended:
+    description: >-
+      "true" to install what these packages recommend as well, for a job that
+      makes an AppImage: it takes in the GStreamer plugins it finds installed,
+      and the ones that show video with OpenGL are only recommended
+    required: false
+    default: "false"
+  cache:
+    description: >-
+      Whether to use the package cache. "false" where the result is released:
+      apt checks the signature of what it downloads, and dpkg does not check
+      the packages in the cache.
+    required: false
+    default: "true"
+
+runs:
+  using: composite
+  steps:
+    # A package has to match the libraries that come with the image, so an image
+    # update starts a new cache entry.
+    - name: Name the package cache
+      id: key
+      shell: bash
+      env:
+        PACKAGES: ${{ inputs.packages }} ${{ inputs.extra }}
+        RECOMMENDED: ${{ inputs.recommended }}
+      run: |
+        echo "packages=$PACKAGES" >> "$GITHUB_OUTPUT"
+        if [ "$RECOMMENDED" = true ]; then PACKAGES+=" and recommended"; fi
+        echo "key=apt-$ImageOS-$ImageVersion-$RUNNER_ARCH-$(echo "$PACKAGES" | sha256sum | cut -c1-12)" >> "$GITHUB_OUTPUT"
+
+    - name: Restore the packages
+      id: cache
+      if: inputs.cache == 'true'
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/apt-packages
+        key: ${{ steps.key.outputs.key }}
+
+    - name: Install the packages
+      shell: bash
+      env:
+        PACKAGES: ${{ steps.key.outputs.packages }}
+        RECOMMENDED: ${{ inputs.recommended }}
+        HIT: ${{ steps.cache.outputs.cache-hit }}
+      run: |
+        set -euo pipefail
+        # Indexing the manual pages takes longer than installing the packages.
+        sudo rm -f /var/lib/man-db/auto-update
+        if [ "$HIT" = true ] && sudo dpkg --install ~/apt-packages/*.deb > "$RUNNER_TEMP/dpkg.log" 2>&1; then
+          exit 0
+        fi
+        mkdir -p ~/apt-packages/partial
+        read -ra packages <<< "$PACKAGES"
+        # A mirror can answer and still be too slow to be of use, so each attempt
+        # has a time limit and the next one asks another mirror. The image reads
+        # its mirrors from this file.
+        if [ "$RUNNER_ARCH" = ARM64 ]; then
+          mirrors=("" http://ports.ubuntu.com/ubuntu-ports/ http://mirrors.ocf.berkeley.edu/ubuntu-ports/)
+        else
+          mirrors=("" http://archive.ubuntu.com/ubuntu/ http://mirrors.edge.kernel.org/ubuntu/)
+        fi
+        options=(-o Acquire::Retries=2 -o Acquire::http::Timeout=10)
+        limit=300
+        if [ "$RECOMMENDED" != true ]; then
+          options+=(--no-install-recommends)
+          limit=75
+        fi
+        for mirror in "${mirrors[@]}"; do
+          if [ -n "$mirror" ]; then
+            echo "::warning::Installing the system packages failed; asking $mirror instead"
+            echo "$mirror" | sudo tee /etc/apt/apt-mirrors.txt
+            sudo dpkg --configure -a || true
+          fi
+          if sudo timeout 40 apt-get "${options[@]}" update \
+            && sudo timeout "$limit" apt-get "${options[@]}" -o Dir::Cache::archives="$HOME/apt-packages" \
+              --fix-broken install --yes "${packages[@]}"; then
+            sudo rm -rf ~/apt-packages/partial ~/apt-packages/lock
+            sudo chown -R "$USER" ~/apt-packages
+            exit 0
+          fi
+        done
+        exit 1
+
+    - name: Keep the packages for later runs
+      if: inputs.cache == 'true' && steps.cache.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/apt-packages
+        key: ${{ steps.key.outputs.key }}

@@ -18,8 +18,8 @@ test("the shared Android build forwards the source Cargo config through both com
   );
 });
 
-test("CI and the release build Android only through the shared action", () => {
-  for (const workflow of ["ci.yml", "release.yml"]) {
+test("The rehearsal and the release build Android only through the shared action", () => {
+  for (const workflow of ["rehearsal.yml", "release.yml"]) {
     const text = read(`../.github/workflows/${workflow}`);
     assert.match(text, /uses: \.\/\.github\/actions\/build-android-apk\n/, workflow);
     assert.doesNotMatch(text, /tauri android build/, `${workflow}: bypasses the shared build`);

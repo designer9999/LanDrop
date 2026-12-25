@@ -1,0 +1,168 @@
+name: Release rehearsal
+
+# The thorough and slow part of the checks, which nobody waits for. After a
+# merge it does what a release would do up to signing and uploading: the same
+# compile and bundle commands with the same compiler profile on the same runner
+# images, and the Android build with its checks. It also runs the Rust checks on
+# each platform itself, with the compiler its release is built with. ci.yml has
+# the checks a pull request waits for, and says why these are not among them.
+#
+# A pull request runs it only when it changes the dependencies, or something that
+# nothing in ci.yml exercises. For any other branch, start it by hand.
+#
+# These builds use no Cargo cache. Release builds start without one too, and what
+# they would keep takes the room of the caches that make ci.yml quick.
+on:
+  push:
+    branches:
+      - main
+    paths-ignore:
+      - "**/*.md"
+      - docs/**
+  pull_request:
+    paths:
+      - .github/actions/build-android-apk/**
+      - .github/actions/package-desktop/**
+      - .github/actions/setup-android/**
+      - .github/workflows/rehearsal.yml
+      - src-tauri/.cargo/**
+      - src-tauri/Cargo.lock
+      - src-tauri/Cargo.toml
+      - src-tauri/Info.plist
+      - src-tauri/gen/android/**
+      - src-tauri/icons/**
+      - src-tauri/tauri*.conf.json
+      - src-tauri/windows/**
+  schedule:
+    # Runner images and the tools the bundlers download change without a commit.
+    - cron: "17 4 * * 0"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rehearsal-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  # Linux uses ubuntu-22.04 because the release is built there, so that the
+  # AppImage and .deb run on glibc 2.35 and newer. Only the Intel macOS
+  # cross-build, signing and upload are left to the release itself.
+  package:
+    name: Package (${{ matrix.os }}, unsigned)
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - windows-latest
+          - macos-latest
+          - ubuntu-22.04
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Linux system packages
+        if: runner.os == 'Linux'
+        uses: ./.github/actions/setup-linux-deps
+        with:
+          extra: patchelf
+          recommended: "true"
+
+      - name: Set up Node.js, pnpm and dependencies
+        uses: ./.github/actions/setup-node-pnpm
+
+      - name: Set up Rust
+        uses: ./.github/actions/setup-rust
+
+      - name: Compile and bundle without signing
+        uses: ./.github/actions/package-desktop
+
+  android:
+    name: Android (arm64, unsigned)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js, pnpm and dependencies
+        uses: ./.github/actions/setup-node-pnpm
+
+      - name: Set up the Android toolchain
+        id: android
+        uses: ./.github/actions/setup-android
+
+      - name: Set up Rust
+        uses: ./.github/actions/setup-rust
+        with:
+          targets: aarch64-linux-android
+
+      # The same build, lint, unit-test and alignment steps the release runs,
+      # without signing material. Only signing and upload remain release-only.
+      - name: Build and check the unsigned APK
+        uses: ./.github/actions/build-android-apk
+        with:
+          ndk-path: ${{ steps.android.outputs.ndk-path }}
+
+  rust:
+    name: Rust (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - windows-latest
+          - macos-latest
+          - ubuntu-24.04
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Linux system packages
+        if: runner.os == 'Linux'
+        uses: ./.github/actions/setup-linux-deps
+
+      - name: Set up Rust
+        uses: ./.github/actions/setup-rust
+
+      - name: Run Clippy
+        run: cargo clippy --manifest-path src-tauri/Cargo.toml --locked --all-targets --all-features -- -D warnings
+
+      - name: Run Rust tests
+        run: cargo test --manifest-path src-tauri/Cargo.toml --locked --all-targets --all-features
+
+  # Not a check: ci.yml packages only when these dependencies are cached.
+  package-cache:
+    name: Fill CI's packaging cache (${{ matrix.os }})
+    if: github.ref == 'refs/heads/main'
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - windows-latest
+          - ubuntu-22.04
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Compile what is not cached yet
+        uses: ./.github/actions/package-quick
+        with:
+          fill: "true"

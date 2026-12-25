@@ -3,8 +3,8 @@ description: >-
   Compile the desktop app and bundle its installers. With a release tag it also
   signs the updater artifacts and attaches everything to that tag's draft
   release. Without a tag it is a rehearsal: the same compile and bundle
-  commands, unsigned, with nothing uploaded. CI runs the rehearsal on every
-  push so a release does not package for the first time.
+  commands, unsigned, with nothing uploaded. rehearsal.yml runs it after every
+  merge so that a release does not package for the first time.
 
 # Why three steps instead of one tauri-action build:
 #
@@ -42,6 +42,13 @@ inputs:
     description: Rust target triple; empty builds for the runner's own platform
     required: false
     default: ""
+  quick:
+    description: >-
+      "true" for a rehearsal that leaves out what takes minutes whatever is in
+      the bundle: compressing the Windows installer, assembling the AppImage
+      from tools it downloads, and the disk image. Ignored for a release.
+    required: false
+    default: "false"
   signing-key:
     description: Tauri updater private key (release only)
     required: false
@@ -94,8 +101,18 @@ runs:
       shell: bash
       env:
         TARGET: ${{ inputs.target }}
+        QUICK: ${{ inputs.quick }}
         TAURI_BUNDLER_DMG_IGNORE_CI: "true"
-      run: pnpm tauri bundle --no-sign ${TARGET:+--target "$TARGET"}
+      run: |
+        options=()
+        if [ "$QUICK" = true ]; then
+          case "$RUNNER_OS" in
+            Windows) options=(--bundles nsis --config '{"bundle":{"windows":{"nsis":{"compression":"none"}}}}') ;;
+            Linux) options=(--bundles deb) ;;
+            macOS) options=(--bundles app) ;;
+          esac
+        fi
+        pnpm tauri bundle --no-sign ${TARGET:+--target "$TARGET"} "${options[@]}"
 
     # Stay on v0.6.2: v1 renames the updater assets that the publish job in
     # release.yml matches by exact name.

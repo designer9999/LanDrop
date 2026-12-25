@@ -1,8 +1,8 @@
 name: Set up the Android toolchain
 description: >-
   Install the JDK, Android SDK packages and NDK that build the Tauri Android
-  project. CI and the release workflow share this file so both use the same
-  versions. It handles no signing material.
+  project. The release and its rehearsal share this file so that both use the
+  same versions. It handles no signing material.
 
 outputs:
   ndk-path:

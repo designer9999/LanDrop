@@ -7,9 +7,24 @@ description: >-
 runs:
   using: composite
   steps:
-    # pnpm goes first: setup-node asks it for the store path it caches.
+    # pnpm goes first: setup-node asks it for the store path it caches. The npm
+    # of the runner image fetches the pinned release. Its install script is left
+    # out: it only moves the program to where npm looks for it, which takes ten
+    # seconds on Windows, and the program can be put on the PATH where it is.
     - name: Install pnpm
-      uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      shell: bash
+      run: |
+        set -euo pipefail
+        release=$(sed -n 's/^ *"packageManager": "\(pnpm@[0-9]*\.[0-9]*\.[0-9]*\)".*/\1/p' package.json)
+        if [ -z "$release" ]; then
+          echo "package.json must pin an exact pnpm release in packageManager" >&2
+          exit 1
+        fi
+        cd "$RUNNER_TEMP"
+        npm install --prefix pnpm --ignore-scripts --no-audit --no-fund --loglevel=error "$release"
+        folder=$(cd pnpm/node_modules/@pnpm/exe.* && pwd)
+        if [ "$RUNNER_OS" = Windows ]; then folder=$(cygpath -w "$folder"); fi
+        echo "$folder" >> "$GITHUB_PATH"
 
     - name: Install Node.js
       uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0

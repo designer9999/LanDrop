@@ -1,0 +1,87 @@
+name: Check that the app packages
+description: >-
+  Compile the app with a quick compiler profile and bundle it, from a cache of
+  its compiled dependencies. That takes about two minutes. Without the cache it
+  takes six, so CI then leaves it out and points at the release rehearsal,
+  which packages with a release's own profile and also fills this cache.
+
+inputs:
+  fill:
+    description: >-
+      "true" to compile the dependencies when they are not in the cache, and to
+      do nothing when they are
+    required: false
+    default: "false"
+  require-cache:
+    description: >-
+      "true" to fail when the dependencies are not in the cache, for a run at a
+      time when they have to be: otherwise nobody would notice that packaging
+      is never checked
+    required: false
+    default: "false"
+
+runs:
+  using: composite
+  steps:
+    # What is packaged only has to compile and link. The cache is keyed on every
+    # Cargo setting in the environment, so all of them are set here: the workflow
+    # that fills it and the one that uses it have to agree on them.
+    - name: Use a quick compiler profile
+      shell: bash
+      run: |
+        {
+          echo "CARGO_TERM_COLOR=always"
+          echo "CARGO_PROFILE_DEV_DEBUG=0"
+          echo "CARGO_PROFILE_RELEASE_LTO=off"
+          echo "CARGO_PROFILE_RELEASE_OPT_LEVEL=0"
+          echo "CARGO_PROFILE_RELEASE_CODEGEN_UNITS=256"
+          # Microsoft's linker takes several times as long as the one Rust brings.
+          if [ "$RUNNER_OS" = Windows ]; then
+            echo "CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=rust-lld"
+          fi
+        } >> "$GITHUB_ENV"
+
+    - name: Set up Rust
+      id: rust
+      uses: ./.github/actions/setup-rust
+      with:
+        components: ""
+        cache-key: packaging
+        save-cache: ${{ inputs.fill }}
+
+    - name: Decide whether to package
+      id: decide
+      shell: bash
+      env:
+        CACHED: ${{ steps.rust.outputs.cache-hit }}
+        FILL: ${{ inputs.fill }}
+        REQUIRE: ${{ inputs.require-cache }}
+      run: |
+        if [ "$FILL" = true ]; then
+          if [ "$CACHED" = true ]; then run=false; else run=true; fi
+        elif [ "$CACHED" = true ]; then
+          run=true
+        elif [ "$REQUIRE" = true ]; then
+          echo "::error title=Not packaged::The compiled dependencies should be cached by now. Look for what differs between this job and the one in rehearsal.yml that fills the cache."
+          exit 1
+        else
+          run=false
+          echo "::notice title=Not packaged::The compiled dependencies are not cached: they changed, or main has not built them yet. The release rehearsal checks the packaging."
+        fi
+        echo "run=$run" >> "$GITHUB_OUTPUT"
+
+    - name: Install Linux system packages
+      if: steps.decide.outputs.run == 'true' && runner.os == 'Linux'
+      uses: ./.github/actions/setup-linux-deps
+      with:
+        extra: patchelf
+
+    - name: Set up Node.js, pnpm and dependencies
+      if: steps.decide.outputs.run == 'true'
+      uses: ./.github/actions/setup-node-pnpm
+
+    - name: Compile and bundle without signing
+      if: steps.decide.outputs.run == 'true'
+      uses: ./.github/actions/package-desktop
+      with:
+        quick: "true"

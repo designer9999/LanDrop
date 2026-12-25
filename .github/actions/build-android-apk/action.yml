@@ -2,9 +2,9 @@ name: Build and check the unsigned Android APK
 description: >-
   Build the arm64 release APK without any signing material, run Android lint
   and the JVM unit tests, and verify the 16 KB ELF alignment of every packaged
-  library. CI runs these steps on every push and the release workflow runs the
-  same steps before it signs, so a release never compiles Android for the
-  first time.
+  library. rehearsal.yml runs these steps after every merge and the release
+  workflow runs the same steps before it signs, so a release never compiles
+  Android for the first time.
 
 inputs:
   ndk-path:

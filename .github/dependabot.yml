@@ -1,4 +1,8 @@
 version: 2
+# One pull request per ecosystem for the minor and patch updates, each ecosystem
+# on a day of its own. One per package, all on one day, once opened seventeen
+# in two minutes: the last of them waited an hour for runners. A major update
+# still comes on its own, because it can need changes.
 updates:
   # "npm" is Dependabot's name for the JavaScript ecosystem; it reads
   # package.json and updates pnpm-lock.yaml.
@@ -6,17 +10,12 @@ updates:
     directory: /
     schedule:
       interval: weekly
+      day: monday
     groups:
-      tauri-javascript:
-        patterns:
-          - "@tauri-apps/*"
-      frontend:
-        patterns:
-          - "@sveltejs/*"
-          - "@tailwindcss/*"
-          - "svelte"
-          - "tailwindcss"
-          - "vite"
+      javascript:
+        update-types:
+          - minor
+          - patch
     ignore:
       # TypeScript 7 is the native compiler and does not yet expose a stable
       # tooling API. Svelte and other embedded-language tooling stays on
@@ -25,18 +24,19 @@ updates:
       - dependency-name: typescript
         update-types:
           - version-update:semver-major
-    open-pull-requests-limit: 10
+    open-pull-requests-limit: 5
 
   - package-ecosystem: cargo
     directory: /src-tauri
     schedule:
       interval: weekly
+      day: wednesday
     groups:
-      tauri-rust:
-        patterns:
-          - "tauri"
-          - "tauri-*"
-    open-pull-requests-limit: 10
+      rust:
+        update-types:
+          - minor
+          - patch
+    open-pull-requests-limit: 5
 
   # There is deliberately no "gradle" entry. src-tauri/gen/android is generated
   # from Tauri's Android template: its Gradle wrapper, Android Gradle Plugin,
@@ -51,11 +51,19 @@ updates:
       - /
       - /.github/actions/build-android-apk
       - /.github/actions/package-desktop
+      - /.github/actions/package-quick
       - /.github/actions/setup-android
+      - /.github/actions/setup-linux-deps
       - /.github/actions/setup-node-pnpm
       - /.github/actions/setup-rust
     schedule:
       interval: weekly
+      day: friday
+    groups:
+      actions:
+        update-types:
+          - minor
+          - patch
     ignore:
       # tauri-action 1.x renames the updater assets. The publish job in
       # release.yml and scripts/Build-UpdaterManifest.mjs expect the 0.6 names

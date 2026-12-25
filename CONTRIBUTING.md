@@ -99,13 +99,25 @@ cargo test --manifest-path src-tauri/Cargo.toml --locked --all-targets --all-fea
 - `pnpm verify` runs `pnpm check` (svelte-check), `pnpm lint` (ESLint),
   `pnpm format:check` (Prettier), `pnpm test` (Vitest), `pnpm test:scripts` and
   `pnpm build`.
-- `pnpm test:scripts` runs the `scripts/*.test.mjs` tests, which guard the release
+- `pnpm test:scripts` runs the `scripts/**/*.test.mjs` tests, which guard the release
   scripts and repository invariants: one version across the manifests, the Node.js and
   pnpm pins, release notes whose links resolve, the Android launcher icons, and the
   16 KB Android build flags.
-- CI runs the frontend checks and the dependency audit on Linux, the three `cargo`
-  commands on Windows, macOS and Linux, and also packages the desktop apps and builds
-  the Android APK.
+- **CI** is what a pull request waits for, and is kept under three minutes. It runs the
+  frontend checks, the page speed check, both dependency audits, Clippy for Linux,
+  Windows and Android, and the Rust tests on Linux and Windows. Where it can, it
+  compiles on Linux for ARM, whose runners are the fastest; the Windows tests are built
+  there with the GNU toolchain and run on Windows. It also packages the Windows
+  installer and the `.deb` with a quick compiler profile, unless the dependencies
+  changed.
+- **Release rehearsal** has the slow rest: packaging on every platform with the release
+  profile, the Android APK with its checks, and the `cargo` commands on Windows, macOS
+  and Linux x64 themselves. It runs after a merge, once a week, and on a pull request
+  that changes the Rust dependencies, the packaging or the Android project. Start it by
+  hand (**Actions → Release rehearsal → Run workflow**) for a change that could break
+  macOS.
+- Only runs on `main` save the Cargo caches; every other run restores them. A cache a
+  pull request saves can be used by nothing else, and pushes the shared ones out.
 - The Rust dependency audit needs `cargo-audit` 0.22.2:
 
   ```bash
@@ -133,7 +145,7 @@ skip signing:
 pnpm tauri build --no-sign
 ```
 
-CI rehearses release packaging the same way on Windows, macOS and Ubuntu 22.04.
+The release rehearsal packages the same way on Windows, macOS and Ubuntu 22.04.
 
 Android arm64 APK, unsigned. This needs JDK 17 or later, Android SDK platform 36 and
 NDK r27, with `NDK_HOME` pointing at the NDK. Gradle 9.9, the Android Gradle Plugin
@@ -148,9 +160,31 @@ package root, where Cargo does not find `src-tauri/.cargo/config.toml`; the expl
 absolute `--config` applies the 16 KB page-size linker flags to both compilations. A
 successful compile is not enough: the packaged APK must pass the ELF check in
 `scripts/Verify-AndroidElfAlignment.mjs`, and the release also checks
-`zipalign -c -P 16`. CI runs this build, Android lint, the JVM unit tests and the ELF
-check on every push; see [docs/release/process.md](docs/release/process.md). Android
+`zipalign -c -P 16`. The release rehearsal runs this build, Android lint, the JVM unit
+tests and the ELF check; see [docs/release/process.md](docs/release/process.md). Android
 specifics are in [docs/architecture/android.md](docs/architecture/android.md).
+
+## Speed
+
+A click shows what it opens, readable, within 100 ms; closing something counts as
+opening what is behind it. Opening means drawing, so the work that makes a page is kept
+to what is on screen: a conversation makes the messages in view first and the others
+when those are painted, and controls that only show under the pointer are made when it
+gets there. A page does not fade in, and a dialog, drawer or menu starts its motion
+almost open.
+
+`scripts/perf/Measure-ViewSpeed.mjs` clicks through the app in Chrome, with ten thousand
+messages in one conversation, and times every page. It needs the optimised build of the
+demo; the development server is several times slower than the app:
+
+```bash
+pnpm exec vite build --mode demo --outDir ../landrop-demo
+node scripts/perf/Measure-ViewSpeed.mjs ../landrop-demo --budget 100
+```
+
+`--compare <folder>` runs a second build in turn with the first, which is how to tell a
+change from a busy computer; `--cpu 4` slows the page down to a quarter. CI runs it on
+every pull request.
 
 ## Design system
 

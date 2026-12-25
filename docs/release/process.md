@@ -31,8 +31,12 @@ the workflow does, and which parts are exercised before a tag exists.
 
    Verification records for a release go in `docs/releases/verification/`.
 
-3. **Green CI on `main`** for the commit you will tag. Run the commands in
-   [CONTRIBUTING.md](../../CONTRIBUTING.md) locally first.
+3. **Green CI and Release rehearsal on `main`** for the commit you will tag. The
+   rehearsal starts by itself after a merge and takes up to a quarter of an hour. It
+   does not when only documentation changed, such as the release notes: then the run of
+   the last commit before that counts. A macOS job that "was not acquired by Runner"
+   found no free machine at GitHub and says nothing about the code: use **Re-run failed
+   jobs**. Run the commands in [CONTRIBUTING.md](../../CONTRIBUTING.md) locally first.
 
 4. **Tag and push** an annotated tag on that commit:
 
@@ -56,7 +60,7 @@ verify -> prepare-release -+-> build-desktop: Windows        -+-> publish-releas
 
 | Job | What it does |
 | --- | --- |
-| `verify` | Checks that the tag is on `main`, that tag and manifest versions agree and that the release notes render. Then runs the full frontend and Rust verification and both dependency audits. It restores the Rust cache that CI's `rust` job saves on `main` for the same commands |
+| `verify` | Checks that the tag is on `main`, that tag and manifest versions agree and that the release notes render. Then runs the full frontend and Rust verification and both dependency audits. It runs on the ARM Linux runner whose Rust cache CI saves on `main`; the tests on each platform have run in the release rehearsal |
 | `prepare-release` | Creates a draft release with the rendered notes |
 | `build-desktop` | One job per target, all at the same time: Windows, macOS arm64, macOS x64 and Linux. Each compiles, bundles, signs its updater bundle and uploads its bundles and `.sig` files to the draft. None of them writes `latest.json`. Both macOS jobs run on the arm64 `macos-latest` image; the x64 build cross-compiles there |
 | `build-android` | Builds, checks, signs and uploads the arm64 APK, next to the desktop builds. Runs only when the repository variable `ENABLE_ANDROID_RELEASE` is exactly `true` |
@@ -156,8 +160,8 @@ Closing that gap needs a separate signing job and is listed in the
 
 ### Android
 
-The Android job and CI share the same build steps (see below). On top of them the
-release:
+The Android job and the release rehearsal share the same build steps (see below). On top
+of them the release:
 
 - refuses to start unless all five signing secrets are present and the expected
   certificate is not the revoked one;
@@ -196,16 +200,20 @@ boundary. This handles the AndroidX libraries described by the
 [Android alignment guide, example 4](https://developer.android.com/guide/practices/page-sizes).
 `zipalign -c -P 16` checks the archive. A test keeps the `--config` argument from being dropped.
 
-## What CI already exercises
+## What has run before a tag exists
 
 The workflows share composite actions under `.github/actions/`, so most of a release
-has run on every push before a tag exists.
+has run before it is tagged, in two workflows. [CI](../../.github/workflows/ci.yml) is
+what a pull request waits for and stays under three minutes. The
+[release rehearsal](../../.github/workflows/rehearsal.yml) takes up to a quarter of an
+hour and runs after a merge to `main`, on pull requests that change the packaging, the
+Android project or the Rust dependencies, once a week, and when it is started by hand.
 
-| Part of the release | Run by CI on every push |
+| Part of the release | Run by |
 | --- | --- |
-| Frontend and Rust verification, both audits, version agreement, release-notes rendering | Yes |
-| Android: toolchain setup, unsigned APK build, lint, JVM unit tests, ELF 16 KB check | Yes, the same action the release uses; CI also runs Clippy for the Android target |
-| Desktop: compile and bundle on Windows, macOS (arm64) and Ubuntu 22.04 | Yes, unsigned (`tauri bundle --no-sign`) |
+| Frontend and Rust verification, both audits, version agreement, release-notes rendering | CI. It compiles Rust on Linux for ARM and runs the tests there and on Windows; the rehearsal repeats them on Windows, macOS and Linux x64 with the compiler each release is built with |
+| Android: toolchain setup, unsigned APK build, lint, JVM unit tests, ELF 16 KB check | The rehearsal, with the same action the release uses; CI runs Clippy for the Android target |
+| Desktop: compile and bundle on Windows, macOS (arm64) and Ubuntu 22.04 | The rehearsal, unsigned (`tauri bundle --no-sign`); CI makes the Windows installer and the `.deb` with a quick compiler profile |
 | macOS Intel cross-build | No |
 | Building `latest.json` | The script's tests compare it with the published v2.1.0 manifest |
 | Deciding whether to re-run a run that lost a job to runner starvation | The script's tests use the job list of the v2.1.0 run; the re-run itself is not exercised |

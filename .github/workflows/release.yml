@@ -45,15 +45,18 @@ env:
 #
 # Tool versions are not repeated here: Node.js comes from .nvmrc, pnpm from
 # packageManager in package.json, Rust from rust-toolchain.toml, and the Android
-# toolchain from .github/actions/setup-android. CI runs the same composite
-# actions on every push; it runs package-desktop without a tag, which compiles
-# and bundles but does not sign or upload.
+# toolchain from .github/actions/setup-android. rehearsal.yml runs the same
+# composite actions after every merge; it runs package-desktop without a tag,
+# which compiles and bundles but does not sign or upload.
 
 jobs:
   verify:
     name: Verify release source
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 45
+    env:
+      # As in ci.yml: the Cargo cache is keyed on it.
+      CARGO_PROFILE_DEV_DEBUG: "0"
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -79,27 +82,22 @@ jobs:
           node scripts/Verify-ManifestVersions.mjs --tag "$RELEASE_TAG"
           node scripts/Format-ReleaseNotes.mjs --tag "$RELEASE_TAG" --output "$RUNNER_TEMP/release-notes.md"
 
-      # The same key as the ubuntu-24.04 entry of the "rust" job in ci.yml,
-      # which runs the same Clippy and test commands on main. A tag can restore
-      # caches saved on main, so verification compiles incrementally. Only this
-      # check job shares CI's cache; the jobs that sign keep their own.
+      # The runner and key of the Linux entry of the "lint" job in ci.yml, whose
+      # cache a tag can restore from main. Only this check job shares CI's
+      # cache; the jobs that sign compile everything themselves. The tests ran
+      # on every platform the release is for in rehearsal.yml.
       - name: Set up Rust
         uses: ./.github/actions/setup-rust
         with:
-          cache-key: tauri-ubuntu-24.04
+          cache-key: lint-Linux
 
-      - name: Install Linux system dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y \
-            libayatana-appindicator3-dev \
-            librsvg2-dev \
-            libwebkit2gtk-4.1-dev
+      - name: Install Linux system packages
+        uses: ./.github/actions/setup-linux-deps
 
       - name: Verify frontend
         run: |
           pnpm verify
-          node --test "scripts/*.test.mjs"
+          node --test "scripts/**/*.test.mjs"
           pnpm audit --audit-level=high
 
       - name: Verify Rust
@@ -176,12 +174,12 @@ jobs:
             target: x86_64-apple-darwin
             cache-key: tauri-macos-x64
           # Deliberately the oldest supported image: the AppImage and .deb then
-          # run on glibc 2.35 and newer. The "package" job in ci.yml compiles
-          # and bundles on this image on every push. GitHub retires its oldest
-          # Ubuntu image some time after a new LTS image arrives; when
-          # ubuntu-22.04 is withdrawn, move this entry and that CI matrix entry
-          # to the next oldest image and state the new minimum glibc in the
-          # release notes.
+          # run on glibc 2.35 and newer. The "package" jobs in ci.yml and
+          # rehearsal.yml compile and bundle on this image too. GitHub retires
+          # its oldest Ubuntu image some time after a new LTS image arrives;
+          # when ubuntu-22.04 is withdrawn, move this entry and theirs to the
+          # next oldest image and state the new minimum glibc in the release
+          # notes.
           - name: Linux
             runner: ubuntu-22.04
             cache-key: tauri-linux
@@ -193,15 +191,13 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install Linux system dependencies
+      - name: Install Linux system packages
         if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y \
-            libayatana-appindicator3-dev \
-            librsvg2-dev \
-            libwebkit2gtk-4.1-dev \
-            patchelf
+        uses: ./.github/actions/setup-linux-deps
+        with:
+          extra: patchelf
+          recommended: "true"
+          cache: "false"
 
       - name: Set up Node.js, pnpm and dependencies
         uses: ./.github/actions/setup-node-pnpm
@@ -318,8 +314,8 @@ jobs:
           targets: aarch64-linux-android
           cache-key: tauri-android
 
-      # Build, lint, unit tests and the 16 KB ELF check: the same steps CI runs
-      # on every push. No signing material is present while they run.
+      # Build, lint, unit tests and the 16 KB ELF check: the same steps as in
+      # rehearsal.yml. No signing material is present while they run.
       - name: Build and check the unsigned APK
         uses: ./.github/actions/build-android-apk
         with:
