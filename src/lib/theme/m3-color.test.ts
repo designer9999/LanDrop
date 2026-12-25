@@ -16,7 +16,7 @@ registerHooks({
     }
   },
 });
-const { DEFAULT_THEME, PRESETS, PRESET_COLORS, VARIANT_INFO, generateColorTokens } =
+const { DEFAULT_THEME, PRESETS, PRESET_COLORS, VARIANT_INFO, accentColors, generateColorTokens } =
   await import("./m3-color");
 
 /** WCAG 2 relative luminance of a `#rrggbb` colour. */
@@ -149,6 +149,17 @@ describe("generateColorTokens", () => {
     const purple = generateColorTokens("#6750A4", "tonalSpot", false);
     const orange = generateColorTokens("#D97706", "tonalSpot", false);
     expect(purple.success).not.toBe(orange.success);
+  });
+});
+
+describe("accentColors", () => {
+  it("previews every variant in the colours the whole palette would have", () => {
+    for (const { id } of VARIANT_INFO) {
+      for (const isDark of [true, false]) {
+        const { primary, secondary, tertiary } = generateColorTokens("#0D9488", id, isDark);
+        expect(accentColors("#0D9488", id, isDark), id).toEqual([primary, secondary, tertiary]);
+      }
+    }
   });
 });
 

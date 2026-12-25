@@ -16,20 +16,20 @@ function dayKey(date: Date): string {
 }
 
 /**
- * Date and time formats in the user's locale, made once: `toLocale…String`
- * builds a new formatter on every call, and every bubble on the page formats
- * its time.
+ * Date and time formats in the user's locale, each made once, when first
+ * used: `toLocale…String` builds a new formatter on every call, and every
+ * bubble on the page formats its time.
  */
-const formats = new Map<string, Intl.DateTimeFormat>();
-function format(date: Date, options: Intl.DateTimeFormatOptions): string {
-  const key = JSON.stringify(options);
-  let formatter = formats.get(key);
-  if (!formatter) {
-    formatter = new Intl.DateTimeFormat(undefined, options);
-    formats.set(key, formatter);
-  }
-  return formatter.format(date);
+function formatter(options: Intl.DateTimeFormatOptions): (date: Date) => string {
+  let format: Intl.DateTimeFormat | undefined;
+  return (date) => (format ??= new Intl.DateTimeFormat(undefined, options)).format(date);
 }
+const time = formatter({ hour: "2-digit", minute: "2-digit" });
+const weekday = formatter({ weekday: "long" });
+const weekdayShort = formatter({ weekday: "short" });
+const dayAndMonth = formatter({ day: "numeric", month: "long" });
+const dayAndMonthShort = formatter({ day: "numeric", month: "short" });
+const fullDate = formatter({ day: "numeric", month: "long", year: "numeric" });
 
 export function dateLabel(date: Date, now: Date = new Date()): string {
   const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
@@ -37,13 +37,8 @@ export function dateLabel(date: Date, now: Date = new Date()): string {
   const diffDays = Math.round((today.getTime() - day.getTime()) / 86_400_000);
   if (diffDays === 0) return "Today";
   if (diffDays === 1) return "Yesterday";
-  if (diffDays > 1 && diffDays < 7) return format(date, { weekday: "long" });
-  return format(
-    date,
-    date.getFullYear() === now.getFullYear()
-      ? { day: "numeric", month: "long" }
-      : { day: "numeric", month: "long", year: "numeric" },
-  );
+  if (diffDays > 1 && diffDays < 7) return weekday(date);
+  return date.getFullYear() === now.getFullYear() ? dayAndMonth(date) : fullDate(date);
 }
 
 function joins(a: MessageEntry | undefined, b: MessageEntry | undefined): boolean {
@@ -185,7 +180,7 @@ export function trackArrivals(
 export function formatTime(timestamp: string): string {
   const date = new Date(timestamp);
   if (!Number.isFinite(date.getTime())) return "";
-  return format(date, { hour: "2-digit", minute: "2-digit" });
+  return time(date);
 }
 
 /** Compact relative time for conversation lists: "14:05", "Yesterday", "Mon", "12 Mar". */
@@ -196,6 +191,5 @@ export function formatListTime(timestamp: string, now: Date = new Date()): strin
   if (label === "Today") return formatTime(timestamp);
   if (label === "Yesterday") return label;
   const diffDays = (now.getTime() - date.getTime()) / 86_400_000;
-  if (diffDays < 7) return format(date, { weekday: "short" });
-  return format(date, { day: "numeric", month: "short" });
+  return diffDays < 7 ? weekdayShort(date) : dayAndMonthShort(date);
 }

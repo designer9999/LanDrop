@@ -61,7 +61,9 @@ it uses (the chat controller, the autosave, the history writer, the updater).
 1. `app/restore.ts` reads `app-state.json` and the history database side by side
    and hydrates the state. A snapshot of another version, or one that cannot be
    parsed, gives the defaults. A file that cannot be read right now is not saved over
-   for the session.
+   for the session. The content area stays empty until this is done (`restored` in the
+   app state): an app without conversations is a new one only then, and gets the welcome
+   card.
 2. Listeners for notification clicks and every backend event are registered.
 3. The status and the receive folders are read.
 4. `start_lan_service` starts discovery. If it cannot (the port is taken), the
@@ -120,11 +122,13 @@ File locations and recovery are in [storage.md](storage.md).
 
 ## Rendering a conversation
 
-`features/chat/MessageList.svelte` renders a window of the newest 50 messages and adds
-30 at a time as the reader nears either end, letting the far end go past 300
+`features/chat/MessageList.svelte` renders a window of the newest 50 messages, the ones
+in view first and the others once those are painted. It adds 30 at a time as the reader
+nears either end, letting the far end go past 300
 (`render-window.ts`, anchored by message ID so nothing jumps);
 search, reveal, jump-to-latest, the unread divider and keyboard focus reach any
-message. `lib/chat/timeline.ts` lays out date separators, the unread divider and
+message. The quick actions beside a bubble are made when the pointer or the keyboard
+reaches its row. `lib/chat/timeline.ts` lays out date separators, the unread divider and
 bubble grouping. Message text is tokenised by `lib/chat/rich-text.ts` into plain text,
 links and code and rendered without HTML, so a peer cannot inject markup; search
 marks matches as text segments. Keyboard movement between messages is in `roving.ts`.
@@ -133,5 +137,6 @@ marks matches as text segments. Keyboard movement between messages is in `roving
 
 `?gallery` (`dev/Gallery.svelte`) shows every primitive; `?demo` (`dev/demo/`) runs the
 real app on a mocked backend with seeded conversations, including an in-memory history
-database. Both are imported only when `import.meta.env.DEV` is true. Their URL
-parameters are listed in [CONTRIBUTING.md](../../CONTRIBUTING.md#development-only-pages).
+database. Both are imported only when `import.meta.env.DEV` is true; the demo also in a
+`vite build --mode demo`, which the [speed check](../../CONTRIBUTING.md#speed) clicks
+through. Neither is in a production build. Their URL parameters are listed in [CONTRIBUTING.md](../../CONTRIBUTING.md#development-only-pages).

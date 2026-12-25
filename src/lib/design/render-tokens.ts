@@ -132,10 +132,14 @@ function motionCompositeDeclarations(): Declaration[] {
     }
   }
   for (const [name, value] of Object.entries({ ...transitionPairs, ...appMotion })) {
-    declarations.push([
-      `--app-motion-${name}`,
-      pair(`--md-sys-motion-duration-${value.duration}`, `--md-sys-motion-easing-${value.easing}`),
-    ]);
+    const motion = pair(
+      `--md-sys-motion-duration-${value.duration}`,
+      `--md-sys-motion-easing-${value.easing}`,
+    );
+    // The second time in an `animation` is its delay; a negative one starts it part of the way in.
+    const headStart =
+      "headStart" in value ? ` calc(-1 * var(--md-sys-motion-duration-${value.headStart}))` : "";
+    declarations.push([`--app-motion-${name}`, motion + headStart]);
   }
   return declarations;
 }

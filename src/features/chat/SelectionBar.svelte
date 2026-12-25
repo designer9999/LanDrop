@@ -24,7 +24,7 @@
   }
 </script>
 
-<header class="app-bar bg-secondary-container text-on-secondary-container enter-fade">
+<header class="app-bar bg-secondary-container text-on-secondary-container">
   <IconButton inherit title="Cancel selection" onclick={onclose}><Icon name="close" /></IconButton>
   <h2 class="flex-1 type-title-medium" role="status">{selected.length} selected</h2>
   {#if available.length}

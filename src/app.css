@@ -17,6 +17,8 @@
 @import "tailwindcss" source("./");
 @import "@fontsource-variable/roboto-flex";
 @import "@fontsource-variable/roboto-mono";
+/* A production build replaces this font by one with only the icons the app
+   uses: lib/design/icon-font.ts. */
 @import "material-symbols/rounded.css";
 @import "./lib/design/tokens.css";
 
@@ -519,8 +521,10 @@ body {
     app-enter-rise var(--app-motion-spring-fast-spatial) both,
     app-enter-fade var(--app-motion-spring-fast-effects) both;
 }
+/* Something laid over the page for a moment. Not for what a click opens: a
+   fade only keeps that from being read. */
 @utility enter-fade {
-  animation: app-enter-fade var(--app-motion-spring-default-effects) both;
+  animation: app-enter-fade var(--app-motion-spring-fast-effects) both;
 }
 @keyframes app-enter-rise {
   from {

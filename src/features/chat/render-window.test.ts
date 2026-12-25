@@ -4,7 +4,9 @@ import {
   edgeToExtend,
   extendDown,
   extendUp,
+  firstScreen,
   firstVisible,
+  growToward,
   includeIndex,
   latestRange,
   openRange,
@@ -47,6 +49,92 @@ describe("openRange", () => {
 
   it("does not reach before the oldest message", () => {
     expect(openRange(100, sizes, 0)).toEqual({ start: 0, end: 10 });
+  });
+});
+
+describe("firstScreen", () => {
+  const even = () => 50;
+
+  it("is the newest messages that fill the view", () => {
+    expect(firstScreen({ start: 50, end: 100 }, -1, 600, even)).toEqual({ start: 88, end: 100 });
+    // Three tall ones do as well as a dozen lines.
+    const tall = (index: number) => (index >= 97 ? 200 : 50);
+    expect(firstScreen({ start: 50, end: 100 }, -1, 600, tall)).toEqual({ start: 97, end: 100 });
+  });
+
+  it("starts just before the first unread when the view does, and fills it from there", () => {
+    expect(firstScreen({ start: 50, end: 100 }, 60, 600, even)).toEqual({ start: 58, end: 72 });
+    expect(firstScreen({ start: 60, end: 100 }, 60, 600, even)).toEqual({ start: 60, end: 72 });
+  });
+
+  it("starts at the first unread even when only the last one makes them fill the view", () => {
+    // Fifteen lines and then a tall one: the newest that fill the view would leave the first out.
+    const tallLast = (index: number) => (index === 99 ? 300 : 30);
+    expect(firstScreen({ start: 50, end: 100 }, 84, 600, tallLast)).toEqual({
+      start: 82,
+      end: 100,
+    });
+  });
+
+  it("shows the newest when the unread ones do not fill the view", () => {
+    expect(firstScreen({ start: 50, end: 100 }, 95, 600, even)).toEqual({ start: 88, end: 100 });
+  });
+
+  it("is the whole window when that is not enough to fill the view", () => {
+    expect(firstScreen({ start: 0, end: 4 }, -1, 600, even)).toEqual({ start: 0, end: 4 });
+    expect(firstScreen({ start: 0, end: 4 }, 1, 600, even)).toEqual({ start: 0, end: 4 });
+    expect(firstScreen({ start: 0, end: 0 }, -1, 600, even)).toEqual({ start: 0, end: 0 });
+  });
+});
+
+describe("growToward", () => {
+  it("adds older messages first and then newer ones, a few at a time", () => {
+    const target = { start: 80, end: 130 };
+    const steps = [{ start: 98, end: 110 }];
+    for (let next = steps[0]; ; steps.push(next)) {
+      const grown = growToward(next, target, 15);
+      if (grown === next) break;
+      next = grown;
+    }
+    expect(steps).toEqual([
+      { start: 98, end: 110 },
+      { start: 83, end: 110 },
+      { start: 80, end: 110 },
+      { start: 80, end: 125 },
+      { start: 80, end: 130 },
+    ]);
+  });
+
+  it("changes nothing in a window that reaches past the target", () => {
+    const wide = { start: 40, end: 140 };
+    expect(growToward(wide, { start: 80, end: 130 }, 15)).toBe(wide);
+  });
+
+  it("leaves a window alone that has been moved somewhere else", () => {
+    const oldest = { start: 0, end: 50 };
+    expect(growToward(oldest, { start: 9950, end: 10_000 }, 15)).toBe(oldest);
+  });
+
+  it("gets there when messages go or arrive on the way", () => {
+    const names = (count: number) => Array.from({ length: count }, (_, index) => `m${index}`);
+    for (const change of [
+      (ids: string[]) => ids.slice(0, -1),
+      (ids: string[]) => ids.slice(1),
+      (ids: string[]) => [...ids, "new"],
+    ]) {
+      let ids = names(100);
+      const opening = anchorOf(ids, { start: 50, end: 100 });
+      let window = anchorOf(ids, { start: 90, end: 100 });
+      ids = change(ids);
+      for (let step = 0; ; step += 1) {
+        expect(step).toBeLessThan(5);
+        const range = resolveAnchor(ids, window, sizes);
+        const next = growToward(range, resolveAnchor(ids, opening, sizes), 15);
+        if (next === range) break;
+        window = anchorOf(ids, next);
+      }
+      expect(resolveAnchor(ids, window, sizes)).toEqual(resolveAnchor(ids, opening, sizes));
+    }
   });
 });
 

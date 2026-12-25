@@ -97,6 +97,13 @@
   const unconfirmed = $derived(failed && describeSendFailure(message.error).kind === "unconfirmed");
 
   let bubbleEl: HTMLDivElement | undefined = $state();
+  /**
+   * The pointer has been over this row. Only then, or while the row is the
+   * list's Tab stop, are its quick actions made: they cannot be seen before,
+   * and making them for every row was a third of the time a conversation took
+   * to open.
+   */
+  let hovered = $state(false);
 
   function menuEntries() {
     return messageMenuEntries(message, app, chat);
@@ -141,6 +148,8 @@
   <MessageMeta {message} />
 {/snippet}
 
+<!-- The handler only prepares the quick actions; they are buttons of their own. -->
+<!-- svelte-ignore a11y_no_static_element_interactions -->
 <div
   class="row"
   class:row-sent={mine}
@@ -148,6 +157,10 @@
   class:selected
   class:row-first={position === "solo" || position === "first"}
   data-message-id={message.id}
+  onpointerenter={(event) => {
+    // A finger does not hover; a mouse and a pen do.
+    if (event.pointerType !== "touch") hovered = true;
+  }}
 >
   {#if selecting}
     <button
@@ -163,7 +176,7 @@
       <Icon name={selected ? "check_box" : "check_box_outline_blank"} filled={selected} />
     </button>
   {/if}
-  <div class="stack" inert={selecting}>
+  <div class="stack" class:stack-media={media.length > 0 && !message.deleted} inert={selecting}>
     <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
     <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
     <div
@@ -278,12 +291,14 @@
 
   {#if !selecting && !message.deleted && message.status !== "receiving"}
     <div class="actions">
-      <HoverActions
-        myReaction={message.reactions?.mine}
-        onreact={react}
-        onreply={reply}
-        onmore={(anchor) => menu.openAt(anchor, menuEntries())}
-      />
+      {#if hovered || current}
+        <HoverActions
+          myReaction={message.reactions?.mine}
+          onreact={react}
+          onreply={reply}
+          onmore={(anchor) => menu.openAt(anchor, menuEntries())}
+        />
+      {/if}
     </div>
   {/if}
 </div>
@@ -338,6 +353,12 @@
   }
   .row-sent .stack {
     align-items: flex-end;
+  }
+  /* Pictures set the bubble's width; a caption wraps under them. The width is
+     the stack's: a share of a stack as wide as its content would be nothing
+     until the picture is there, and the bubble would open when it loads. */
+  .stack-media {
+    inline-size: var(--app-bubble-media-width);
   }
 
   /* ── The bubble ── */
@@ -407,9 +428,8 @@
     border-start-end-radius: var(--_joined);
   }
 
-  /* Pictures set the bubble's width; a caption wraps under them. */
   .bubble-has-media {
-    inline-size: min(var(--app-bubble-media-width), 100%);
+    inline-size: 100%;
   }
   /* A few emoji on their own: no container. */
   .bubble-bare {
@@ -492,9 +512,18 @@
     margin-inline-end: var(--md-sys-measurement-space50);
   }
 
-  /* The quick actions show while the pointer or the focus is on the message. */
+  /* The quick actions show while the pointer or the focus is on the message.
+     Their room, three extra small icon buttons, is kept before they are made,
+     so that a bubble next to them does not change its width. */
   .actions {
     flex-shrink: 0;
+    inline-size: calc(
+      3 *
+        (
+          var(--md-comp-icon-button-xsmall-icon-size) + 2 *
+            var(--md-comp-icon-button-xsmall-default-leading-space)
+        )
+    );
     opacity: 0;
     pointer-events: none;
     transition: opacity var(--app-motion-spring-fast-effects);

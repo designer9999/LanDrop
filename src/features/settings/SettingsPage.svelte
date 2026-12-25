@@ -174,7 +174,7 @@
   {#if current}
     {#key current.id}
       <div
-        class="min-w-0 flex-1 max-w-(--app-content-max-width) overflow-y-auto enter-fade expanded:bg-surface-container-low expanded:rounded-extra-large expanded:p-5"
+        class="min-w-0 flex-1 max-w-(--app-content-max-width) overflow-y-auto expanded:bg-surface-container-low expanded:rounded-extra-large expanded:p-5"
         bind:this={panel}
         role="region"
         aria-labelledby="settings-heading"

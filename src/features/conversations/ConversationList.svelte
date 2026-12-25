@@ -12,7 +12,15 @@
   import type { ProgressTracker } from "$lib/chat/progress-tracker.svelte";
   import { matchesDevice } from "$lib/utils/peer-utils";
 
-  let { onselect, transfers }: { onselect?: () => void; transfers: ProgressTracker } = $props();
+  interface Props {
+    transfers: ProgressTracker;
+    /** A conversation was opened. */
+    onselect?: () => void;
+    /** Close the drawer the list is in; without it the list has no close button. */
+    onclose?: () => void;
+  }
+
+  let { transfers, onselect, onclose }: Props = $props();
   const app = getAppState();
   const devices = app.devices;
   let query = $state("");
@@ -67,7 +75,7 @@
       {#if devices.scanning}<LoadingIndicator size={24} aria-label="Scanning" />
       {:else}<Icon name="refresh" />{/if}
     </IconButton>
-    {#if onselect}<IconButton title="Close device list" onclick={onselect}>
+    {#if onclose}<IconButton title="Close device list" onclick={onclose}>
         <Icon name="close" />
       </IconButton>{/if}
   </header>

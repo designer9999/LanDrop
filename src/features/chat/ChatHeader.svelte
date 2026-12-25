@@ -116,7 +116,7 @@
   bind:clientWidth={width}
 >
   {#if searching}
-    <div class="min-w-0 flex-1 enter-fade">
+    <div class="min-w-0 flex-1">
       <SearchField
         bind:this={field}
         bind:value={app.messageSearch}

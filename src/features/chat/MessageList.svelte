@@ -5,10 +5,13 @@
 
   A conversation can hold tens of thousands of messages, so only a window of
   it is on the page (render-window.ts): the newest few dozen, or a run from
-  the first unread one. Scrolling near the top adds older messages and near
-  the bottom newer ones, letting the far end go past a maximum, and the row
-  at the top of the view stays where it is on screen meanwhile. Revealing a
-  message, or moving the keyboard to one, brings it into the window first.
+  the first unread one. Those that fill the view are made first, so that they
+  are on screen as soon as possible, and the others a few at a time once these
+  are painted.
+  Scrolling near the top adds older messages and near the bottom newer ones,
+  letting the far end go past a maximum, and the row at the top of the view
+  stays where it is on screen meanwhile. Revealing a message, or moving the
+  keyboard to one, brings it into the window first.
 
   For the keyboard the list is one stop: the arrow keys, Home, End, Page Up
   and Page Down move between messages, and Tab walks through the controls of
@@ -24,19 +27,23 @@
   import { smoothScroll } from "$lib/ui/motion";
   import MessageBubble from "./message/MessageBubble.svelte";
   import { getChatContext } from "./chat-context";
+  import { estimateHeight } from "./message-height";
   import { isRovingKey, rovingStop, rovingTarget, tabDestination } from "./roving";
   import {
     anchorOf,
     edgeToExtend,
     extendDown,
     extendUp,
+    firstScreen,
     firstVisible,
+    growToward,
     includeIndex,
     latestRange,
     openRange,
     resolveAnchor,
     scrollAfterChange,
     type Range,
+    type WindowAnchor,
     type WindowSizes,
   } from "./render-window";
   import { getAppState } from "$lib/state/app-state.svelte";
@@ -104,14 +111,17 @@
   const listKey = $derived(filtered ? `filtered:${app.starredOnly}:${query}` : "all");
   /** The first window is the one the conversation opens on; a later list starts at its newest. */
   let opened = false;
+  /** The window the list opens with; the first screen of it is made first. */
+  let opening: WindowAnchor = { first: null, last: null };
   let anchor = $derived.by(() => {
     void listKey;
     return untrack(() => {
-      const first = opened
-        ? latestRange(ids.length, SIZES)
-        : openRange(ids.length, SIZES, firstUnreadIndex(messages, unreadAfter));
+      const unread = opened ? -1 : firstUnreadIndex(messages, unreadAfter);
       opened = true;
-      return anchorOf(ids, first);
+      const whole = openRange(ids.length, SIZES, unread);
+      opening = anchorOf(ids, whole);
+      const heightOf = (index: number) => estimateHeight(messages[index]);
+      return anchorOf(ids, firstScreen(whole, unread, window.innerHeight, heightOf));
     });
   });
   const range = $derived(resolveAnchor(ids, anchor, SIZES));
@@ -124,6 +134,16 @@
   });
   /** The window is changing: no further step until the view has been put back. */
   let moving = false;
+  /** The first screen of this list has been painted. */
+  let painted = $state(false);
+  /** This list has its opening window; until then scrolling adds nothing to it. */
+  let complete = false;
+  /**
+   * The list opened on its unread divider and keeps it in place until it has
+   * its opening window: rows that go in, or take their real height, would move
+   * it. A reader who scrolls, or anything else that moves the view, ends it.
+   */
+  let landing = false;
   /** Work that waited for a frame or a tick finds the list gone: it does nothing. */
   let destroyed = false;
   /**
@@ -181,7 +201,7 @@
 
   /** Add messages at the end of the window the view is close to, if it leaves any out. */
   function extendNearEdge() {
-    if (destroyed || !scroller || moving || revealing) return;
+    if (destroyed || !complete || !scroller || moving || revealing) return;
     const edge = edgeToExtend(scroller, range, ids.length);
     if (!edge) return;
     const step = edge === "up" ? extendUp : extendDown;
@@ -248,6 +268,7 @@
 
   /** Focus a message, putting it on the page first when the window leaves it out. */
   async function focusMessage(index: number) {
+    landing = false;
     const id = ids[index];
     await bringIntoWindow(index);
     bubbleOf(id)?.focus();
@@ -282,8 +303,17 @@
     seen = new Set(messages.map((m) => m.id));
   }
 
+  /** Put the unread divider at the top of the view, or as near to it as what follows allows. */
+  function land(): boolean {
+    const divider = scroller?.querySelector<HTMLElement>("[data-unread]");
+    if (!scroller || !divider) return false;
+    scroller.scrollTop = divider.offsetTop - 24;
+    return true;
+  }
+
   function scrollToBottom(smooth = false) {
     if (destroyed || !scroller) return;
+    landing = false;
     markSeen();
     const behavior = smooth ? smoothScroll() : "auto";
     chasing = behavior;
@@ -322,9 +352,8 @@
   // the unread divider, or on the newest message.
   onMount(() => {
     markSeen();
-    const divider = scroller?.querySelector<HTMLElement>("[data-unread]");
-    if (divider && scroller) {
-      scroller.scrollTop = divider.offsetTop - 24;
+    landing = land();
+    if (landing) {
       // Not necessarily the bottom: let the pin follow where this landed.
       handleScroll();
       return;
@@ -333,6 +362,38 @@
     // Media heights settle after layout; keep the bottom pinned briefly.
     const frame = requestAnimationFrame(() => scrollToBottom());
     return () => cancelAnimationFrame(frame);
+  });
+
+  // Each list starts with one screen of it. The rest of its window goes in
+  // after the first frame, which would otherwise wait for it, and in steps that
+  // leave room for what the reader does meanwhile.
+  $effect(() => {
+    void listKey;
+    painted = false;
+    complete = false;
+    let stopped = false;
+    let task: ReturnType<typeof setTimeout> | undefined;
+    const grow = () => {
+      painted = true;
+      const next = growToward(range, resolveAnchor(ids, opening, SIZES), SIZES.step / 2);
+      if (next === range || moving || revealing) {
+        complete = true;
+        landing = false;
+        handleScroll();
+      } else {
+        void setWindow(next).then(() => {
+          if (stopped) return;
+          if (landing) land();
+          task = setTimeout(grow);
+        });
+      }
+    };
+    const frame = requestAnimationFrame(() => (task = setTimeout(grow)));
+    return () => {
+      stopped = true;
+      cancelAnimationFrame(frame);
+      clearTimeout(task);
+    };
   });
 
   // Whatever changed what is on the page (an arrival, a deletion, a window
@@ -381,7 +442,8 @@
     const content = scroller.firstElementChild;
     const observer = new ResizeObserver(() => {
       if (revealing) return;
-      if (chasing) scrollToBottom(chasing === "smooth");
+      if (landing) land();
+      else if (chasing) scrollToBottom(chasing === "smooth");
       else if (atBottom && !filtered) scrollToBottom();
     });
     observer.observe(scroller);
@@ -400,6 +462,7 @@
     // take their real height on the way, or a list that just grew back from a
     // filter, would otherwise pull the view down again.
     revealing = true;
+    landing = false;
     chasing = null;
     clearTimeout(revealTimer);
     void bringIntoWindow(index).then((stayed) => {
@@ -416,8 +479,9 @@
     return true;
   }
 
-  /** The reader scrolls or touches: a scroll to the newest under way stops following. */
+  /** The reader scrolls or touches: the view follows nothing but them. */
   function takeOver() {
+    landing = false;
     chasing = null;
   }
 
@@ -443,6 +507,7 @@
   >
     <div
       class="column"
+      class:column-new={!painted}
       role="log"
       aria-label="Messages with {peerAlias}"
       aria-live={quiet ? "off" : "polite"}
@@ -516,6 +581,11 @@
     margin-inline: auto;
     padding: var(--md-sys-measurement-space100) var(--md-sys-measurement-space150)
       var(--md-sys-measurement-space100) var(--md-spec-layout-margin-compact);
+  }
+  /* A row off screen counts as one line until it has been on screen. The first
+     screen is placed before that, by the real height of its rows. */
+  .column-new :global([data-message-id]) {
+    content-visibility: visible;
   }
 
   .day {

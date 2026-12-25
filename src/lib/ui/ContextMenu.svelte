@@ -113,6 +113,7 @@
         bind:this={surface}
         class="menu"
         class:menu-upward={origin.startsWith("bottom")}
+        class:menu-drawn={palette}
         role="menu"
         aria-label={palette ? "Emoji" : "Actions"}
         tabindex="-1"
@@ -229,14 +230,15 @@
     color: var(--md-sys-color-on-surface);
     box-shadow: var(--app-shadow-level2);
     outline: none;
-    animation:
-      menu-expand-down var(--app-motion-standard-decelerate) both,
-      menu-fade-in var(--app-motion-enter-fade) both;
+    animation: menu-expand-down var(--app-motion-enter-layer) both;
   }
   .menu-upward {
-    animation:
-      menu-expand-up var(--app-motion-standard-decelerate) both,
-      menu-fade-in var(--app-motion-enter-fade) both;
+    animation: menu-expand-up var(--app-motion-enter-layer) both;
+  }
+  /* The full set of emoji only fades in. Unrolling it would paint two dozen
+     drawings again for every frame, and take twice as long to show them. */
+  .menu-drawn {
+    animation: menu-fade-in var(--app-motion-enter-layer) both;
   }
   /* The page asks for 48dp targets; a finger gets them. */
   @media (pointer: coarse) {
@@ -277,7 +279,7 @@
   @media (prefers-reduced-motion: reduce) {
     .menu,
     .menu-upward {
-      animation: menu-fade-in var(--app-motion-spring-fast-effects) both;
+      animation: menu-fade-in var(--app-motion-enter-layer) both;
     }
   }
 

@@ -2,9 +2,10 @@
   The conversation list as a modal navigation drawer, for windows too narrow
   to give it a pane (Components/Navigation-Drawer.txt: 360dp wide at most,
   surface-container-low, level 1, large corners on the trailing side).
-  It opens with focus on the open conversation. Choosing a conversation, the
-  scrim or Escape closes it; the layer, its focus trap and its motion are
-  Overlay's.
+  It opens with focus on the open conversation. The scrim, Escape and its own
+  button close it; choosing a conversation takes it away at once, so that the
+  conversation is there to read and not behind a drawer sliding out. The layer,
+  its focus trap and its motion are Overlay's.
 -->
 <script lang="ts">
   import Overlay from "$lib/ui/Overlay.svelte";
@@ -26,8 +27,8 @@
   class="nav-drawer bg-surface-container-low shadow-level1"
   initialFocus={search ? "input" : "[aria-current]"}
 >
-  {#snippet children({ close })}
-    <ConversationList {transfers} onselect={close} />
+  {#snippet children({ close, leave })}
+    <ConversationList {transfers} onselect={leave} onclose={close} />
   {/snippet}
 </Overlay>
 

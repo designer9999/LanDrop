@@ -9,21 +9,27 @@
   in the order they opened. It carries `data-modal-layer`, which global
   shortcuts check before acting.
 
-  Motion (Styles/Motion/Transitions.txt, "Enter and exit", and the pairs in
-  Easing-And-Duration.txt): a layer enters on emphasized-decelerate (400ms)
-  and leaves on emphasized-accelerate (200ms). A centred surface expands
-  downward behind a short fade; a sheet slides from its edge and, being
-  retrievable, leaves on emphasized easing. With reduced motion every
-  placement only fades.
+  Motion (Styles/Motion/Transitions.txt, "Enter and exit"): a centred surface
+  expands downward, a sheet slides from its edge, a full-window one fades. It
+  starts almost open, so that what it shows can be read from the first frame,
+  and leaves in 100ms (`enter-layer` and `exit-layer` in tokens.ts). A
+  full-window surface is a page like any other and is out of sight at once: what
+  it hid is what the person wants to see. With reduced motion every placement
+  only fades.
 
   Closing: `close()` (Escape, the scrim, or the children calling it) plays the
   exit, then sets `open` to false and calls `onclose`. When the owner sets
-  `open` to false itself the exit also plays, but `onclose` is not called. The
-  surface is inert while it leaves, so nothing in it can act twice.
+  `open` to false itself the exit also plays, but `onclose` is not called.
+  `leave()` is a close without the exit, for a choice that opens a page behind
+  the layer: the page is what the person asked for, and an exit would cover it.
+  However it goes, the layer stays for LEAVING_MS, inert and in the end out of
+  sight. What comes right after the click that closed it, such as the second
+  half of a double click or another Escape, is still the layer's, and does
+  nothing; the page behind would otherwise act on it.
 -->
 <script lang="ts">
   import { tick, untrack, type Snippet } from "svelte";
-  import { duration, transitionPairs } from "../design/tokens";
+  import { duration } from "../design/tokens";
   import { focusableWithin, trappedTabTarget } from "./focus";
   import { menu } from "./menu-state.svelte";
   import { isTopLayer, pushLayer } from "./overlay-stack";
@@ -58,8 +64,8 @@
     onclose?: () => void;
     /** Key presses inside the surface. */
     onkeydown?: (event: KeyboardEvent) => void;
-    /** `close` dismisses the layer; `closing` is true while it leaves. */
-    children: Snippet<[{ close: () => void; closing: boolean }]>;
+    /** `close` dismisses the layer, `leave` without an exit; `closing` is true while it leaves. */
+    children: Snippet<[{ close: () => void; leave: () => void; closing: boolean }]>;
   }
 
   let {
@@ -79,29 +85,30 @@
     children,
   }: Props = $props();
 
-  /** Longest exit of any placement, for the timer that backs up animationend. */
-  const EXIT_MS = duration[transitionPairs["emphasized-accelerate"].duration];
+  /** From the click that closes a layer until it is gone. Its exit takes the first 100ms of that. */
+  const LEAVING_MS = duration.medium2;
 
   let phase = $state<"closed" | "open" | "closing">("closed");
+  /** It leaves without an exit: nothing of it is to be seen any more. */
+  let hidden = $state(false);
   let layer: HTMLDivElement | undefined = $state();
   let surface: HTMLDivElement | undefined = $state();
   /** Whether the exit in flight was asked for from inside (a dismissal). */
   let dismissed = false;
   let exitTimer: ReturnType<typeof setTimeout> | undefined;
 
-  function beginExit(byDismissal: boolean) {
+  function beginExit(byDismissal: boolean, atOnce = placement === "fullscreen") {
     if (phase !== "open") return;
     dismissed = byDismissal;
     phase = "closing";
+    hidden = atOnce;
     clearTimeout(exitTimer);
-    exitTimer = setTimeout(finishExit, EXIT_MS + duration.short2);
+    exitTimer = setTimeout(finishExit, LEAVING_MS);
   }
 
-  /** Runs once per exit, from the animation's end or the timer. */
   function finishExit() {
-    clearTimeout(exitTimer);
-    if (phase !== "closing") return;
     phase = "closed";
+    hidden = false;
     if (dismissed) {
       dismissed = false;
       open = false;
@@ -111,6 +118,10 @@
 
   function close() {
     if (dismissible && beforeClose?.() !== false) beginExit(true);
+  }
+
+  function leave() {
+    beginExit(true, true);
   }
 
   // Follow the owner: mount when `open` turns true, leave when it turns false.
@@ -126,6 +137,7 @@
           // Reopened by the owner while it was leaving: it stays.
           clearTimeout(exitTimer);
           phase = "open";
+          hidden = false;
         }
       } else if (phase === "open") {
         beginExit(false);
@@ -179,10 +191,6 @@
       focusable[target].focus();
     }
   }
-
-  function handleAnimationEnd(event: AnimationEvent) {
-    if (phase === "closing" && event.target === surface) finishExit();
-  }
 </script>
 
 <svelte:window onkeydown={handleWindowKeydown} />
@@ -196,6 +204,7 @@
         "overlay",
         `overlay-${placement}`,
         phase === "closing" && "overlay-closing",
+        hidden && "overlay-hidden",
         placement === "center" &&
           "p-(--md-spec-layout-margin-compact) medium:p-(--md-spec-layout-margin)",
       ]}
@@ -219,10 +228,9 @@
         aria-describedby={ariaDescribedby}
         tabindex="-1"
         inert={phase === "closing"}
-        onanimationend={handleAnimationEnd}
         {onkeydown}
       >
-        {@render children({ close, closing: phase === "closing" })}
+        {@render children({ close, leave, closing: phase === "closing" })}
       </div>
     </div>
   </div>
@@ -234,6 +242,10 @@
     inset: 0;
     z-index: var(--app-layer-overlay);
     display: flex;
+  }
+  /* Out of sight, and still in the way of a click. */
+  .overlay-hidden {
+    opacity: 0;
   }
   /* Its padding is the window margin of the size class, set in the markup. */
   .overlay-center {
@@ -253,7 +265,7 @@
     animation: overlay-fade-in var(--app-motion-spring-default-effects) both;
   }
   .overlay-closing .overlay-scrim {
-    animation: overlay-fade-out var(--app-motion-emphasized-accelerate) both;
+    animation: overlay-fade-out var(--app-motion-exit-layer) both;
   }
 
   .overlay-surface {
@@ -279,36 +291,31 @@
     }
   }
 
-  /* Centred surface: expands downward; a short fade hides its first frames. */
+  /* Centred surface: expands downward. */
   .overlay-center .overlay-surface {
-    animation:
-      overlay-expand-down var(--app-motion-emphasized-decelerate) both,
-      overlay-fade-in var(--app-motion-enter-fade) both;
+    animation: overlay-expand-down var(--app-motion-enter-layer) both;
   }
   .overlay-center.overlay-closing .overlay-surface {
-    animation: overlay-fade-out var(--app-motion-emphasized-accelerate) both;
+    animation: overlay-fade-out var(--app-motion-exit-layer) both;
   }
 
-  /* Sheets slide in from their edge and, being retrievable, leave on emphasized easing. */
+  /* Sheets slide in from their edge and back out to it. */
   .overlay-start .overlay-surface {
-    animation: overlay-slide-from-start var(--app-motion-emphasized-decelerate) both;
+    animation: overlay-slide-from-start var(--app-motion-enter-layer) both;
   }
   .overlay-start.overlay-closing .overlay-surface {
-    animation: overlay-slide-to-start var(--app-motion-exit-temporary) both;
+    animation: overlay-slide-to-start var(--app-motion-exit-layer) both;
   }
   .overlay-end .overlay-surface {
-    animation: overlay-slide-from-end var(--app-motion-emphasized-decelerate) both;
+    animation: overlay-slide-from-end var(--app-motion-enter-layer) both;
   }
   .overlay-end.overlay-closing .overlay-surface {
-    animation: overlay-slide-to-end var(--app-motion-exit-temporary) both;
+    animation: overlay-slide-to-end var(--app-motion-exit-layer) both;
   }
 
-  /* A full-window surface fades: nothing of it starts or ends off screen. */
+  /* A full-window surface fades: nothing of it starts off screen. */
   .overlay-fullscreen .overlay-surface {
-    animation: overlay-fade-in var(--app-motion-emphasized-decelerate) both;
-  }
-  .overlay-fullscreen.overlay-closing .overlay-surface {
-    animation: overlay-fade-out var(--app-motion-emphasized-accelerate) both;
+    animation: overlay-fade-in var(--app-motion-enter-layer) both;
   }
 
   @keyframes overlay-fade-in {
@@ -360,10 +367,10 @@
   /* Reduced motion: no sliding or expanding, only the fade. */
   @media (prefers-reduced-motion: reduce) {
     .overlay .overlay-surface {
-      animation: overlay-fade-in var(--app-motion-spring-default-effects) both;
+      animation: overlay-fade-in var(--app-motion-enter-layer) both;
     }
     .overlay.overlay-closing .overlay-surface {
-      animation: overlay-fade-out var(--app-motion-emphasized-accelerate) both;
+      animation: overlay-fade-out var(--app-motion-exit-layer) both;
     }
   }
 </style>

@@ -19,7 +19,7 @@
   import { IS_MOBILE } from "$lib/platform/platform";
   import { getAppState } from "$lib/state/app-state.svelte";
   import {
-    generateColorTokens,
+    accentColors,
     PRESET_COLORS,
     PRESETS,
     VARIANT_INFO,
@@ -41,10 +41,10 @@
 
   /** Each style's three accent colours for the current colour and scheme. */
   const previews = $derived(
-    VARIANT_INFO.map((info) => {
-      const roles = generateColorTokens(theme.seedColor, info.id, theme.isDark);
-      return { ...info, colors: [roles.primary, roles.secondary, roles.tertiary] };
-    }),
+    VARIANT_INFO.map((info) => ({
+      ...info,
+      colors: accentColors(theme.seedColor, info.id, theme.isDark),
+    })),
   );
 
   function onHexInput(event: Event) {

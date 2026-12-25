@@ -846,12 +846,23 @@ export const fullCornerPx = 9999;
  */
 export const appMotion = {
   /**
-   * A temporary exit (a drawer that can come back) "uses Emphasized easing"
-   * (Easing-And-Duration.txt) but the page pairs it with no duration; exits
-   * "use shorter durations", so it takes the exit pair's 200ms.
+   * A dialog or drawer leaving. Emphasized easing, which the page has for what
+   * can come back (Easing-And-Duration.txt), is nine tenths of the way out
+   * halfway through. The accelerating one it has for other exits would hide
+   * the page behind until the end, and that page is what the click asked for.
    */
-  "exit-temporary": { easing: "emphasized", duration: "short4" },
-  /** The fade that hides the first frames of a dialog or menu entering. */
+  "exit-layer": { easing: "emphasized", duration: "short2" },
+  /**
+   * A dialog, drawer, viewer or menu entering. Whatever a click opens has to
+   * be readable within 100ms of it, drawing it included, so the motion must
+   * not add to the wait: the 400ms the page suggests with this easing
+   * (medium4) hide most of a layer for 140ms, on any computer. It starts
+   * halfway, where this easing has the layer 95% open. The screen keeps the
+   * first frame until the graphics process has started the animation, 75ms in
+   * the app on Windows, so that frame has to be readable by itself.
+   */
+  "enter-layer": { easing: "emphasized-decelerate", duration: "short4", headStart: "short2" },
+  /** The fade that hides the first frames of a snackbar entering. */
   "enter-fade": { easing: "linear", duration: "short2" },
   /** One trip of the indeterminate linear progress indicator. */
   "progress-indeterminate": { easing: "emphasized", duration: "extra-long4" },
@@ -862,7 +873,10 @@ export const appMotion = {
    * voice note records: a calm one-second breath, not a blink.
    */
   "record-pulse": { easing: "standard", duration: "extra-long4" },
-} as const satisfies Record<string, { easing: EasingName; duration: DurationName }>;
+} as const satisfies Record<
+  string,
+  { easing: EasingName; duration: DurationName; headStart?: DurationName }
+>;
 export type AppMotionName = keyof typeof appMotion;
 
 /** Distances an entering layer travels, in px. */
@@ -971,6 +985,11 @@ export const appValues = {
   "timeline-window": 50,
   "timeline-window-step": 30,
   "timeline-window-max": 300,
+  /**
+   * The shortest a message gets: one line of body-large (24dp), the bubble's
+   * padding and gap.
+   */
+  "timeline-row-min-height": dp(42),
   /** Tallest the debug log and a code block in a bubble grow before they scroll. */
   "log-max-height": dp(320),
   /** The fade at the edge of a code block that scrolls sideways: more code lies that way. */

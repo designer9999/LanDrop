@@ -1,6 +1,7 @@
 <!--
   The quick actions beside a message: react, reply, and the full menu. The
-  message row shows them while the pointer or the keyboard focus is on it;
+  message row makes and shows them while the pointer or the keyboard focus is
+  on it, and keeps room for them before (three buttons; see MessageBubble);
   touch screens use long-press instead.
 -->
 <script lang="ts">

@@ -3,9 +3,10 @@
  * page. A conversation can hold tens of thousands of messages, and a bubble
  * costs time to create, so the list shows the newest few dozen and adds more
  * as scrolling nears either end of what is shown, letting the far end go past
- * a maximum. Rows keep their natural heights and the scroller its native
- * scrolling; when rows are added or let go above the view, the view is held
- * on the row it was showing.
+ * a maximum. Of those few dozen, the ones in view are made first and painted,
+ * and the others a few at a time after that. Rows keep their natural heights
+ * and the scroller its native scrolling; when rows are added or let go above
+ * the view, the view is held on the row it was showing.
  *
  * The window is held by message identity (`WindowAnchor`), so a message that
  * arrives, or one deleted before the window, leaves it on the same messages.
@@ -68,6 +69,47 @@ export function openRange(count: number, sizes: WindowSizes, focus: number): Ran
   if (focus < 0 || focus >= latest.start) return latest;
   const start = Math.max(0, focus - room(sizes));
   return { start, end: Math.min(count, start + sizes.initial) };
+}
+
+/** Messages kept above the first unread one on the first screen: the view starts just before it. */
+const LEAD = 2;
+
+/**
+ * The part of an opening window that a view of `height` shows: from the first
+ * unread message (`focus`, -1 for none) when that and what follows fill it,
+ * and otherwise the newest. `heightOf` says about how tall a message is.
+ */
+export function firstScreen(
+  range: Range,
+  focus: number,
+  height: number,
+  heightOf: (index: number) => number,
+): Range {
+  if (focus >= range.start) {
+    let end = focus;
+    let filled = 0;
+    for (; end < range.end && filled < height; end += 1) filled += heightOf(end);
+    if (filled >= height) return { start: Math.max(range.start, focus - LEAD), end };
+  }
+  let start = range.end;
+  for (let filled = 0; start > range.start && filled < height;) filled += heightOf(--start);
+  return { start, end: range.end };
+}
+
+/**
+ * A window grown by at most `step` messages toward `target`: older ones first,
+ * then newer. The same window once it is there, and also when it is not a part
+ * of the target: then something else has moved it, and it stays where it is.
+ */
+export function growToward(range: Range, target: Range, step: number): Range {
+  if (range.start < target.start || range.end > target.end) return range;
+  if (range.start > target.start) {
+    return { start: Math.max(target.start, range.start - step), end: range.end };
+  }
+  if (range.end < target.end) {
+    return { start: range.start, end: Math.min(target.end, range.end + step) };
+  }
+  return range;
 }
 
 /** A step of older messages added; past the maximum, the newest shown are let go. */

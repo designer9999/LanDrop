@@ -22,7 +22,7 @@
 </script>
 
 <div
-  class="flex flex-1 flex-col items-center justify-center-safe min-h-0 overflow-y-auto gap-2 p-(--md-spec-layout-margin) text-on-surface-variant text-center wrap-anywhere enter-fade"
+  class="flex flex-1 flex-col items-center justify-center-safe min-h-0 overflow-y-auto gap-2 p-(--md-spec-layout-margin) text-on-surface-variant text-center wrap-anywhere"
 >
   {#if mark}
     {@render mark()}

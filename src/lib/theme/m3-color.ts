@@ -164,6 +164,16 @@ function successTokens(sourceColorArgb: number, isDark: boolean): SuccessTokens 
   };
 }
 
+function schemeOf(
+  seedArgb: number,
+  variant: SchemeVariant,
+  isDark: boolean,
+  contrastLevel = 0,
+): DynamicScheme {
+  const SchemeClass = SCHEME_CONSTRUCTORS[variant];
+  return new SchemeClass(Hct.fromInt(seedArgb), isDark, contrastLevel, COLOR_SPEC_VERSION);
+}
+
 /** Generate every colour role from a seed colour. */
 export function generateColorTokens(
   seedHex: string,
@@ -172,11 +182,23 @@ export function generateColorTokens(
   contrastLevel: number = 0.0,
 ): ThemeColorTokens {
   const seedArgb = argbFromHex(seedHex);
-  const SchemeClass = SCHEME_CONSTRUCTORS[variant];
-  const scheme = new SchemeClass(Hct.fromInt(seedArgb), isDark, contrastLevel, COLOR_SPEC_VERSION);
-
+  const scheme = schemeOf(seedArgb, variant, isDark, contrastLevel);
   const roles = Object.fromEntries(
     M3_COLOR_ROLES.map((role) => [role, hexFromArgb(scheme[role])]),
   ) as M3ColorTokens;
   return { ...roles, ...successTokens(seedArgb, isDark), ...avatarTokens(seedArgb) };
+}
+
+/**
+ * The primary, secondary and tertiary colour of a scheme, for its preview.
+ * Each role is computed when it is read, so this costs a fraction of the
+ * whole palette, and the Appearance page previews nine schemes at once.
+ */
+export function accentColors(
+  seedHex: string,
+  variant: SchemeVariant,
+  isDark: boolean,
+): [string, string, string] {
+  const scheme = schemeOf(argbFromHex(seedHex), variant, isDark);
+  return [hexFromArgb(scheme.primary), hexFromArgb(scheme.secondary), hexFromArgb(scheme.tertiary)];
 }

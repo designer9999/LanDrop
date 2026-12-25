@@ -727,8 +727,11 @@
     var(--md-sys-motion-easing-standard-decelerate);
   --app-motion-standard-accelerate: var(--md-sys-motion-duration-short4)
     var(--md-sys-motion-easing-standard-accelerate);
-  --app-motion-exit-temporary: var(--md-sys-motion-duration-short4)
+  --app-motion-exit-layer: var(--md-sys-motion-duration-short2)
     var(--md-sys-motion-easing-emphasized);
+  --app-motion-enter-layer: var(--md-sys-motion-duration-short4)
+    var(--md-sys-motion-easing-emphasized-decelerate)
+    calc(-1 * var(--md-sys-motion-duration-short2));
   --app-motion-enter-fade: var(--md-sys-motion-duration-short2) var(--md-sys-motion-easing-linear);
   --app-motion-progress-indeterminate: var(--md-sys-motion-duration-extra-long4)
     var(--md-sys-motion-easing-emphasized);
@@ -783,6 +786,7 @@
   --app-timeline-window: 50;
   --app-timeline-window-step: 30;
   --app-timeline-window-max: 300;
+  --app-timeline-row-min-height: 42px;
   --app-log-max-height: 320px;
   --app-code-scroll-fade: var(--md-sys-measurement-space600);
   --app-swatch-size: 40px;

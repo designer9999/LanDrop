@@ -132,9 +132,9 @@ one kind stack in the order they opened.
 Escape, focus restore and the enter and exit motion. While a modal layer is open,
 everything else in `<body>` is inert except floating layers (menus, snackbars and
 tooltips, marked `data-floating-layer`), which may belong to the layer on top. An open
-layer carries `data-modal-layer`, which global shortcuts check before acting. Closing
-plays the exit first; the surface is inert while it leaves, so nothing in it can act
-twice.
+layer carries `data-modal-layer`, which global shortcuts check before acting. A layer
+that is closed plays its exit and stays in the way for 300 ms, inert, so that the
+second half of a double click or another Escape does nothing to the page behind.
 
 ## Motion
 
@@ -160,9 +160,17 @@ twice.
   fast effects spring, and a ring's corner follows its swatch's on the swatch's spring.
   Deselecting reverses it.
 - **Transition pairs for enter and exit.** Something entering or leaving the screen
-  uses an easing with its suggested duration: a modal layer enters on
-  emphasized-decelerate (400 ms) and leaves on emphasized-accelerate (200 ms); a
-  centred surface expands downward behind a short fade; a sheet slides from its edge.
+  uses an easing with its suggested duration, except where that would keep a person
+  waiting: what a click opens, or uncovers, has to be readable within 100 ms. So a
+  layer or menu enters on the last 100 ms of emphasized-decelerate: its first frame,
+  which stays on screen until the graphics process has started the animation, is 95%
+  open (`enter-layer` in `tokens.ts`). A dialog or drawer leaves in 100 ms on
+  emphasized easing, most of it in the first half (`exit-layer`). A centred surface
+  expands downward; a sheet slides from its edge.
+- **Pages do not fade in.** Settings, a conversation, an empty state or a search field
+  is there in the first frame; a fade would only keep it from being read. For the same
+  reason the viewer is out of sight at once when it is closed, and so is the drawer when
+  a conversation is chosen in it.
 - **Reduced motion keeps fades.** With `prefers-reduced-motion`, spatial springs take
   the effects curves (no overshoot), entering distances become zero and every overlay
   placement only fades. Sliding, scaling and morphing go; fades stay, so state
@@ -181,11 +189,14 @@ twice.
 - **Type.** Roboto Flex (variable) for everything, Roboto Mono for code. Tracking is 0
   and the emphasized label and title weight is 600, the reference's variable-font
   context.
-- **Icons.** Material Symbols Rounded, from the full variable font: fill, weight, grade
-  and optical size are set from the tokens, and the optical size follows the icon's
-  size. Icons are for interface actions only; the app icon is a separate identity
-  asset (see [icons](../release/icons.md)). The full font adds about 5 MB to the
-  bundle.
+- **Icons.** Material Symbols Rounded, a variable font: fill, grade and optical size are
+  set from the tokens, and the optical size follows the icon's size. Icons are for
+  interface actions only; the app icon is a separate identity asset (see
+  [icons](../release/icons.md)). A production build cuts the font down to the icons the
+  source names (`src/lib/design/icon-font.ts`): 80 KB instead of 5.4 MB, which took a
+  quarter of a second to load. Write an icon's name out as one string, wherever it goes
+  from there; a name put together at run time would be missing from the build. A test
+  compares every icon with the whole font.
 
 ## Accessibility
 
