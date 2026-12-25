@@ -3,11 +3,12 @@ import { defineConfig } from "vite";
 import { svelte } from "@sveltejs/vite-plugin-svelte";
 import tailwindcss from "@tailwindcss/vite";
 import { resolve } from "path";
+import { iconFont } from "./src/lib/design/icon-font.ts";
 
 const host = process.env.TAURI_DEV_HOST;
 
 export default defineConfig({
-  plugins: [svelte(), tailwindcss()],
+  plugins: [iconFont(), svelte(), tailwindcss()],
   resolve: {
     alias: {
       $lib: resolve("./src/lib"),

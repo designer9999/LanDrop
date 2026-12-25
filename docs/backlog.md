@@ -89,9 +89,6 @@ and a record under `docs/releases/verification/`.
 - **`tauri-action` v1, the `windows` crate 0.101 and walkdir 3** are held back by
   upstream blockers: desktop packaging stays on `tauri-action` 0.6.2, Tauri
   requires `windows` 0.62, and walkdir stays on 2.x. (December 2026 plan.)
-- **Icon-font subsetting.** The full variable Material Symbols font adds about 5 MB
-  to the bundle (5.4 MB, was 0.6 MB for the fill-only font). Subsetting to the icons
-  in use would recover most of it. (December 2026 icon-font commit.)
 
 ## Release pipeline
 
@@ -104,9 +101,10 @@ and a record under `docs/releases/verification/`.
   receives only finished bundles would close this.
   ([Release process](release/process.md).)
 - The macOS Intel cross-build, updater signing, upload and publication first run when
-  a tag is pushed; CI rehearses everything before them. The parallel release builds,
-  the `latest.json` assembly in `publish-release` and `release-rerun.yml` have not run
-  on GitHub yet; the first tag after them is their first run.
+  a tag is pushed; the release rehearsal covers everything before them. The parallel
+  release builds, the `latest.json` assembly in `publish-release` and
+  `release-rerun.yml` have not run on GitHub yet; the first tag after them is their
+  first run.
   ([Release process](release/process.md).)
 - The Linux release is built on the `ubuntu-22.04` runner image to keep the glibc 2.35
   floor. GitHub retires its oldest image after a new LTS image arrives; moving to the
