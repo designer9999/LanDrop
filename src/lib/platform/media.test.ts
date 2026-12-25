@@ -153,4 +153,37 @@ describe("media on disk", () => {
     expect(await getThumbnail("C:\\dl\\photo.avif")).toBe("asset://C:\\dl\\photo.avif");
     expect(mocks.invoke).not.toHaveBeenCalledWith("get_thumbnail", expect.anything());
   });
+
+  it("lets the largest thumbnail on screen stand in for a picture that is larger still", async () => {
+    const { standInFor, thumbnailShown } = await media("Windows");
+    const photo = "C:\\Photos\\sunset.jpg";
+    expect(standInFor(photo)).toBeNull();
+    thumbnailShown(photo, { src: "tile", naturalWidth: 320, naturalHeight: 240 }, 320);
+    expect(standInFor(photo)).toBe("tile");
+    thumbnailShown(photo, { src: "large", naturalWidth: 480, naturalHeight: 640 }, 640);
+    thumbnailShown(photo, { src: "tile", naturalWidth: 320, naturalHeight: 240 }, 320);
+    expect(standInFor(photo)).toBe("large");
+  });
+
+  it("has nothing stand in for a picture its thumbnail shows whole", async () => {
+    const { standInFor, thumbnailShown } = await media("Windows");
+    thumbnailShown("icon.png", { src: "icon", naturalWidth: 64, naturalHeight: 64 }, 320);
+    expect(standInFor("icon.png")).toBeNull();
+  });
+
+  it("does not hold on to the URL of a content:// file, which will be revoked", async () => {
+    const { standInFor, thumbnailShown } = await media("Android");
+    const uri = "content://media/external/images/7";
+    thumbnailShown(uri, { src: "blob:1", naturalWidth: 4000, naturalHeight: 3000 }, 640);
+    expect(standInFor(uri)).toBeNull();
+  });
+
+  it("remembers the shape of a picture for the next time it is on the page", async () => {
+    const { noteShape, shapeOf } = await media("Windows");
+    expect(shapeOf("a.jpg")).toBeNull();
+    expect(noteShape("a.jpg", 1600, 900)).toBeCloseTo(16 / 9);
+    // A thumbnail that failed to load has no size, and does not undo what is known.
+    expect(noteShape("a.jpg", 0, 0)).toBeCloseTo(16 / 9);
+    expect(shapeOf("a.jpg")).toBeCloseTo(16 / 9);
+  });
 });

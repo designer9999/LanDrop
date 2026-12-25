@@ -7,6 +7,9 @@
   its. The viewer is always dark, whatever the app's theme, because pictures
   are best seen against black: it carries the theme's dark scheme as its own,
   so everything in it uses the ordinary colour roles.
+
+  A photo of a dozen megapixels takes a while to read and decode. Until then
+  the thumbnail the reader just clicked stands in its place, at its size.
 -->
 <script lang="ts">
   import Icon from "$lib/ui/Icon.svelte";
@@ -16,7 +19,7 @@
   import { saveToDevice } from "../save-to-device";
   import { copyImageToClipboard } from "$lib/platform/clipboard";
   import { showInExplorer } from "$lib/platform/files";
-  import { getMediaUrl, releaseMediaUrl } from "$lib/platform/media";
+  import { getMediaUrl, releaseMediaUrl, standInFor } from "$lib/platform/media";
   import { IS_MOBILE } from "$lib/platform/platform";
   import { isContentUri } from "$lib/platform/android";
   import type { MessageAttachment } from "$lib/state/model";
@@ -48,6 +51,9 @@
   const item = $derived(items[index]);
   const isImage = $derived(item?.type === "image");
   let src = $state<string | null>(null);
+  /** The picture itself has been decoded: it can be painted without a gap. */
+  let decoded = $state(false);
+  const standIn = $derived(isImage && !decoded ? standInFor(item.path) : null);
   let failed = $state(false);
   let view = $state.raw<ZoomPan>(NO_ZOOM);
   /** Where the pointer and the image were when a drag began; null while not dragging. */
@@ -77,6 +83,7 @@
     // the viewer moves to another item or closes.
     let held: string | null = null;
     src = null;
+    decoded = false;
     failed = false;
     view = NO_ZOOM;
     void getMediaUrl(current.path, { name: current.name, kind: mediaKind(current) }).then((url) => {
@@ -227,11 +234,15 @@
           <!-- svelte-ignore a11y_media_has_caption -->
           <video {src} controls autoplay playsinline class="media" onerror={() => (failed = true)}
           ></video>
-        {:else if src}
+        {:else if src || standIn}
+          {#if standIn}
+            <img src={standIn} alt="" class="stand-in" draggable="false" />
+          {/if}
           <img
             {src}
             alt={item?.name}
             class="media"
+            class:media-waiting={!!standIn}
             class:media-zoomed={canPan(view)}
             draggable="false"
             style:transform="scale({view.scale}) translate({view.x}px, {view.y}px)"
@@ -239,6 +250,12 @@
             onpointerdown={handlePointerDown}
             onpointermove={handlePointerMove}
             onpointerup={() => (drag = null)}
+            onload={(event) => {
+              // Unless the viewer has moved on to another picture meanwhile.
+              const loaded = src;
+              const show = () => (decoded ||= src === loaded);
+              void (event.currentTarget as HTMLImageElement).decode().then(show, show);
+            }}
             onerror={() => (failed = true)}
           />
         {:else}
@@ -292,6 +309,17 @@
     object-fit: contain;
     user-select: none;
     transition: transform var(--app-motion-spring-fast-effects);
+  }
+  /* The thumbnail, where the picture will be: as large as fits. */
+  .stand-in {
+    position: absolute;
+    inset: 0 var(--md-sys-measurement-space100) var(--md-spec-layout-margin-compact);
+    inline-size: calc(100% - 2 * var(--md-sys-measurement-space100));
+    block-size: calc(100% - var(--md-spec-layout-margin-compact));
+    object-fit: contain;
+  }
+  .media-waiting {
+    visibility: hidden;
   }
   /* While it is dragged the picture follows the pointer exactly. */
   .media-zoomed {

@@ -91,6 +91,10 @@ export async function getMediaUrl(path: string, hint: MediaHint = {}): Promise<s
 }
 
 const thumbnailUrls = new Map<string, Promise<string | null>>();
+/** Width over height of the pictures and videos that have been on the page. */
+const shapes = new Map<string, number>();
+/** The largest thumbnail a tile has shown of each picture that is larger still. */
+const standIns = new Map<string, { url: string; size: number }>();
 
 /** Small cached JPEG for lists and bubbles; generated once by Rust, reused after. */
 export function getThumbnail(
@@ -112,6 +116,38 @@ export function getThumbnail(
     if (!url) thumbnailUrls.delete(key);
   });
   return load;
+}
+
+/** Remember the shape of a picture or video, and say what it is as a ratio of width to height. */
+export function noteShape(path: string, width: number, height: number): number | null {
+  if (width > 0 && height > 0) shapes.set(path, width / height);
+  return shapeOf(path);
+}
+
+/** The shape of a picture or video that has been shown before, so that it opens at its size. */
+export function shapeOf(path: string): number | null {
+  return shapes.get(path) ?? null;
+}
+
+/**
+ * A tile shows a thumbnail made to fit `maxPx`. One that came out smaller is
+ * the whole picture, which loads as fast as any stand-in for it. So is what a
+ * tile shows of a content:// file, and that URL is revoked some time later.
+ */
+export function thumbnailShown(
+  path: string,
+  thumbnail: Pick<HTMLImageElement, "src" | "naturalWidth" | "naturalHeight">,
+  maxPx: number,
+): void {
+  if (isContentUri(path)) return;
+  const size = Math.max(thumbnail.naturalWidth, thumbnail.naturalHeight);
+  if (size < maxPx || size <= (standIns.get(path)?.size ?? 0)) return;
+  standIns.set(path, { url: thumbnail.src, size });
+}
+
+/** What can stand in for a picture until it has loaded: a thumbnail on screen, or null. */
+export function standInFor(path: string): string | null {
+  return standIns.get(path)?.url ?? null;
 }
 
 /**

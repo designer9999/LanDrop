@@ -11,7 +11,14 @@
 <script lang="ts">
   import { onDestroy } from "svelte";
   import Icon from "$lib/ui/Icon.svelte";
-  import { getMediaUrl, getThumbnail, releaseMediaUrl } from "$lib/platform/media";
+  import {
+    getMediaUrl,
+    getThumbnail,
+    noteShape,
+    releaseMediaUrl,
+    shapeOf,
+    thumbnailShown,
+  } from "$lib/platform/media";
   import { IS_WINDOWS } from "$lib/platform/platform";
   import type { MessageAttachment } from "$lib/state/model";
   import { formatDuration } from "$lib/utils/video-utils";
@@ -33,13 +40,15 @@
   let failed = $state(false);
   let loaded = $state(false);
   let duration = $state(0);
-  let aspect = $state<number | null>(null);
+  // svelte-ignore state_referenced_locally
+  let aspect = $state(shapeOf(attachment.path));
   let preview: HTMLVideoElement | undefined = $state();
   let hovering = $state(false);
   let playing = $state(false);
 
   const isVideo = $derived(attachment.type === "video");
   const kind = $derived(isVideo ? "video" : "picture");
+  const thumbnailPx = $derived(large ? 640 : 320);
 
   function stopPreview() {
     hovering = false;
@@ -95,7 +104,7 @@
     let cancelled = false;
     failed = false;
     loaded = false;
-    const load = isVideo ? getMediaUrl(path, hint) : getThumbnail(path, large ? 640 : 320, hint);
+    const load = isVideo ? getMediaUrl(path, hint) : getThumbnail(path, thumbnailPx, hint);
     void load.then((url) => {
       if (cancelled) {
         releaseMediaUrl(url);
@@ -151,7 +160,7 @@
       onloadedmetadata={(event) => {
         const video = event.currentTarget;
         duration = video.duration;
-        if (video.videoWidth && video.videoHeight) aspect = video.videoWidth / video.videoHeight;
+        aspect = noteShape(attachment.path, video.videoWidth, video.videoHeight);
         loaded = true;
       }}
       onerror={() => (failed = true)}
@@ -164,9 +173,8 @@
       draggable="false"
       onload={(event) => {
         const image = event.currentTarget as HTMLImageElement;
-        if (image.naturalWidth && image.naturalHeight) {
-          aspect = image.naturalWidth / image.naturalHeight;
-        }
+        aspect = noteShape(attachment.path, image.naturalWidth, image.naturalHeight);
+        thumbnailShown(attachment.path, image, thumbnailPx);
         loaded = true;
       }}
       onerror={() => (failed = true)}
