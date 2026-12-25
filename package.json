@@ -1,7 +1,7 @@
 {
   "name": "landrop",
   "private": true,
-  "version": "3.0.1",
+  "version": "3.1.0",
   "packageManager": "pnpm@12.29.0",
   "type": "module",
   "license": "MIT",
