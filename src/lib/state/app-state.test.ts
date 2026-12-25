@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { exportAppState, hydrateAppState } from "$lib/persistence/snapshot";
 import type { DiscoveredPeer } from "$lib/platform/types";
 import { AppState } from "./app-state.svelte";
@@ -16,6 +16,8 @@ const laptop: DiscoveredPeer = {
 
 /** Paths queued in the open conversation's draft. */
 const queued = (app: AppState) => app.draft.files.map((file) => file.path);
+
+afterEach(() => void vi.useRealTimers());
 
 describe("session device discovery", () => {
   it("preserves files and text queued while an earlier file batch is sending", () => {
@@ -191,6 +193,8 @@ describe("session device discovery", () => {
   });
 
   it("treats stored history as read when no read markers were saved", () => {
+    // Two messages a moment apart: made within one millisecond, neither is the newer.
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-01-01T10:00:00Z") });
     const previous = new AppState();
     previous.upsertDevice(laptop);
     previous.messages.receiveText({ peerId: laptop.id, text: "old news", id: "m1" });
@@ -199,6 +203,7 @@ describe("session device discovery", () => {
     hydrateAppState(restored, withoutMarkers, previous.messages.all);
     restored.upsertDevice({ ...laptop, id: "other" });
     expect(restored.totalUnread).toBe(0);
+    vi.setSystemTime(new Date("2026-01-01T10:00:01Z"));
     restored.messages.receiveText({ peerId: laptop.id, text: "new", id: "m2" });
     expect(restored.conversations.find((c) => c.device.id === laptop.id)?.unread).toBe(1);
   });
