@@ -36,7 +36,7 @@ tokio-rustls = { version = "0.26.6", default-features = false, features = ["aws_
 aws-lc-rs = { version = "1.19", default-features = false }
 zeroize = "1"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "webp", "bmp", "ico"] }
-walkdir = "2"
+walkdir = "3"
 local-ip-address = "0.6"
 directories = "6"
 mdns-sd = "0.22.1"
